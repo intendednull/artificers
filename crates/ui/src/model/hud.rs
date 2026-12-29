@@ -84,6 +84,272 @@ impl CastSelection {
     }
 }
 
+/// Static HUD tooltip parts for one spell slot.
+///
+/// Exhaustive list of inputs to the static part:
+/// - `Catalog` (immutable on `UiModel`: `tables`, `spell_names`, `former_names`)
+/// - `book.slot(slot)` (module ids, order, materials, parameters)
+/// - `book.spell_names[slot]` and `book.name` (custom/starter display title & breach hint)
+/// - `live: bool` (Turns vs Live phrasing in `cast_summary_for` and live cooldown-reduction suffix)
+///
+/// Dynamic per-snapshot inputs applied by [`SpellTooltipStatic::with_status`]:
+/// - `cd: u8` (`0` = Ready, `1` = singular unit, `>= 2` = plural unit)
+/// - `waits.live: bool` (unit language: `"second(s)"` / `"Ready in"` vs `"turn(s)"` / `"Cooldown:"`)
+/// - `round: u16` (Turns Round-1 heavy-spell lock when `cd == 1 && round <= 1 && is_ult`)
+/// - `recovery_ticks: u16` (Live global recovery `"Recovering ..."` when `cd == 0`)
+#[derive(Clone, Debug)]
+struct SpellTooltipStatic {
+    name: String,
+    is_ult: bool,
+    title: String,
+    summary: String,
+    chips: Vec<String>,
+    keywords: Vec<String>,
+}
+
+impl SpellTooltipStatic {
+    fn compile(cat: &crate::Catalog, spell: &sim::SpellRef, name: String, live: bool) -> Self {
+        let tables = &cat.tables;
+        let is_ult = sim::legacy_ultimate(tables, &spell.0);
+        let targets = sim::rune_targets(tables, &spell.0);
+        let activity = sim::rune_activity(tables, &spell.0);
+        let mut active = 0;
+        let mut single = None;
+        let mut reduced = false;
+        let mut kws: Vec<String> = Vec::new();
+        let mut push_kw = |k: &str| {
+            if kws.len() < 3 && !kws.iter().any(|x| x.eq_ignore_ascii_case(k)) {
+                kws.push(k.to_owned());
+            }
+        };
+        if is_ult {
+            push_kw("Ultimate");
+        }
+        for (r, applies) in spell.0.iter().zip(activity) {
+            if !applies {
+                continue;
+            }
+            let Some(m) = tables.modules.get(usize::from(r.module)) else {
+                continue;
+            };
+            if m.id == "stamp_row" {
+                continue;
+            }
+            active += 1;
+            single = Some((m, r));
+            reduced |= m.id == "cooldown_up";
+            let (_, mod_kws) = crate::keywords::module_summary(&m.id);
+            for &k in mod_kws {
+                if !matches!(k, "Delivery" | "Modifier" | "Apex") {
+                    push_kw(k);
+                }
+            }
+            if let Some(mat) = r.material.and_then(|mat| tables.mat(mat)) {
+                match mat.name.as_str() {
+                    "Water" => push_kw("Wet"),
+                    "Oil" => push_kw("Oiled"),
+                    "Acid" => push_kw("Acid"),
+                    "Fire" | "Lava" | "Brimstone" | "Ember" => push_kw("Burning"),
+                    "Ice" | "Snow" => push_kw("Frozen"),
+                    "Electricity" => push_kw("Shocked"),
+                    _ => {}
+                }
+            }
+        }
+
+        let describe = || super::forge::cast_summary_for(tables, &spell.0, &targets, live);
+        let breach = cat.breach_hint(spell, &name);
+        let mut summary = if let Some(hint) = breach {
+            format!("{hint} {}", describe())
+        } else if active == 1
+            && let Some((module, rune)) = single
+        {
+            // An idle leading trigger must not replace the actual shot's description.
+            let spell_name = pretty_id(&module.id);
+            let label = rune.material.and_then(|id| tables.mat(id)).map_or_else(
+                || spell_name.clone(),
+                |m| {
+                    format!(
+                        "{spell_name} ({})",
+                        crate::keywords::material_display(&m.name)
+                    )
+                },
+            );
+            format!(
+                "{label} — {}",
+                crate::keywords::module_summary(&module.id).0
+            )
+        } else {
+            describe()
+        };
+        let numbers = super::comparison::Comparison::read(tables, &spell.0);
+        let mut chips = numbers.chips();
+        if breach.is_some() {
+            chips.push("Break terrain".to_owned());
+        }
+        if live && reduced {
+            let delay = live_seconds(numbers.ticks);
+            let before = live_seconds(sim::spell_base_cooldown_ticks(tables, &spell.0));
+            summary.push_str(&format!(" · Cooldown {before} to {delay}"));
+        }
+        let title = if is_ult {
+            format!("Ultimate · {name}")
+        } else {
+            name.clone()
+        };
+        Self {
+            name,
+            is_ult,
+            title,
+            summary,
+            chips,
+            keywords: kws,
+        }
+    }
+
+    fn with_status(
+        &self,
+        waits: DockCooldowns,
+        cd: u8,
+        round: u16,
+        recovery_ticks: u16,
+    ) -> crate::Tooltip {
+        let mut chips = Vec::with_capacity(self.chips.len() + 1);
+        chips.extend(self.chips.iter().cloned());
+        let status = if waits.live {
+            if cd > 0 {
+                format!("Ready in {}", waits.label(cd))
+            } else if recovery_ticks > 0 {
+                format!("Recovering {}", live_seconds(recovery_ticks))
+            } else {
+                "Ready".to_owned()
+            }
+        } else if cd == 1 && round <= 1 && self.is_ult {
+            "Locked Round 1 — heavy spell".to_owned()
+        } else if cd > 0 {
+            format!("Cooldown: {}", waits.label(cd))
+        } else {
+            "Ready".to_owned()
+        };
+        chips.push(status);
+        crate::Tooltip {
+            title: self.title.clone(),
+            summary: self.summary.clone(),
+            chips,
+            keywords: self.keywords.clone(),
+        }
+    }
+}
+
+/// Static HUD tooltip parts for Swift utility.
+///
+/// Exhaustive list of inputs to the static part:
+/// - `Catalog` (immutable on `UiModel`: `tables.utilities`)
+/// - `book.swift` (`UtilityId`)
+/// - `live: bool` (Turns vs Live cooldown phrasing & `"You can still cast a spell."` suffix)
+///
+/// Dynamic per-snapshot inputs applied by [`SwiftTooltipStatic::with_status`]:
+/// - `cd: u8`, `used: bool`, `waits.live: bool`
+#[derive(Clone, Debug)]
+struct SwiftTooltipStatic {
+    name: Option<String>,
+    title: String,
+    summary: String,
+    chips: Vec<String>,
+    keywords: Vec<String>,
+}
+
+impl SwiftTooltipStatic {
+    fn compile(cat: &crate::Catalog, swift: sim::UtilityId, live: bool) -> Self {
+        let util = cat.tables.utilities.get(usize::from(swift.0));
+        let (name, title, desc, base_cd, kws): (Option<String>, String, &str, u8, &[&str]) =
+            match util {
+                Some(u) => {
+                    let pretty = pretty_id(&u.id);
+                    let (d, k) = crate::keywords::utility_summary(&u.id);
+                    (Some(pretty.clone()), pretty, d, u.cooldown_turns, k)
+                }
+                None => (
+                    None,
+                    "Swift Utility".to_owned(),
+                    "Aim, then cast in the arena.",
+                    1,
+                    &["Swift"],
+                ),
+            };
+        let (summary, cd_chip) = if live {
+            let delay = live_seconds(sim::live_swift_cd_ticks(base_cd));
+            (desc.to_owned(), format!("Cooldown {delay}"))
+        } else {
+            (
+                format!("{desc} You can still cast a spell."),
+                format!("{base_cd}-turn cooldown"),
+            )
+        };
+        Self {
+            name,
+            title: format!("Swift: {title}"),
+            summary,
+            chips: vec!["Swift: free action".to_owned(), cd_chip],
+            keywords: kws.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    fn with_status(&self, waits: DockCooldowns, cd: u8, used: bool) -> crate::Tooltip {
+        let mut chips = Vec::with_capacity(self.chips.len() + 1);
+        chips.extend(self.chips.iter().cloned());
+        let status = if waits.live {
+            if cd > 0 {
+                format!("Ready in {}", waits.label(cd))
+            } else {
+                "Ready".to_owned()
+            }
+        } else if used {
+            "Used this turn".to_owned()
+        } else if cd > 0 {
+            format!("Cooldown: {}", waits.label(cd))
+        } else {
+            "Ready".to_owned()
+        };
+        chips.push(status);
+        crate::Tooltip {
+            title: self.title.clone(),
+            summary: self.summary.clone(),
+            chips,
+            keywords: self.keywords.clone(),
+        }
+    }
+}
+
+/// Cached static HUD tooltip descriptions for one `(Spellbook, live)` pair.
+#[derive(Clone, Debug)]
+pub(super) struct HudBookTooltips {
+    book: sim::Spellbook,
+    live: bool,
+    spells: [Option<SpellTooltipStatic>; sim::SLOTS],
+    swift: SwiftTooltipStatic,
+    builds: u64,
+}
+
+impl HudBookTooltips {
+    fn compile(cat: &crate::Catalog, book: &sim::Spellbook, live: bool, builds: u64) -> Self {
+        let spells = std::array::from_fn(|i| {
+            let slot = i as u8;
+            let (spell, _) = book.slot(slot)?;
+            let name = cat.display_spell_name(book, slot);
+            Some(SpellTooltipStatic::compile(cat, spell, name, live))
+        });
+        let swift = SwiftTooltipStatic::compile(cat, book.swift, live);
+        Self {
+            book: book.clone(),
+            live,
+            spells,
+            swift,
+            builds,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
     pub(super) watchers: Vec<String>,
@@ -288,15 +554,26 @@ impl UiModel {
         short_cast(&self.cat.tables, spell, limit)
     }
 
-    fn swift_name(&self) -> Option<String> {
-        let book = self.hud_book_ref();
-        self.cat
-            .tables
-            .utilities
-            .get(usize::from(book.swift.0))
-            .map(|u| pretty_id(&u.id))
+    fn ensure_hud_tooltips(&self, book: &sim::Spellbook, live: bool) {
+        let mut cache = self.hud_tooltip_cache.borrow_mut();
+        let hit = cache
+            .as_ref()
+            .is_some_and(|c| c.live == live && c.book == *book);
+        if !hit {
+            let builds = cache.as_ref().map_or(0, |c| c.builds) + 1;
+            *cache = Some(HudBookTooltips::compile(&self.cat, book, live, builds));
+        }
     }
 
+    #[cfg(test)]
+    fn hud_tooltip_cache_builds(&self) -> u64 {
+        self.hud_tooltip_cache
+            .borrow()
+            .as_ref()
+            .map_or(0, |c| c.builds)
+    }
+
+    #[cfg(test)]
     fn spell_tooltip(&self, spell: &sim::SpellRef, name: &str, cd: u8) -> crate::Tooltip {
         let tables = &self.cat.tables;
         let live = self.hud.facts.live;
@@ -412,6 +689,7 @@ impl UiModel {
         }
     }
 
+    #[cfg(test)]
     fn swift_tooltip(&self, cd: u8, used: bool) -> crate::Tooltip {
         let book = self.hud_book_ref();
         let util = self.cat.tables.utilities.get(usize::from(book.swift.0));
@@ -1284,24 +1562,27 @@ impl UiModel {
             let hover = self.active_hover();
             let book = self.hud_book_ref();
             let waits = self.dock_cooldowns();
+            self.ensure_hud_tooltips(book, waits.live);
+            let cached_tips = self.hud_tooltip_cache.borrow();
+            let cached = cached_tips.as_ref().expect("hud tooltip cache populated");
+            let recovery_ticks = f.live.map_or(0, |l| l.recovery_ticks);
+            let recovering = recovery_ticks > 0 && !h.no_cooldowns;
             for w in 0..sim::SLOTS as u8 {
                 let cd = waits.spells[usize::from(w)];
-                let Some((spell, _)) = book.slot(w) else {
+                let Some(entry) = cached.spells[usize::from(w)].as_ref() else {
                     continue;
                 };
                 let hint = KeyAction::for_spell_slot(w)
                     .map(|a| self.keybinds.hint(a))
                     .unwrap_or_else(|| (w + 1).to_string());
-                let name = self.cat.display_spell_name(book, w);
                 // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
                 // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
-                let label = format!("[{hint}] {name}");
-                let recovering = f.live.is_some_and(|l| l.recovery_ticks > 0) && !h.no_cooldowns;
+                let label = format!("[{hint}] {}", entry.name);
                 let mut spell_node = UiNode::new(Role::Button, label)
                     .on(act && cd == 0 && !recovering)
                     .sel(h.armed == CastSelection::Spell(w))
                     .val(waits.label(cd));
-                spell_node.tooltip = Some(self.spell_tooltip(spell, &name, cd));
+                spell_node.tooltip = Some(entry.with_status(waits, cd, f.round, recovery_ticks));
                 v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
             }
             let swift_cd = waits.swift;
@@ -1311,7 +1592,7 @@ impl UiModel {
                 Role::Button,
                 format!(
                     "[{swift_hint}] {}",
-                    self.swift_name().unwrap_or_else(|| "Swift".into())
+                    cached.swift.name.as_deref().unwrap_or("Swift")
                 ),
             )
             .on(act && !swift_used && swift_cd == 0)
@@ -1321,7 +1602,7 @@ impl UiModel {
             } else {
                 waits.label(swift_cd)
             });
-            swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
+            swift_node.tooltip = Some(cached.swift.with_status(waits, swift_cd, swift_used));
             v.put(ids::BTN_HUD_UTILITY, swift_node);
             v.put(
                 ids::HUD_BAR_HOVER,
@@ -3795,5 +4076,276 @@ pub(super) mod tests {
             "Unlimited match behind modal.post_match must render ∞"
         );
         assert_eq!(m.hud_facts().ticks_left, None);
+    }
+
+    fn shipped_catalog() -> Arc<Catalog> {
+        let set = content::load(&content::builtin::files()).expect("embedded content loads");
+        let tables = content::compile(&set).expect("embedded content compiles");
+        let mut cat = Catalog::stub();
+        cat.tables = Arc::new(tables);
+        cat.presets.clear();
+        cat.spell_names.clear();
+        for (book, labels) in content::starter::books(&cat.tables).expect("starter books") {
+            cat.spell_names.extend(
+                book.spells
+                    .iter()
+                    .chain(&book.ultimates)
+                    .cloned()
+                    .zip(labels),
+            );
+            cat.presets.push(book);
+        }
+        Arc::new(cat.with_former_names().expect("former names"))
+    }
+
+    fn match_model_with_book(cat: Arc<Catalog>, book: sim::Spellbook) -> UiModel {
+        let mut m = UiModel::new(cat, 7);
+        let mut lobby = two_player_lobby();
+        lobby.seats[0].spellbook = Some(book);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        m
+    }
+
+    fn assert_cached_matches_uncached(m: &UiModel, context: &str) {
+        let snap = m.view_arc();
+        let book = m.hud_book_ref();
+        let waits = m.dock_cooldowns();
+        for w in 0..sim::SLOTS as u8 {
+            let (spell, _) = book.slot(w).expect("slot present");
+            let name = m.cat.display_spell_name(book, w);
+            let expected = m.spell_tooltip(spell, &name, waits.spells[usize::from(w)]);
+            let id = ids::BTN_HUD_SPELL.at(u16::from(w)).unwrap();
+            let node = &snap.nodes[&id];
+            assert_eq!(
+                node.tooltip.as_ref(),
+                Some(&expected),
+                "{context}: spell slot {w} ({name}) tooltip mismatch"
+            );
+            let hint = crate::keys::KeyAction::for_spell_slot(w)
+                .map(|a| m.keybinds.hint(a))
+                .unwrap_or_else(|| (w + 1).to_string());
+            assert_eq!(
+                node.label,
+                format!("[{hint}] {name}"),
+                "{context}: spell slot {w} label mismatch"
+            );
+        }
+        let expected_swift = m.swift_tooltip(waits.swift, waits.swift_used);
+        let swift_node = &snap.nodes[&ids::BTN_HUD_UTILITY.id()];
+        assert_eq!(
+            swift_node.tooltip.as_ref(),
+            Some(&expected_swift),
+            "{context}: swift tooltip mismatch"
+        );
+    }
+
+    #[test]
+    fn cached_hud_tooltips_equal_uncached_for_all_shipped_books() {
+        let cat = shipped_catalog();
+        let mut all_books = cat.presets.clone();
+        all_books.extend(content::league_books(&cat.tables));
+        assert!(all_books.len() >= 5, "expected all shipped books");
+
+        let mut m = match_model_with_book(Arc::clone(&cat), all_books[0].clone());
+
+        let mut expected_builds = 0u64;
+        for book in &all_books {
+            m.room.as_mut().unwrap().lobby.seats[0].spellbook = Some(book.clone());
+            for live in [false, true] {
+                expected_builds += 1;
+                for (cd, round, recovery, used) in [
+                    (0u8, 1u16, 0u16, false),
+                    (1, 1, 0, true),
+                    (1, 2, 0, false),
+                    (2, 2, 0, false),
+                    (0, 2, 30, false),
+                ] {
+                    let facts = HudFacts {
+                        phase: Some(if live {
+                            TurnPhase::Sandbox
+                        } else {
+                            TurnPhase::Action
+                        }),
+                        active_seat: Some(SeatId(0)),
+                        round,
+                        spell_cooldowns: [cd; sim::SLOTS],
+                        swift_cooldown: cd,
+                        swift_used: used,
+                        live: live.then_some(crate::HudLive {
+                            lives: 3,
+                            recovery_ticks: recovery,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    };
+                    let _ = m.update(UiAction::HudFacts(Box::new(facts)));
+                    assert_cached_matches_uncached(
+                        &m,
+                        &format!(
+                            "book={} live={live} cd={cd} round={round} rec={recovery} used={used}",
+                            book.name
+                        ),
+                    );
+                    assert_eq!(
+                        m.hud_tooltip_cache_builds(),
+                        expected_builds,
+                        "dynamic state change must not recompile book {}",
+                        book.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cached_hud_tooltips_recompute_on_every_input() {
+        let cat = shipped_catalog();
+        let mut book = cat.presets[0].clone();
+        let mut m = match_model_with_book(Arc::clone(&cat), book.clone());
+
+        let push_facts = |m: &mut UiModel,
+                          live: bool,
+                          cds: [u8; sim::SLOTS],
+                          swift_cd: u8,
+                          swift_used: bool,
+                          round: u16,
+                          recovery: u16| {
+            let _ = m.update(UiAction::HudFacts(Box::new(HudFacts {
+                phase: Some(if live {
+                    TurnPhase::Sandbox
+                } else {
+                    TurnPhase::Action
+                }),
+                active_seat: Some(sim::SeatId(0)),
+                round,
+                spell_cooldowns: cds,
+                swift_cooldown: swift_cd,
+                swift_used,
+                live: live.then_some(crate::HudLive {
+                    lives: 3,
+                    recovery_ticks: recovery,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })));
+        };
+
+        // 1. Initial compilation (Turns mode).
+        push_facts(&mut m, false, [0; sim::SLOTS], 0, false, 2, 0);
+        assert_cached_matches_uncached(&m, "initial turns");
+        assert_eq!(m.hud_tooltip_cache_builds(), 1);
+
+        // 2. Dynamic cooldowns (0 -> 1 singular -> 2 plural), round, swift_used -> NO recompile.
+        push_facts(&mut m, false, [1, 2, 0, 0, 0, 0, 1], 1, false, 1, 0);
+        assert_cached_matches_uncached(&m, "turns cd=1/2 round=1");
+        assert_eq!(m.hud_tooltip_cache_builds(), 1);
+        push_facts(&mut m, false, [1, 2, 0, 0, 0, 0, 1], 0, true, 2, 0);
+        assert_cached_matches_uncached(&m, "turns swift_used round=2");
+        assert_eq!(m.hud_tooltip_cache_builds(), 1);
+
+        // 3. Mode + unit language switch (Turns -> Live: "turn(s)" -> "second(s)", "Cooldown:" -> "Ready in").
+        push_facts(&mut m, true, [1, 3, 0, 0, 0, 0, 0], 2, false, 1, 30);
+        let live_snap = m.view_arc();
+        assert!(
+            live_snap.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .chips
+                .last()
+                .unwrap()
+                .contains("1 second")
+        );
+        assert!(
+            live_snap.nodes[&ids::BTN_HUD_SPELL.at(1).unwrap()]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .chips
+                .last()
+                .unwrap()
+                .contains("3 seconds")
+        );
+        assert!(
+            live_snap.nodes[&ids::BTN_HUD_SPELL.at(2).unwrap()]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .chips
+                .last()
+                .unwrap()
+                .starts_with("Recovering ")
+        );
+        assert_cached_matches_uncached(&m, "live mode + recovery");
+        assert_eq!(m.hud_tooltip_cache_builds(), 2);
+
+        // 4. Live recovery_ticks changing (30 -> 0) -> NO recompile.
+        push_facts(&mut m, true, [1, 3, 0, 0, 0, 0, 0], 2, false, 1, 0);
+        assert_cached_matches_uncached(&m, "live recovery cleared");
+        assert_eq!(m.hud_tooltip_cache_builds(), 2);
+
+        // 5. Spellbook edit: change a spell's runes -> MUST recompile.
+        let cd_up = cat.module("cooldown_up").expect("cooldown_up module");
+        book.spells[0].0.push(sim::ModuleRef {
+            module: cd_up,
+            material: None,
+        });
+        m.room.as_mut().unwrap().lobby.seats[0].spellbook = Some(book.clone());
+        m.bump_view();
+        assert_cached_matches_uncached(&m, "after rune edit");
+        assert_eq!(m.hud_tooltip_cache_builds(), 3);
+
+        // 6. Custom spell name edit (`book.spell_names`) -> MUST recompile.
+        book.spell_names[0] = "Custom Bolt".into();
+        m.room.as_mut().unwrap().lobby.seats[0].spellbook = Some(book.clone());
+        m.bump_view();
+        let renamed = m.view_arc();
+        assert_eq!(
+            renamed.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()]
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .title,
+            "Custom Bolt"
+        );
+        assert_cached_matches_uncached(&m, "after spell rename");
+        assert_eq!(m.hud_tooltip_cache_builds(), 4);
+
+        // 7. Book name edit (`book.name`, affects starter name matching) -> MUST recompile.
+        book.name = "My Custom Book".into();
+        m.room.as_mut().unwrap().lobby.seats[0].spellbook = Some(book.clone());
+        m.bump_view();
+        assert_cached_matches_uncached(&m, "after book rename");
+        assert_eq!(m.hud_tooltip_cache_builds(), 5);
+
+        // 8. Swift utility change (`book.swift`) -> MUST recompile.
+        let next_swift =
+            sim::UtilityId(((book.swift.0 as usize + 1) % cat.tables.utilities.len()) as u8);
+        book.swift = next_swift;
+        m.room.as_mut().unwrap().lobby.seats[0].spellbook = Some(book.clone());
+        m.bump_view();
+        assert_cached_matches_uncached(&m, "after swift change");
+        assert_eq!(m.hud_tooltip_cache_builds(), 6);
+
+        // 9. Switch to a different preset book -> MUST recompile.
+        let other = cat.presets[1].clone();
+        m.room.as_mut().unwrap().lobby.seats[0].spellbook = Some(other);
+        m.bump_view();
+        assert_cached_matches_uncached(&m, "after book switch");
+        assert_eq!(m.hud_tooltip_cache_builds(), 7);
+
+        // 10. Switch back to Turns mode -> MUST recompile.
+        push_facts(&mut m, false, [2, 0, 0, 0, 0, 0, 0], 1, false, 2, 0);
+        assert_cached_matches_uncached(&m, "back to turns");
+        assert_eq!(m.hud_tooltip_cache_builds(), 8);
+
+        // 11. Practice no_cooldowns toggle -> NO recompile, updates status chip to Ready.
+        m.hud.no_cooldowns = true;
+        m.bump_view();
+        assert_cached_matches_uncached(&m, "no_cooldowns enabled");
+        assert_eq!(m.hud_tooltip_cache_builds(), 8);
     }
 }
