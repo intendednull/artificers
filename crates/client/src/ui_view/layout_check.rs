@@ -368,7 +368,16 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
             .model
             .update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
                 outcome: Some(sim::Outcome::Draw),
-                rows: vec![],
+                rows: vec![ui::PostMatchRow {
+                    name: "Ash".into(),
+                    team: sim::TeamId(0),
+                    survived_ticks: 3600,
+                    damage_dealt: 2,
+                    env_damage: 106,
+                    self_damage: 14,
+                    kos: 1,
+                    stolen: 0,
+                }],
                 highlight: None,
                 cast_log: vec![cast.clone()],
                 has_replay: false,
@@ -378,6 +387,8 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         let snap = c.shell.snapshot_arc();
         let panel = &snap.nodes[&ids::PANEL_POST_CAST_LOG.id()];
         assert!(panel.value.as_deref().unwrap().contains(&spell));
+        // Includes the four on this cast. Nothing is counted twice.
+        assert!(panel.label.contains("106 indirect in scores"));
         assert!(
             panel
                 .tooltip
@@ -426,6 +437,11 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
             "{title:?} {hint:?}"
         );
         assert!((title.height() - hint.height()).abs() < 0.5);
+        let note = place("Pools and burning");
+        assert!(
+            note.height() > 0. && note.min.y >= title.max.y && note.max.y <= place("0:58").min.y,
+            "{note:?}"
+        );
     }
 }
 

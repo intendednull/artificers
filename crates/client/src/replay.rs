@@ -2746,6 +2746,41 @@ mod tests {
     }
 
     #[test]
+    fn a_future_knockout_cannot_push_an_earlier_highlight_out_of_view() {
+        let tables = crate::play::real_catalog().tables.clone();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![]);
+        log.history = Some(CastHistory::default());
+        // 24 earlier highlights, the cast that will score, then 24 ordinary
+        // lines that fill the All window. No row is kept by the Me filter.
+        for tick in 1..=49 {
+            let mut entry = log.describe(
+                &tables,
+                &PendingCast {
+                    tick,
+                    round: 1,
+                    turn: tick,
+                    seat: SeatId(0),
+                    slot: 0,
+                    caster: ArtificerId(0),
+                    result: CastResult::default(),
+                },
+            );
+            entry.is_ultimate = tick <= 24;
+            Arc::make_mut(&mut log.entries).push(entry);
+        }
+        log.count_knockout(SeatId(0), 25, 50);
+        for (at, first) in [(50, 2), (49, 1), (50, 2)] {
+            let rows = log.visible_window(&tables, at);
+            let highlights: Vec<_> = rows
+                .iter()
+                .filter(|e| e.is_highlight())
+                .map(|e| e.tick)
+                .collect();
+            assert_eq!(highlights, (first..first + 24).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn cast_log_knockouts_count_only_opponents() {
         let t = crate::play::real_catalog().tables.clone();
         let mut init = sim::MatchInit::duel(42, &t);

@@ -12,6 +12,11 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Indirect damage and replay knockouts.** A phone could show no cast damage despite 106 indirect
+points in the scores. Check the log heading against the sum across players, including any indirect
+hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
+Highlights, then play through again. The knockout and stolen life should arrive together once.
+
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.

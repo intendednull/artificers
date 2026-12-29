@@ -10,6 +10,7 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Indirect scores and replay timing | `phones_explain_a_wholly_indirect_score_without_inventing_a_cast`, `a_turn_shows_each_knockout_only_when_it_happened_even_after_filing`, `a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay` | All 106 points outside cast lines, two KOs on one cast, delayed room playback, repeated backward seeks across a lethal crush and a stolen life. |
 | Direct and indirect in the cast log | `only_owned_cloud_hits_add_to_indirect_cast_damage`, `a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone` | Hits, blasts, lightning, clouds with and without an owner, and the longest names at 667×375 with and without cutouts. |
 | Six-seat summary and replay controls | `six_scores_and_a_long_log_keep_the_buttons_inside_the_summary`, `the_winner_fits_the_bar_of_a_finished_replay` | Six scores, a highlight, a reason and 138 casts must leave all four buttons in the desktop panel. On phones the complete 100% reading must fit inside Timeline beside Restart. |
 | Archived highlights | `an_archived_highlight_is_shown_once_in_both_views` | Check a full highlight with a self-hit and an older short description through the same incompatible replay. Both the summary and the log show each line once. |
