@@ -1,28 +1,22 @@
 [
   {
-    "story": "repeat1",
+    "story": "roof",
     "commit": "2db8f394eb20c81212856cd233c5597622798970",
     "run": 52445064583
   },
   {
-    "story": "repeat2",
+    "story": "porch",
     "commit": "2db8f394eb20c81212856cd233c5597622798970",
     "run": 52445064583
   },
   {
-    "story": "repeat3",
+    "story": "hall",
     "commit": "2db8f394eb20c81212856cd233c5597622798970",
     "run": 52445064583
   },
   {
-    "story": "plain",
+    "story": "coop",
     "commit": "2db8f394eb20c81212856cd233c5597622798970",
     "run": 52445064583
-  },
-  {
-    "story": "latest",
-    "commit": "2db8f394eb20c81212856cd233c5597622798970",
-    "run": 52445064583,
-    "old": 52436525227
   }
 ]

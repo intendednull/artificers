@@ -146,13 +146,23 @@ def weather_match(mode,arena='Gallows Bridges',storm=True):
                 trace(p,'prior');tell(p.name,'reloading',**e)
                 reload(p,'reload',2300);sizes(p,medium)
                 on(p,'match_hud',45,'returned');tell(p.name,'returns',**labels(p));continue
-            if not reacted and p==host and stage in ('oil','ember') and (not turns or e.get('driver')=='human' and e.get('h')=='Action'):
+            if not os.getenv('SHELTER') and not reacted and p==host and stage in ('oil','ember') and (not turns or e.get('driver')=='human' and e.get('h')=='Action'):
                 reacted=True
                 p.film('react',ms=1550,every=180,do=dict(op='key',key='KeyD',hold_ms=360))
                 p.shot('reacted')
             if turns and p!=ada and e.get('driver')=='human' and e.get('h')=='Action' and passed!=e['s'] and time.time()-since>1.45:
                 passed=e['s']
-                reply=js(p,"window.__artificers_game.act({steps:['end_turn']})")
+                steps=['end_turn']
+                if os.getenv('SHELTER'):
+                    g=p.game();me=mine(p,g)
+                    if me and not me.get('knocked_out'):
+                        x,y=me['pos']
+                        height=max(4,y-16-6*((e.get('r',1)-1)%5))
+                        roof=[[max(x-29,4),height+5],[x,height],[min(x+29,g['map'][0]-4),height+5]]
+                        steps=[{'cast_stroke':{'slot':2,'points':roof,'retreat':'stay'}}]
+                reply=js(p,'window.__artificers_game.act('+json.dumps({'steps':steps})+')')
+                if isinstance(reply,dict) and reply.get('error'):
+                    tell(p.name,'passed instead',reason=reply.get('error'));js(p,"window.__artificers_game.act({steps:['end_turn']})")
                 if passed<2:tell(p.name,'pass',reply=str(reply)[:100])
             if stage in ('oil','ember','highest') and stage+'-film' not in seen and (not turns or e.get('h') not in ('Action','TurnIntro')):
                 seen.add(stage+'-film');p.film(stage,ms=3000,every=170)
