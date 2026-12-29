@@ -9666,10 +9666,11 @@ fn set_text_color(colors: &mut Query<&mut TextColor>, e: Entity, c: Color) {
 }
 
 fn set_font_px(fonts: &mut Query<&mut TextFont>, e: Entity, px: f32) {
+    let want = px.into();
     if let Ok(mut f) = fonts.get_mut(e)
-        && (f.font_size - px).abs() > f32::EPSILON
+        && f.font_size != want
     {
-        f.font_size = px;
+        f.font_size = want;
     }
 }
 

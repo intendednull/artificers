@@ -48,7 +48,7 @@ pub use crate::shell::SafeAreaInsets;
 use self::canvas::CanvasImages;
 use self::input::{HitList, ScrollList, ScrollTarget};
 use self::theme::Theme;
-use self::view::{BaseBorder, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
+use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
 
 /// Logical design size: the view is laid out for 1280×720 and scaled to the window.
 pub const DESIGN: Vec2 = Vec2::new(1280.0, 720.0);

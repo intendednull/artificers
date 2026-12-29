@@ -25,7 +25,7 @@ struct NodeSnap {
     rect: [i32; 4],
     text: Option<String>,
     text_color: Option<[u8; 4]>,
-    font_size_10x: Option<i32>,
+    font_size: Option<bevy::text::FontSize>,
     bg: Option<[u8; 4]>,
     border: Option<[[u8; 4]; 4]>,
     base_border: Option<([u8; 4], Option<[u8; 4]>)>,
@@ -66,9 +66,7 @@ fn snap_entity(world: &World, e: Entity) -> NodeSnap {
         rect,
         text: world.get::<Text>(e).map(|t| t.0.clone()),
         text_color: world.get::<TextColor>(e).map(|c| rgba(c.0)),
-        font_size_10x: world
-            .get::<TextFont>(e)
-            .map(|f| (f.font_size * 10.).round() as i32),
+        font_size: world.get::<TextFont>(e).map(|f| f.font_size),
         bg: world.get::<BackgroundColor>(e).map(|c| rgba(c.0)),
         border: world
             .get::<BorderColor>(e)
