@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         play: [{story: steady}, {story: brief}, {story: slow}]
     steps:
