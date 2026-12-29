@@ -53,7 +53,7 @@ pub(super) struct TurnState {
     pub sudden_death: bool,
     /// Rows of lava tide risen so far.
     pub tide: u16,
-    /// Last round the tide rose in.
+    /// Last tide round, or elapsed ticks for the mutually exclusive Storm.
     pub tide_round: u16,
     /// Distinct teams at match start.
     pub teams_at_start: u8,
@@ -166,7 +166,7 @@ impl Sim {
 
     /// At most one team has a standing artificer in play (counting non-removed seats): the match is
     /// decided (Q4-6, tech §4.3).
-    fn match_decided(&self) -> bool {
+    pub(super) fn match_decided(&self) -> bool {
         let mut teams: Vec<u8> = self
             .state
             .artificers
@@ -403,7 +403,12 @@ impl Sim {
             TurnPhase::Action => {
                 if active_gone || active_down || self.match_decided() {
                     self.enter(TurnPhase::TurnResolve, out);
-                } else if pt.action.is_some_and(|a| n >= a) {
+                } else if pt.action.is_some_and(|a| n >= a)
+                    || (pt.action.is_none()
+                        && self.state.config.sudden_death.calamity
+                            == Some(Calamity::AlchemicalStorm)
+                        && n >= 1800)
+                {
                     self.pass(out);
                 }
             }

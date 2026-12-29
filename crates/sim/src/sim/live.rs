@@ -629,6 +629,7 @@ impl Sim {
                 // Ordinary hits still respect a shield. Only the heat of
                 // the full tide reaches through it, before any life is lost.
                 self.burn_final_tide(out);
+                self.step_storm(out);
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
                 self.note_live_rivals(&out[before..]);
@@ -1105,7 +1106,7 @@ impl Sim {
     }
 
     fn step_live_sudden_death(&mut self, out: &mut Vec<SimEvent>) {
-        if self.full_lava_tide() {
+        if self.full_lava_tide() || self.storm_ticks().is_some() {
             // No further rise can occur. Stop emitting misleading warnings.
             return;
         }
