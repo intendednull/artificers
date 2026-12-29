@@ -17,6 +17,7 @@ mod map_slots;
 mod pocket;
 mod touch_anvil;
 mod touch_canvas;
+mod turn_line;
 pub(super) use lobby::LobbyGuide;
 
 use std::collections::BTreeMap;
@@ -334,8 +335,8 @@ pub fn structure_key(
             u8::from(hud.full_tide),
         );
         let usable = usable_viewport(snap.layout, viewport, safe_area);
-        if let Some(fit) = top_pill_fit(snap, hud, usable.x, match_over) {
-            let _ = write!(k, "|tp:{}:{}", fit.parts, fit.first_px);
+        if let Some(fit) = top_pill_fit(snap, hud, usable.x, match_over, sudden_death) {
+            let _ = write!(k, "|tp:{}:{}:{:?}", fit.parts, fit.first_px, fit.turn);
         }
         for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
@@ -941,7 +942,29 @@ pub fn build(
                         tr.left = Val::Percent(4.0);
                         tr.width = Val::Percent(92.0);
                     }
-                    frame.spawn((tr, ZIndex(50))).with_children(|r| {
+                    let in_match = compact
+                        && snap.active_screen.as_str() == "screen.match_hud"
+                        && snap.open_modals.is_empty()
+                        && !snap
+                            .nodes
+                            .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id());
+                    if in_match {
+                        tr.top = Val::Px(44.);
+                        tr.bottom = Val::Auto;
+                        // With many cards the list can reach all the way down to the controls.
+                        if ctx.hud.artificers.len() > 2 {
+                            tr.left = Val::Px(TOP_PILL_LEFT);
+                            tr.right = Val::Px(6.);
+                            tr.width = Val::Auto;
+                        }
+                    }
+                    let mut group = frame.spawn((tr, ZIndex(50)));
+                    if in_match {
+                        group.insert(super::notices::Stack {
+                            watching: snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
+                        });
+                    }
+                    group.with_children(|r| {
                         for (id, n) in toasts {
                             widget(r, ctx, id, n, Some(Layer(4)));
                         }
@@ -1205,6 +1228,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
+            if compact && live && is_match && r.name != "world" {
+                e.insert(super::notices::Region(r.name));
+            }
             if r.name == "party_follow" {
                 e.insert(ZIndex(45));
             }
@@ -4286,17 +4312,18 @@ const TOP_PILL_RIGHT_WATCHING: f32 = 88.;
 const TOP_PILL_TIGHT_GAP: f32 = 4.;
 const TOP_PILL_TIGHT_PADDING: f32 = 6.;
 
-/// What stands on the one line of a Live Trial's top bar on a phone.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What stands on the one line of a match's top bar on a phone.
 struct TopPillFit {
     /// How many of the clock, the wind and the lives fit beside the first text. They give way from the back: the
     /// player list shows the lives too.
     parts: usize,
     /// Size of the first text.
     first_px: f32,
+    /// Fitted turn text. Live progress still refreshes in place.
+    turn: Option<String>,
 }
 
-/// `None` where the bar isn't fitted: on a desktop, in turns and in practice. The fit belongs to the structure key,
+/// `None` where the bar isn't fitted: on a desktop and in practice. The fit belongs to the structure key,
 /// because most of these texts change without a rebuild. Digits count as a 0, the widest in this font, so that a
 /// running number doesn't make a part come and go.
 fn top_pill_fit(
@@ -4304,9 +4331,13 @@ fn top_pill_fit(
     hud: &ui::HudFacts,
     usable_width: f32,
     match_over: bool,
+    sudden_death: bool,
 ) -> Option<TopPillFit> {
-    let live = hud.live?;
-    if snap.layout != LayoutMode::CompactTouch {
+    let phase = snap
+        .nodes
+        .get(&ui::ids::HUD_PHASE.id())
+        .and_then(|n| n.value.as_deref());
+    if snap.layout != LayoutMode::CompactTouch || (hud.live.is_none() && phase == Some("sandbox")) {
         return None;
     }
     // Layout rounds each text up to a whole pixel.
@@ -4320,31 +4351,70 @@ fn top_pill_fit(
         let id = id.id();
         snap.nodes.get(&id).map(|n| value_text(&id, n))
     };
+    let watching = snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id());
+    let retreat = !hud.catching_up && phase == Some("retreat");
+    let local = snap
+        .nodes
+        .get(&ui::ids::HUD_BANNER_TURN.id())
+        .is_some_and(|n| n.selected);
     let border = if hud.catching_up {
         1.5
-    } else if hud.full_tide {
+    } else if hud.full_tide || (hud.live.is_none() && local) || retreat {
         2.
     } else {
         1.
     };
-    let right = if snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()) {
+    let right = if watching {
         TOP_PILL_RIGHT_WATCHING
     } else {
         TOP_PILL_RIGHT
     };
     let mut left = usable_width - TOP_PILL_LEFT - right - 2. * (border + TOP_PILL_TIGHT_PADDING);
-    let (first, px) = if live.catch_up_percent.is_some() {
-        ("Catching up 100%".to_owned(), 14.)
-    } else {
-        (text(ui::ids::HUD_BANNER_TURN).unwrap_or_default(), 12.)
-    };
-    let first_px = if wide(&first, px) <= left { px } else { 11. };
-    left -= wide(&first, first_px);
     let gap = TOP_PILL_TIGHT_GAP;
     let divider = gap + 1. + gap;
-    let clock = text(ui::ids::HUD_TIMER_TURN)
+    let timer = text(ui::ids::HUD_TIMER_TURN)
         .filter(|clock| !hud.catching_up && (!match_over || clock == "∞"))
         .map_or(0., |clock| gap + wide("·", 12.) + gap + wide(&clock, 12.));
+    let banner = text(ui::ids::HUD_BANNER_TURN).unwrap_or_default();
+    let (turn, first_px, clock) = if let Some(live) = hud.live {
+        let (first, px) = if live.catch_up_percent.is_some() {
+            ("Catching up 100%".to_owned(), 14.)
+        } else {
+            (banner, 12.)
+        };
+        let first_px = if wide(&first, px) <= left { px } else { 11. };
+        left -= wide(&first, first_px);
+        (None, first_px, timer)
+    } else {
+        let phase_text = text(ui::ids::HUD_PHASE).unwrap_or_default();
+        let clock = if retreat {
+            text(ui::ids::HUD_BAR_RETREAT).map_or(0., |s| gap + wide(&s, 12.))
+        } else if !hud.catching_up && plays_out(phase, match_over) {
+            2. * gap + wide("·", 11.) + wide(&phase_text, 11.)
+        } else {
+            timer
+        };
+        if sudden_death {
+            left -= gap
+                + wide(
+                    if hud.full_tide {
+                        "· FINAL TIDE"
+                    } else {
+                        "· LAVA"
+                    },
+                    11.,
+                );
+        }
+        let first = if retreat && !watching {
+            phase_text
+        } else {
+            banner
+        };
+        let (label, px, used) =
+            turn_line::fit(first, local || (retreat && !watching), left - clock);
+        left -= used;
+        (Some(label), px, clock)
+    };
     let wind = text(ui::ids::HUD_WIND_VANE).map_or(0., |wind| {
         let arrow = if hud.wind_pct == 0 { 0. } else { 11. + 3. };
         divider + arrow + wide(&wind, 12.)
@@ -4357,7 +4427,11 @@ fn top_pill_fit(
             left >= 0.
         })
         .count();
-    Some(TopPillFit { parts, first_px })
+    Some(TopPillFit {
+        parts,
+        first_px,
+        turn,
+    })
 }
 
 /// Match HUD single top-center turn pill (U2 §3):
@@ -4414,9 +4488,18 @@ fn spawn_hud_top_pill(
     let compact = ctx.compact();
     // Mode, countdown, lives and wind of a Live Trial share one line between the player list and
     // Feedback, also on the smallest phone.
-    let tight = compact && ctx.hud.live.is_some();
-    let fit = top_pill_fit(snap, ctx.hud, ctx.usable_viewport().x, ctx.match_over);
-    let shown = fit.map_or(3, |f| f.parts);
+    let fit = top_pill_fit(
+        snap,
+        ctx.hud,
+        ctx.usable_viewport().x,
+        ctx.match_over,
+        ctx.sudden_death,
+    );
+    let tight = fit.is_some();
+    let shown = fit.as_ref().map_or(3, |f| f.parts);
+    let fitted = fit
+        .as_ref()
+        .and_then(|f| f.turn.as_deref().map(|s| (s, f.first_px)));
     let hdr_font = if compact {
         t.header_font_px(20.0)
     } else {
@@ -4471,32 +4554,45 @@ fn spawn_hud_top_pill(
                     "hud.phase"
                 };
                 if let Some((phase_id, phase_node)) = find(heading) {
-                    let text = value_text(phase_id, phase_node);
-                    let long = text.chars().count() > 20;
                     let mut e = row.spawn(Node::default());
                     if let Some(layer) = live {
                         e.insert((QaTag(phase_id.clone()), layer));
                     }
                     e.with_children(|c| {
-                        c.spawn((
+                        let (text, font) = if let Some((label, px)) = fitted {
+                            (
+                                label.to_owned(),
+                                if watching {
+                                    t.body_font_px(px)
+                                } else {
+                                    t.header_font_px(px)
+                                },
+                            )
+                        } else {
+                            (
+                                value_text(phase_id, phase_node),
+                                if watching {
+                                    body_font.clone()
+                                } else {
+                                    hdr_font.clone()
+                                },
+                            )
+                        };
+                        let mut label = c.spawn((
                             Text::new(text),
-                            if watching && compact && long {
-                                small_font.clone()
-                            } else if watching {
-                                body_font.clone()
-                            } else {
-                                hdr_font.clone()
-                            },
+                            font,
                             TextColor(t.amber),
                             TextShadow {
                                 offset: Vec2::splat(2.0),
                                 color: t.void,
                             },
-                            Bind {
+                        ));
+                        if fitted.is_none() {
+                            label.insert(Bind {
                                 id: phase_id.clone(),
                                 part: Part::Value,
-                            },
-                        ));
+                            });
+                        }
                     });
                 }
                 if let Some((ret_id, ret_node)) = find("hud.bar.retreat") {
@@ -4523,7 +4619,29 @@ fn spawn_hud_top_pill(
                         e.insert((QaTag(banner_id.clone()), layer));
                     }
                     e.with_children(|c| {
-                        if local_turn {
+                        // A fitted label is part of the structure key. A value binding
+                        // would replace it with the full name on the next timer update.
+                        if let Some((label, px)) = fitted {
+                            let font = if local_turn {
+                                t.header_font_px(px)
+                            } else {
+                                t.body_font_px(px)
+                            };
+                            let color = if local_turn {
+                                local_color
+                            } else if is_catching_up {
+                                t.cyan
+                            } else {
+                                t.ash
+                            };
+                            let mut e = c.spawn((Text::new(label), font, TextColor(color)));
+                            if local_turn {
+                                e.insert(TextShadow {
+                                    offset: Vec2::splat(2.),
+                                    color: t.void,
+                                });
+                            }
+                        } else if local_turn {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
                                 // Keep the distinguishing number at the end of a long
@@ -4555,7 +4673,7 @@ fn spawn_hud_top_pill(
                                 Text::new(value_text(banner_id, banner_node)),
                                 // The heading's old figures are too hard to read in a number that
                                 // runs: "3%" looked like "y%".
-                                if let Some(fit) = fit {
+                                if let Some(fit) = &fit {
                                     t.body_font_px(fit.first_px)
                                 } else if counts {
                                     t.body_font_px(if compact { 14.0 } else { 18.0 })
@@ -4671,19 +4789,19 @@ fn spawn_hud_top_pill(
                         },
                     ));
                 });
-                if ctx.sudden_death && !is_sandbox {
-                    row.spawn((
-                        Text::new(if ctx.hud.full_tide {
-                            "· FINAL TIDE"
-                        } else if compact {
-                            "· LAVA"
-                        } else {
-                            "· LAVA TIDE"
-                        }),
-                        small_font.clone(),
-                        TextColor(t.crimson),
-                    ));
-                }
+            }
+            if ctx.sudden_death && !is_sandbox {
+                row.spawn((
+                    Text::new(if ctx.hud.full_tide {
+                        "· FINAL TIDE"
+                    } else if compact {
+                        "· LAVA"
+                    } else {
+                        "· LAVA TIDE"
+                    }),
+                    small_font.clone(),
+                    TextColor(t.crimson),
+                ));
             }
 
             if let Some((wind_id, wind_node)) = find("hud.wind.vane")
@@ -4803,6 +4921,10 @@ fn spawn_hud_pause(
                 node.max_width = Val::Px(150.0);
             }
             let mut e = rg.spawn((node, BackgroundColor(t.slate_bg.with_alpha(0.72))));
+            if below {
+                // Positioned absolutely below Pause, outside the region's measured height.
+                e.insert(super::notices::Region("network"));
+            }
             if let Some(layer) = live {
                 e.insert((QaTag((*id).clone()), layer));
             }

@@ -23,6 +23,7 @@ pub mod layout;
 pub(crate) mod layout_check;
 mod lobby_art;
 mod metalwork;
+mod notices;
 pub mod party;
 mod rail_drag;
 pub mod replay;
@@ -90,7 +91,7 @@ impl Plugin for UiViewPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (measure, hover_style, roster::see_through)
+                (notices::place, measure, hover_style, roster::see_through)
                     .chain()
                     .after(UiSystems::PostLayout),
             )
@@ -353,6 +354,8 @@ struct Synced {
     key_inputs: Option<StructureInputs>,
     /// True after a rebuild, text refresh, or initial boot so `measure()` runs.
     measure_dirty: bool,
+    /// Visible portion of a stack of phone notices, in physical pixels.
+    notice_clip: Option<Rect>,
     /// Last `(viewport_size_rounded, scale_factor_bits)` processed by `measure()`.
     last_measure_win: (IVec2, u32),
 }
@@ -1317,8 +1320,17 @@ fn measure(
             if !vis.get() || node.size.x <= 0.0 {
                 continue;
             }
-            let r = logical(rect_of(node, xf));
-            if clipped_out(entity, r) {
+            let physical = if tag.0.as_str().starts_with("toast.") {
+                let r = Rect::from_center_size(
+                    xf.translation,
+                    node.size * xf.to_scale_angle_translation().0,
+                );
+                synced.notice_clip.map_or(r, |clip| r.intersect(clip))
+            } else {
+                rect_of(node, xf)
+            };
+            let r = logical(physical);
+            if r.is_empty() || clipped_out(entity, r) {
                 continue;
             }
             let qa_rect = to_qa_rect(r);

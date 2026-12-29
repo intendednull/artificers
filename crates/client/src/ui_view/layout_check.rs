@@ -40,7 +40,12 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .init_resource::<crate::pointer::Pointer>()
     .add_systems(Startup, (setup, joystick::setup).chain())
     .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
-    .add_systems(PostUpdate, measure.after(UiSystems::PostLayout))
+    .add_systems(
+        PostUpdate,
+        (notices::place, measure)
+            .chain()
+            .after(UiSystems::PostLayout),
+    )
     .add_systems(Last, digits::draw);
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
     let fonts = crate::fonts::Fonts::add(&mut fonts);
@@ -850,6 +855,233 @@ fn errors_stand_whole_inside_their_window() {
     }
 }
 
+#[test]
+fn lab_station_taps_go_to_the_nearer_picture_at_the_cutout() {
+    use ui::shell::Storage;
+    let size = Vec2::new(640., 360.);
+    let safe = SafeAreaInsets {
+        left: 59.,
+        right: 59.,
+        bottom: 16.,
+        ..default()
+    };
+    let mut c = core::Core::with_mode(Mode::Stub);
+    c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|slot| *slot = c);
+    let mut app = phone(size, safe);
+    for _ in 0..4 {
+        app.update();
+    }
+    let wardrobe = ids::STATION_HUB_CUSTOMIZE.id();
+    let crafting = ids::STATION_HUB_CRAFTING.id();
+    let (a, b) = core::with(|c| (c.bounds[&wardrobe], c.bounds[&crafting]));
+    assert!(a.w >= 44 && b.w >= 44 && !overlap(a, b), "{a:?}, {b:?}");
+    // The art centres are at x=80 and 175. Exercise the actual hit list.
+    let hits = app.world().resource::<HitList>();
+    for (x, expected) in [(126., wardrobe), (129., crafting)] {
+        let tap = Vec2::new(x, 268.);
+        assert_eq!(hits.at(tap).map(|(_, h)| h), Some(&Hit::Node(expected)));
+    }
+}
+
+/// The same turn runs through a normal name, a wide one, resolution and retreat.
+/// Measure the rendered box and glyph lines after refresh as well as after a rebuild.
+fn match_messages(
+    size: Vec2,
+    safe: SafeAreaInsets,
+    layout: LayoutMode,
+    wrong: &mut BTreeSet<String>,
+) {
+    use sim::TurnPhase::{Action, Retreat, TurnResolve};
+    let phone_size = layout == LayoutMode::CompactTouch;
+    let id = ids::TOAST_PARTY_NOTICE.id();
+    let long: String = "A friend joined the party and will play in the next match. "
+        .chars()
+        .cycle()
+        .take(ui::model::message_limit(id.as_str()))
+        .collect();
+    for seat in [Some(sim::SeatId(0)), None] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = safe;
+        let model = &mut c.shell.model;
+        let mut lobby = model.room().unwrap().lobby.clone();
+        lobby.seats[0].name = "WWWWWWWWWWWWWWWW 2".into();
+        let base = model.hud_facts().clone();
+        model.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat,
+        });
+        model.update(UiAction::Watchers(vec!["Moonstone".into()]));
+        model.update(UiAction::Transport(TransportState::Relay { rtt_ms: 115 }));
+        core::with(|slot| *slot = c);
+        let mut app = phone(size, safe);
+        for (phase, active, note, alert) in [
+            (Action, 0, "Room link copied", false),
+            (Action, 1, long.as_str(), true),
+            (TurnResolve, 0, long.as_str(), false),
+            (Retreat, 0, long.as_str(), true),
+            (sim::TurnPhase::Sandbox, 0, long.as_str(), false),
+        ] {
+            let hint = (phone_size && seat.is_some() && active == 0)
+                .then_some(Rect::new(120., 96., 392., 151.));
+            crate::cast_hint::stage_hint(hint);
+            let mut f = base.clone();
+            f.phase = Some(phase);
+            f.active_seat = Some(sim::SeatId(active));
+            f.wind_pct = -88;
+            f.round = 12;
+            f.ticks_left = Some(if phase == Retreat { 144 } else { 960 });
+            f.callout = alert.then(|| "SUDDEN DEATH!".into());
+            if phase == TurnResolve && seat.is_some() {
+                // A second player on the keyboard puts the long local name in the heading font.
+                core::with(|c| {
+                    let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+                    lobby.seats[1].kind = proto::SeatKind::Human;
+                    lobby.seats[1].owner = lobby.seats[0].owner;
+                    c.shell.model.update(UiAction::RoomJoined { lobby, seat });
+                });
+            }
+            if phase == sim::TurnPhase::Sandbox {
+                f.live = Some(HudLive {
+                    lives: 3,
+                    sudden_death: true,
+                    ..default()
+                });
+                f.full_tide = true;
+                for n in 2..6 {
+                    let mut extra = f.artificers[1].clone();
+                    extra.id = sim::ArtificerId(n);
+                    extra.seat = Some(sim::SeatId(n));
+                    extra.lives = Some(3);
+                    f.artificers.push(extra);
+                }
+                core::with(|c| {
+                    let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+                    lobby.config.mode = sim::MatchMode::Live;
+                    c.shell.model.update(UiAction::RoomJoined { lobby, seat });
+                    c.shell
+                        .model
+                        .update(UiAction::Watchers(vec!["Moonstone".into()]));
+                    c.shell
+                        .model
+                        .update(UiAction::Transport(TransportState::Relay { rtt_ms: 115 }));
+                });
+            }
+            core::with(|c| {
+                c.shell.model.update(UiAction::HudFacts(Box::new(f)));
+                c.shell
+                    .model
+                    .update(UiAction::Party(ui::PartyUiEvent::Failed(note.into())));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            crate::cast_hint::stage_hint(None);
+            let bounds = core::with(|c| c.bounds.clone());
+            let what = format!("{size} cut {} {phase:?} seat {seat:?}", safe.left);
+            let Some(&notice) = bounds.get(&id) else {
+                wrong.insert(format!("{what}: missing notice"));
+                continue;
+            };
+            if !phone_size {
+                if notice.y < 560 {
+                    wrong.insert(format!("{what}: desktop notice moved to {notice:?}"));
+                }
+                continue;
+            }
+            let mut bad = |reason: String| {
+                wrong.insert(format!("{what}: {reason}"));
+            };
+            let mut labels = app.world_mut().query::<(&Text, &UiGlobalTransform)>();
+            let font_scale = labels
+                .iter(app.world())
+                .find(|(t, _)| t.0.trim_end() == note.trim_end())
+                .map_or(0., |(_, xf)| xf.to_scale_angle_translation().0.y);
+            if phase == sim::TurnPhase::Sandbox {
+                let network = ids::HUD_NET_TRANSPORT.id();
+                if !bounds.contains_key(&network) {
+                    bad("missing network readout".into());
+                }
+            }
+            if notice.h < 16 || font_scale * 13. < 10.99 {
+                bad(format!(
+                    "notice missing or too small: {notice:?} scale {font_scale}"
+                ));
+            }
+            let first = if phase == Retreat && seat.is_some() {
+                ids::HUD_PHASE
+            } else {
+                ids::HUD_BANNER_TURN
+            };
+            let time = match phase {
+                Retreat => ids::HUD_BAR_RETREAT,
+                TurnResolve => ids::HUD_PHASE,
+                _ => ids::HUD_TIMER_TURN,
+            };
+            let Some(banner) = bounds.get(&first.id()) else {
+                bad("missing banner".into());
+                continue;
+            };
+            if !bounds.contains_key(&time.id()) {
+                bad(format!("missing {}", time.0));
+            }
+            let floor = size.y - safe.bottom - if seat.is_some() { 114. } else { 48. };
+            if notice.y < banner.y + banner.h || (notice.y + notice.h) as f32 > floor {
+                bad(format!(
+                    "notice {notice:?} outside the space below {banner:?}"
+                ));
+            }
+            if let Some(hint) = hint
+                && notice.x < hint.max.x as i32
+                && notice.x + notice.w > hint.min.x as i32
+                && notice.y < hint.max.y as i32
+                && notice.y + notice.h > hint.min.y as i32
+            {
+                bad(format!("notice {notice:?} over hint"));
+            }
+            for (key, b) in &bounds {
+                if ["btn.", "hud.", "badge.", "slot."]
+                    .iter()
+                    .any(|p| key.as_str().starts_with(p))
+                    && b.w > 0
+                    && b.h > 0
+                    && overlap(notice, *b)
+                {
+                    bad(format!("notice {notice:?} over {key:?} {b:?}"));
+                }
+            }
+            let parts = [first, time, ids::HUD_WIND_VANE, ids::HUD_ROUND_COUNTER].map(|id| id.id());
+            let mut texts = app
+                .world_mut()
+                .query::<(&Text, &bevy::text::TextLayoutInfo, &ChildOf)>();
+            for (text, info, parent) in texts.iter(app.world()) {
+                let Some(tag) = app.world().get::<QaTag>(parent.parent()) else {
+                    continue;
+                };
+                if tag.0 == first.id() && phase == TurnResolve && !text.0.contains(" 2") {
+                    bad(format!("lost seat number in {:?}", text.0));
+                }
+                if parts.contains(&tag.0) && info.glyphs.iter().any(|g| g.line_index > 0) {
+                    bad(format!("wrapped {:?}", text.0));
+                }
+            }
+            let end = size.x - safe.right - if seat.is_some() { 156. } else { 88. };
+            for key in parts {
+                if let Some(b) = bounds.get(&key)
+                    && ((b.x as f32) < safe.left + 160. || (b.x + b.w) as f32 > end)
+                {
+                    bad(format!("part {key:?} outside banner {b:?}"));
+                }
+            }
+        }
+    }
+}
+
 /// Every error and notice in the registry, wherever it belongs, as long as it may be: it wraps inside the screen and its
 /// window, nothing cuts it, it covers nothing that can be used, and nothing changes its width for it. Only
 /// a notice may lie over something, for the seconds it stays. A new error or window needs no test of its own. Whatever is wrong is listed at once.
@@ -865,6 +1097,15 @@ fn every_message_fits_wherever_it_belongs() {
         (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
     ];
     let mut wrong = BTreeSet::new();
+    for (size, side, layout) in cases {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            bottom: if side > 0. { 16. } else { 0. },
+            ..default()
+        };
+        match_messages(size, safe, layout, &mut wrong);
+    }
     let mut drawn = 0;
     let families = ids::FAMILIES.iter().flat_map(|family| family.all());
     let errors = (ids::FIXED.iter().map(|id| id.id()))
