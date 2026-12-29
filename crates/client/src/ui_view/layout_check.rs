@@ -5494,21 +5494,36 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
         c.manual_clock = true;
         c.safe_area = safe;
         c.layout_override = Some(LayoutMode::CompactTouch);
-        let ult_slot = {
-            let mut f = c.shell.model.hud_facts().clone();
-            f.round = 1;
-            f.spell_cooldowns = [1; sim::SLOTS];
-            c.act(UiAction::HudFacts(Box::new(f)));
-            let snap = c.shell.snapshot_arc();
-            (0..sim::SLOTS)
-                .find(|&s| {
-                    snap.nodes
-                        .get(&ids::BTN_HUD_SPELL.at(s as u16).unwrap())
-                        .and_then(|n| n.tooltip.as_ref())
-                        .is_some_and(|t| t.chips.iter().any(|ch| ch.contains("Locked Round 1")))
-                })
-                .expect("starter book has an Ultimate spell")
+        let legacy_heavy = {
+            let tables = &c.shell.model.catalog().tables;
+            let m = |name: &str| {
+                let idx = tables
+                    .modules
+                    .iter()
+                    .position(|r| r.id == name)
+                    .unwrap_or_else(|| panic!("missing module {name}"))
+                    as u8;
+                sim::ModuleRef {
+                    module: idx,
+                    material: None,
+                }
+            };
+            let rail = vec![
+                m("lobbed_bomb"),
+                m("triple_cast"),
+                m("heavy_mortar"),
+                m("knockback_surge"),
+            ];
+            assert!(sim::legacy_ultimate(tables, &rail));
+            sim::SpellRef(rail)
         };
+        let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+        lobby.seats[0].spellbook.spells[0] = legacy_heavy;
+        c.act(UiAction::RoomJoined {
+            lobby,
+            seat: Some(sim::SeatId(0)),
+        });
+        let ult_slot = 0usize;
         let mut f = c.shell.model.hud_facts().clone();
         f.round = 2;
         f.spell_cooldowns = [0; sim::SLOTS];
