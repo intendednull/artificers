@@ -9,12 +9,20 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.47.0 candidate · SIM 47 · room protocol 12**
+**v0.47.0 · SIM 47 · room protocol 12** (2026-12-29)
 
-- Hosts can pick **Alchemical Storm** under Match Rules. Acid rain eats through cover, lightning hits the oil, then ember meteors fall. After two passes the sky picks the highest player, even under a roof. Rising Lava Tide stays the default.
+- Hosts can pick **Alchemical Storm** under Match Rules. Acid rain eats through cover, lightning hits the oil, then ember meteors fall. After two passes the sky picks the highest player, even under a roof. Rising Lava Tide stays the default. In turns the notice says “Next round: …”, in real time “Next: …”.
 - **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you.
 - The cast log groups the Storm’s hits. Players keep their awards. Phones get the same rain with half the texture data per cell.
 - The arenas are unchanged. The new simulation needs a matching game version in every seat. See [the weather rules](creative-design.md#alchemical-storm) and [the keg tests](playtest/keg-launches.md).
+- **Checks:** the full release checks passed on `e688c15f` (run 52469434200), all eleven browser suites included. All bot matches in two overlapping sets of 400 and 240, with either finale, ended. The play-through covered both features in turns, Live Trials and Crown Hunt, watchers, replays and reloads, and found nothing left to stop the release. A late-join test that forgot one genuine live entry was corrected and passed 20 of 20.
+  Not tested: real phones and other browsers than Chromium. Players on v0.46.0 have to update to play online.
+
+**The seventh browser update on top of v0.46.0** (2026-12-29, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Watchers keep the result.** After a match the summary and Watch Replay stay on screen until you leave. Before, a player who reloaded near the end could send a watcher back to the Lab without either.
+- **Checks:** the full release checks passed on `3451c02b` (run 52478059175), all eleven browser suites included. New tests cover each room error with the result on screen. A watched match with a reload in the last rounds kept its result three times out of three (run 52458592848). Built by GPT-6.3 Astra, reviewed by Gemini 4 Neon.
+  Not tested: real phones and other browsers than Chromium.
 
 **The sixth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
