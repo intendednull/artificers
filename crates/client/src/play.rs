@@ -509,6 +509,26 @@ pub(crate) fn watch_request_current(room: &RoomCode, nonce: [u8; 16]) -> bool {
         .unwrap_or(false)
 }
 
+/// The party may have cleared the game while its viewer was still playing
+/// the last turn. A refused renewal is final, but the room can already have
+/// sent every input. Let the room service read them before closing the link.
+pub(crate) fn watch_refused(room: &RoomCode, nonce: [u8; 16]) -> bool {
+    try_with_net(|n| {
+        if !n.watching()
+            || n.session.watch_room() != room
+            || n.session.watch_challenge() != Some(nonce)
+        {
+            return true; // A reply for a page or room we already left.
+        }
+        if n.session.lockstep().is_none() {
+            return false; // Initial admission failed.
+        }
+        n.watch_error = Some(ErrorCode::CannotWatch);
+        true
+    })
+    .unwrap_or(true)
+}
+
 pub(crate) fn answer_watch(
     room: &RoomCode,
     nonce: [u8; 16],
@@ -898,6 +918,8 @@ pub struct Net {
     /// Session events the rooms service has not consumed yet (lobby, blob and ephemeral events
     /// are not kept: the lobby is compared as a whole).
     events: Vec<SessionEvent>,
+    /// Report this only if the local log runs out before the result.
+    watch_error: Option<ErrorCode>,
     /// Relay rooms: seats we asked a spellbook for and have not seen one on yet.
     asked_books: Vec<SeatId>,
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
@@ -1622,6 +1644,7 @@ impl Net {
             saved_skin: SavedSkin::default(),
             skins: Vec::new(),
             events: Vec::new(),
+            watch_error: None,
             asked_books: Vec::new(),
             reconnects: 0,
             last_playing_ms: 0,
@@ -2792,7 +2815,9 @@ impl Net {
             let total = self.sub_ms + dt_ms.min(1_000) * sim::TICKS_PER_SECOND;
             let ticks = (total / 1000).min(MAX_TICKS_PER_CALL);
             self.sub_ms = total % 1000;
-            ticks
+            // A disconnected watcher must try at least one canonical step
+            // before no progress can mean a missing input.
+            ticks.max(u32::from(self.watch_error.is_some()))
         };
         let slice_start = catchup.then(Instant::now);
         let mut pumps = 0;
@@ -4059,14 +4084,23 @@ impl ClientRooms {
         }
         #[cfg(target_arch = "wasm32")]
         let mut host_events = Vec::new();
-        let Some((events, rtt, reconnecting)) = with_net(|n| {
+        let Some((events, rtt, reconnecting, watching)) = with_net(|n| {
             n.pump();
+            let watching = n.watching() && n.session.lockstep().is_some();
+            if watching && n.watch_error.is_some() && *n.session.state() != SessionState::Ended {
+                n.session.leave();
+            }
             #[cfg(target_arch = "wasm32")]
             if let Link::P2pHost(h) = &n.link {
                 host_events = h.drain_events();
             }
             let reconnecting = *n.session.state() == SessionState::Reconnecting;
-            (std::mem::take(&mut n.events), n.session.rtt(), reconnecting)
+            (
+                std::mem::take(&mut n.events),
+                n.session.rtt(),
+                reconnecting,
+                watching,
+            )
         }) else {
             self.online = None;
             return Vec::new();
@@ -4104,6 +4138,15 @@ impl ClientRooms {
         }
         for e in events {
             match (r.phase, e) {
+                (OnlinePhase::InRoom, SessionEvent::Failed(reason)) if watching => {
+                    with_net(|n| {
+                        n.watch_error = Some(match reason {
+                            Failure::Refused(code) => code,
+                            _ => ErrorCode::RoomNotFound,
+                        });
+                        n.session.leave();
+                    });
+                }
                 (
                     OnlinePhase::Joining { .. } | OnlinePhase::Rejoining,
                     SessionEvent::Welcome { seat, .. },
@@ -5106,6 +5149,7 @@ impl SimService for ClientSim {
                 n.begin_match();
             }
             let mut h = human;
+            let before = n.watch_error.and_then(|_| n.sim().map(Sim::tick_count));
             n.step(dt_ms, &mut h);
             HUMAN.with(|x| {
                 let mut x = x.borrow_mut();
@@ -5120,6 +5164,7 @@ impl SimService for ClientSim {
             }
             let not_sent = n.m.as_ref().is_some_and(|m| !m.over_sent);
             if not_sent && n.finished() {
+                n.watch_error = None;
                 n.record_completed_replay();
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
@@ -5142,6 +5187,18 @@ impl SimService for ClientSim {
                 if n.transport_kind == TransportKind::Relay && !n.session.watching() {
                     crate::seat_storage::clear();
                 }
+            } else if not_sent
+                && let Some(code) = n.watch_error
+                // A resolving turn can continue without another input. Live
+                // plays only its already released bundles at the usual pace.
+                && n.session.lockstep().is_some_and(|ls| if ls.is_live() {
+                    ls.live_buffered_ticks() == 0
+                } else {
+                    Some(ls.sim().tick_count()) == before
+                })
+            {
+                n.watch_error = None;
+                out.push(UiAction::JoinFailed(code));
             } else if not_sent
                 && n.transport_kind == TransportKind::Relay
                 && (n.should_leave_after_concede() || n.returns_after_giving_up())
@@ -5368,6 +5425,7 @@ pub(crate) mod tests {
     mod leader_replay;
     mod outdated_page;
     mod pick_delivery;
+    mod watch_result;
     use super::*;
     use crate::ui_view::core::Core;
     use ui::QaId;
