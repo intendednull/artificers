@@ -2,9 +2,12 @@
 //! before we place the notices, so rebuilding the HUD never flashes them over the dock.
 use super::{PrimaryWindow, UiGlobalTransform, rect_of};
 use bevy::prelude::*;
+use bevy::ui::CalculatedClip;
 
 #[derive(Component)]
-pub(super) struct Stack;
+pub(super) struct Stack {
+    pub watching: bool,
+}
 
 #[derive(Component)]
 pub(super) struct Region(pub &'static str);
@@ -34,16 +37,24 @@ fn gap(mut top: f32, bottom: f32, height: f32, mut obstacles: Vec<Rect>) -> (f32
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn place(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    mut scrolling: Local<f32>,
+    mut synced: ResMut<super::Synced>,
     window: Single<&Window, With<PrimaryWindow>>,
-    stack: Query<(Entity, &Children), With<Stack>>,
-    regions: Query<(Entity, &Region)>,
+    safe_area: Res<super::SafeAreaInsets>,
+    stack: Query<(Entity, &Children, &Stack)>,
+    regions: Query<(Entity, &Region, &InheritedVisibility)>,
     children: Query<&Children>,
     mut nodes: Query<(&ComputedNode, &mut UiGlobalTransform)>,
     // The cast hint is published on the main thread.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
-    let Ok((group, notices)) = stack.single() else {
+    synced.notice_clip = None;
+    let Ok((group, notices, stack)) = stack.single() else {
+        *scrolling = 0.;
         return;
     };
     let area = |e| nodes.get(e).ok().map(|(n, xf)| rect_of(n, xf));
@@ -60,14 +71,19 @@ pub(super) fn place(
         .map(|r| r.width() * 0.5)
         .fold(0., f32::max);
     let mut top = frame.min.y;
-    let mut bottom = window.height() * scale;
+    let mut bottom = (window.height() - safe_area.bottom) * scale;
     let mut obstacles = Vec::new();
-    for (e, region) in &regions {
+    for (e, region, visible) in &regions {
+        // HUD regions exist only while shown. The joystick is persistent.
+        if region.0 == "joystick" && !visible.get() {
+            continue;
+        }
         let Some(r) = area(e).filter(|r| !r.is_empty()) else {
             continue;
         };
         match region.0 {
             "top" => top = r.max.y + margin,
+            "watch" if stack.watching => bottom = bottom.min(r.min.y - margin),
             "bars" | "dock" | "pad" | "actions" => bottom = bottom.min(r.min.y - margin),
             _ => obstacles.push(r),
         }
@@ -84,15 +100,32 @@ pub(super) fn place(
     let (y, space) = gap(top, bottom, height, obstacles);
     // Layout starts from the original node styles on every frame. Translate
     // the whole stack including its text before measuring and drawing it.
-    let factor = (space / height).min(1.);
+    // A rare stack taller than the gap scrolls through it. Hold the first
+    // and last lines still for a quarter of the notice lifetime each.
+    let factor = (space / height).clamp(11. / 13., 1.);
+    let overflow = height * factor - space;
+    let mut target = Vec2::new(centre, y);
     let origin = Vec2::new(centre, frame.min.y);
-    let target = Vec2::new(centre, y);
+    if overflow > 0.5 {
+        let clip = Rect::new(frame.min.x, y, frame.max.x, y + space);
+        synced.notice_clip = Some(clip);
+        let elapsed = *scrolling / ui::model::TOAST_MS as f32;
+        target.y -= (overflow * (2. * elapsed - 0.5).clamp(0., 1.)).round();
+        *scrolling += time.delta_secs() * 1000.;
+    } else {
+        *scrolling = 0.;
+    }
     for entity in std::iter::once(group).chain(children.iter_descendants(group)) {
         if let Ok((_, mut xf)) = nodes.get_mut(entity) {
             let mut transform = xf.affine();
             transform.translation = target + (transform.translation - origin) * factor;
             transform.matrix2 *= factor;
             *xf = transform.into();
+            if let Some(clip) = synced.notice_clip {
+                commands.entity(entity).insert(
+                    CalculatedClip::default().with_rect(clip, &UiGlobalTransform::default()),
+                );
+            }
         }
     }
 }

@@ -826,6 +826,7 @@ fn match_messages(
             seat,
         });
         model.update(UiAction::Watchers(vec!["Moonstone".into()]));
+        model.update(UiAction::Transport(TransportState::Relay { rtt_ms: 115 }));
         core::with(|slot| *slot = c);
         let mut app = phone(size, safe);
         for (phase, active, note, alert) in [
@@ -833,6 +834,7 @@ fn match_messages(
             (Action, 1, long.as_str(), true),
             (TurnResolve, 0, long.as_str(), false),
             (Retreat, 0, long.as_str(), true),
+            (sim::TurnPhase::Sandbox, 0, long.as_str(), false),
         ] {
             let hint = (phone_size && seat.is_some() && active == 0)
                 .then_some(Rect::new(120., 96., 392., 151.));
@@ -844,6 +846,41 @@ fn match_messages(
             f.round = 12;
             f.ticks_left = Some(if phase == Retreat { 144 } else { 960 });
             f.callout = alert.then(|| "SUDDEN DEATH!".into());
+            if phase == TurnResolve && seat.is_some() {
+                // A second player on the keyboard puts the long local name in the heading font.
+                core::with(|c| {
+                    let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+                    lobby.seats[1].kind = proto::SeatKind::Human;
+                    lobby.seats[1].owner = lobby.seats[0].owner;
+                    c.shell.model.update(UiAction::RoomJoined { lobby, seat });
+                });
+            }
+            if phase == sim::TurnPhase::Sandbox {
+                f.live = Some(HudLive {
+                    lives: 3,
+                    sudden_death: true,
+                    ..default()
+                });
+                f.full_tide = true;
+                for n in 2..6 {
+                    let mut extra = f.artificers[1].clone();
+                    extra.id = sim::ArtificerId(n);
+                    extra.seat = Some(sim::SeatId(n));
+                    extra.lives = Some(3);
+                    f.artificers.push(extra);
+                }
+                core::with(|c| {
+                    let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+                    lobby.config.mode = sim::MatchMode::Live;
+                    c.shell.model.update(UiAction::RoomJoined { lobby, seat });
+                    c.shell
+                        .model
+                        .update(UiAction::Watchers(vec!["Moonstone".into()]));
+                    c.shell
+                        .model
+                        .update(UiAction::Transport(TransportState::Relay { rtt_ms: 115 }));
+                });
+            }
             core::with(|c| {
                 c.shell.model.update(UiAction::HudFacts(Box::new(f)));
                 c.shell
@@ -861,11 +898,30 @@ fn match_messages(
                 continue;
             };
             if !phone_size {
+                if notice.y < 560 {
+                    wrong.insert(format!("{what}: desktop notice moved to {notice:?}"));
+                }
                 continue;
             }
             let mut bad = |reason: String| {
                 wrong.insert(format!("{what}: {reason}"));
             };
+            let mut labels = app.world_mut().query::<(&Text, &UiGlobalTransform)>();
+            let font_scale = labels
+                .iter(app.world())
+                .find(|(t, _)| t.0.trim_end() == note.trim_end())
+                .map_or(0., |(_, xf)| xf.to_scale_angle_translation().0.y);
+            if phase == sim::TurnPhase::Sandbox {
+                let network = ids::HUD_NET_TRANSPORT.id();
+                if !bounds.contains_key(&network) {
+                    bad("missing network readout".into());
+                }
+            }
+            if notice.h < 16 || font_scale * 13. < 10.99 {
+                bad(format!(
+                    "notice missing or too small: {notice:?} scale {font_scale}"
+                ));
+            }
             let first = if phase == Retreat && seat.is_some() {
                 ids::HUD_PHASE
             } else {
@@ -883,12 +939,15 @@ fn match_messages(
             if !bounds.contains_key(&time.id()) {
                 bad(format!("missing {}", time.0));
             }
-            if notice.y < banner.y + banner.h || notice.y + notice.h > size.y as i32 - 100 {
+            let floor = size.y - safe.bottom - if seat.is_some() { 114. } else { 48. };
+            if notice.y < banner.y + banner.h || (notice.y + notice.h) as f32 > floor {
                 bad(format!(
                     "notice {notice:?} outside the space below {banner:?}"
                 ));
             }
             if let Some(hint) = hint
+                && notice.x < hint.max.x as i32
+                && notice.x + notice.w > hint.min.x as i32
                 && notice.y < hint.max.y as i32
                 && notice.y + notice.h > hint.min.y as i32
             {
@@ -913,6 +972,9 @@ fn match_messages(
                 let Some(tag) = app.world().get::<QaTag>(parent.parent()) else {
                     continue;
                 };
+                if tag.0 == first.id() && phase == TurnResolve && !text.0.contains(" 2") {
+                    bad(format!("lost seat number in {:?}", text.0));
+                }
                 if parts.contains(&tag.0) && info.glyphs.iter().any(|g| g.line_index > 0) {
                     bad(format!("wrapped {:?}", text.0));
                 }
