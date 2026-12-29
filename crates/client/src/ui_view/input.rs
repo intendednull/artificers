@@ -2263,6 +2263,12 @@ fn release_action(
 ) -> Option<UiAction> {
     let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
     match pressed? {
+        Hit::Solo { live } => {
+            if !press.dragged && release == Some(Hit::Solo { live }) {
+                c.solo_fight(live);
+            }
+            None
+        }
         Hit::ArenaPage { label, index } => {
             if !moved && release == Some(Hit::ArenaPage { label, index }) {
                 c.open_select_idx = index;
