@@ -19,7 +19,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::core_pipeline::core_2d::Transparent2d;
-use bevy::ecs::query::ROQueryItem;
 use bevy::ecs::system::{SystemParamItem, lifetimeless::SRes};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -334,17 +333,34 @@ struct ExtractedQuadBatches {
 }
 
 /// Pure grow-only bookkeeping shared by the GPU upload path and unit tests.
-#[derive(Default)]
 struct GpuBatchSlot<B> {
     buffer: Option<B>,
     quad_capacity: u32,
     quad_count: u32,
 }
 
-#[derive(Default)]
+impl<B> Default for GpuBatchSlot<B> {
+    fn default() -> Self {
+        Self {
+            buffer: None,
+            quad_capacity: 0,
+            quad_count: 0,
+        }
+    }
+}
+
 struct SharedIndexSlot<B> {
     buffer: Option<B>,
     quad_capacity: u32,
+}
+
+impl<B> Default for SharedIndexSlot<B> {
+    fn default() -> Self {
+        Self {
+            buffer: None,
+            quad_capacity: 0,
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -598,16 +614,25 @@ mod tests {
         b.shared.lock().unwrap().generation
     }
 
-    #[derive(Default)]
     struct SyncPlan<B> {
         batches: MainEntityHashMap<GpuBatchSlot<B>>,
         shared_indices: SharedIndexSlot<B>,
     }
 
+    impl<B> Default for SyncPlan<B> {
+        fn default() -> Self {
+            Self {
+                batches: MainEntityHashMap::default(),
+                shared_indices: SharedIndexSlot::default(),
+            }
+        }
+    }
+
     #[derive(Default)]
     struct MockGpu {
         plan: SyncPlan<u32>,
-        next_buf: u32,
+        next_vbuf: u32,
+        next_ibuf: u32,
         vertex_creates: Vec<(u32, u64)>,
         vertex_writes: Vec<(u32, usize)>,
         index_creates: Vec<(u32, u64)>,
@@ -648,7 +673,8 @@ mod tests {
             self.vertex_writes.clear();
             self.index_creates.clear();
             self.index_writes.clear();
-            let next_buf = &mut self.next_buf;
+            let next_vbuf = &mut self.next_vbuf;
+            let next_ibuf = &mut self.next_ibuf;
             let v_creates = &mut self.vertex_creates;
             let v_writes = &mut self.vertex_writes;
             let i_creates = &mut self.index_creates;
@@ -658,15 +684,15 @@ mod tests {
                 &mut self.plan.batches,
                 &mut self.plan.shared_indices,
                 |size| {
-                    *next_buf += 1;
-                    v_creates.push((*next_buf, size));
-                    *next_buf
+                    *next_vbuf += 1;
+                    v_creates.push((*next_vbuf, size));
+                    *next_vbuf
                 },
                 |&id, bytes| v_writes.push((id, bytes.len())),
                 |size| {
-                    *next_buf += 1;
-                    i_creates.push((*next_buf, size));
-                    *next_buf
+                    *next_ibuf += 1;
+                    i_creates.push((*next_ibuf, size));
+                    *next_ibuf
                 },
                 |&id, bytes| i_writes.push((id, bytes.len())),
             );
