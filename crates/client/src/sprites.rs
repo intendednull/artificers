@@ -2567,6 +2567,41 @@ mod tests {
     }
 
     #[test]
+    fn every_player_rim_has_ink_against_matching_clouds() {
+        let data = GameData::load().unwrap();
+        let luma = |hex: &str| {
+            crate::palette::hex_linear(hex)
+                .truncate()
+                .dot(Vec3::new(0.2126, 0.7152, 0.0722))
+                + 0.05
+        };
+        let ink = rgba("#0A0C10");
+        for mode in 0..=3 {
+            let colors =
+                crate::palette::colorblind_player_hexes(&data.present.render.player_colors, mode);
+            for (seat, color) in colors.iter().enumerate() {
+                assert!(luma(color) / luma("#0A0C10") >= 3.);
+                let rim = rgba(color);
+                let arch = Archetype::from_seat(seat);
+                for pose in ALL_POSES {
+                    for width in [1, 2] {
+                        let frame = artificer_image(arch, pose, rim, width);
+                        let stride = frame.width() as usize * 4;
+                        for row in frame.data.unwrap().chunks_exact(stride) {
+                            let mut line = row.chunks_exact(4).filter(|p| p[3] != 0);
+                            let Some(first) = line.next() else { continue };
+                            assert_eq!(first, ink);
+                            if let Some(last) = line.next_back() {
+                                assert_eq!(last, ink);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn outline_width_two_expands_silhouette_rim_without_clipping() {
         let rim = rgba("#3EEAD8");
         let img1 = artificer_image(Archetype::Lamplighter, Pose::Idle0, rim, 1);

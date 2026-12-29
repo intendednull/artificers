@@ -698,6 +698,8 @@ mod tests {
             Flavor::Ice,
             Flavor::Snow,
             Flavor::Flux,
+            Flavor::Powder,
+            Flavor::Brimstone,
         ] {
             let marked = |alpha: f32, x: f32, y: f32| {
                 let at = |a| tone.shade(base, a, Vec2::ZERO, Vec2::new(x, y), 0., 0.);
