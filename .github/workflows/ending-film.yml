@@ -1,0 +1,87 @@
+name: Watch the result
+
+# Plays the next versions as a person would and keeps films and pictures. Throwaway, only on this branch: a read-only token,
+# no secrets. The web builds come from finished runs of the release checks; `targets.json` says from which.
+on:
+  push:
+    branches: [wip/watcher-film]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: watcher-film-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  previous:
+    name: Diagnostic viewer and stock relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - name: Build the page
+        env:
+          CARGO_INCREMENTAL: '0'
+          TRUNK_SKIP_VERSION_CHECK: 'true'
+        run: |
+          python3 scripts/first-player/markers.py
+          git rev-parse HEAD
+          nix develop --command trunk build --release --cargo-profile web --dist out/dist
+          nix develop --command cargo build -p relay
+          cp target/debug/relay out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web
+          path: out
+          retention-days: 1
+  play:
+    name: ${{ matrix.play.story }}
+    needs: previous
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        play: [{story: steady}, {story: brief}, {story: slow}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+      - name: Play
+        shell: bash
+        env:
+          DELAY: ${{ matrix.play.story }}
+        run: |
+          chmod +x out/relay
+          nix develop .#browser --command scripts/first-player/run.sh films ending | tee play.txt
+          tail -40 play.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep films and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: films-${{ matrix.play.story }}
+          path: |
+            films/story.jsonl
+            films/*/pics/*.png
+            films/*/film/*/*.jpg
+            films/*/film/*/log.json
+            films/*/trace*.json
+            films/*/console.json
+            films/*/play.log
+          retention-days: 1
