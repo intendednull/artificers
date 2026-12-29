@@ -47,7 +47,7 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
   const warnings = new Map([['Next: acid rain','01-acid'], ['Next: oil and lightning','02-oil'],
     ['Next: ember meteors','04-embers'], ['The sky picks the highest','06-highest']]);
   let passed = -1;
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 1700; i++) {
     const s = await game();
     if (s.outcome || !s.running) break;
     const snap = await ui('snapshot');
@@ -58,8 +58,8 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
       await shot(warnings.get(alert), s);
       if (box) console.log('warning box', JSON.stringify(box));
     }
-    if (age >= 600 && age < 1020 && age % 105 > 10 && age % 105 < 60) await shot('03-rails', s);
-    if (age >= 1020 && age < 1440 && age % 105 > 10 && age % 105 < 60) await shot('05-landing', s);
+    if (age >= 600 && age < 1020 && (age - 180) % 105 > 25 && (age - 180) % 105 < 75) await shot('03-rails', s);
+    if (age >= 1020 && age < 1440 && (age - 180) % 105 > 25 && (age - 180) % 105 < 75) await shot('05-landing', s);
     if (age >= 2700) {
       await shot('07-target', s);
       break;

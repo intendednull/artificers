@@ -608,6 +608,8 @@ impl UiModel {
         {
             config.phase_ticks.action = Some(1800);
         }
+        // Camera fixture for the Round 6 duel only, long enough to see the last forecast.
+        if id.as_str()=="select.lobby.sd_round" && config.sudden_death.calamity==Some(Calamity::AlchemicalStorm) {config.hp=1000;}
         vec![UiEffect::Lobby(LobbyOp::SetConfig(config))]
     }
 
