@@ -331,6 +331,7 @@ fn highlight(rows: &[PostMatchRow], casts: &[ui::CastLogEntry]) -> String {
     // reactions can contribute, so this describes timing without assigning KOs.
     if let Some(cast) = casts
         .iter()
+        .filter(|c| c.seat != ui::CastLogEntry::STORM)
         .max_by_key(|c| c.chain)
         .filter(|c| c.chain >= 3)
     {
@@ -3230,13 +3231,15 @@ impl Net {
                     || (l.outcome().is_some() && l.desync().is_none() && l.recording_complete())
             });
         let score = &ls.sim().score;
-        let highlight = Some(if score.storm_damage > 0 {
-            format!(
-                "Damage by the Storm · {} · {} KO",
-                score.storm_damage, score.storm_kos
-            )
-        } else {
-            highlight(&rows, &cast_log)
+        let highlight = Some(highlight(&rows, &cast_log));
+        // Keep Crown Hunt's explanation if it has one.
+        let why = why.or_else(|| {
+            (score.storm_kos > 0).then(|| {
+                format!(
+                    "{} KO by the Storm · {} damage",
+                    score.storm_kos, score.storm_damage
+                )
+            })
         });
         Some(PostMatchFacts {
             gave_up: false,

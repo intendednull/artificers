@@ -149,7 +149,7 @@ impl Sim {
 | 2 | `flags` | `MOVED` (transient within a tick, §2.4), `BURNING`, `CHARGED`, `DECAL` (§3.6), four spare. |
 | 3 | `shade` | Colour variant assigned at creation; travels with the cell so moving sand does not shimmer. |
 
-The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim memory directly (§2.8).
+The renderer packs the visible fields into an `Rg8Uint` texture (§2.8). The simulator keeps all four bytes.
 
 **Chunks are metadata, not storage.** The grid is covered by 32×32 chunks (16×9 for 512×288; edge chunks are clipped for sizes that are not multiples of 32). Each chunk holds: current and next dirty rectangle, a render-dirty rectangle, a cached hash and a hash-dirty bit. Supported sizes: 512×288 canonical, 640×360 large, hard cap 1024×576.
 
@@ -209,7 +209,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 
 | Stage | What happens |
 | :--- | :--- |
-| Upload | The cell array is one `Rgba8Uint` texture. Each frame the extract step groups the dirty chunks (from `Sim::drain_render_dirty`) into a few rectangles and calls `RenderQueue::write_texture` for each, straight from the cells (`texSubImage2D` on WebGL2). Neighbours share a rectangle when that sends at most 32 KB more, about what one more write costs. A whole board is 590 KB at 512×288 and 2.3 MB at 1024×576. |
+| Upload | Extract groups dirty 32×32 chunks into rectangles. Each `Rg8Uint` texel carries the material in R and the burning and charged flags plus two shade bits in G. The renderer packs each rectangle into a reusable buffer for `RenderQueue::write_texture` (`texSubImage2D` on WebGL2). Neighbours share a write at up to 16 KiB extra. A whole board costs 288 KiB at 512×288 and 1,152 KiB at 1024×576. |
 | World pass | One quad with a custom 2D material. The fragment shader does `textureLoad` on the cell texture, looks up a small material LUT texture (colour by `mat` × `shade`, plus per-material render parameters), samples four neighbours for the edge highlight and inner shadow that CD §4.1 calls the polish layer, and animates liquids, `BURNING` and `CHARGED` from a time uniform. |
 | Light pass | Emissive cells, projectiles and wand tips are written to a quarter-resolution target (128×72), blurred separably and added back with flicker (UA §1.3). The prototype ships the simple version; the world pass must render correctly with it switched off (`toggle.settings.bloom`). |
 | Sprites | Wizards, projectiles and props are ordinary nearest-filtered sprites mirrored from sim bodies. Wizard skins are composited on the CPU into a small atlas at match load, with the team rim outline baked in. |

@@ -39,8 +39,7 @@ bitflags::bitflags! {
 
 /// One grid cell: 4 bytes, array-of-structs, one flat row-major array (tech §2.3).
 ///
-/// The layout is also the GPU texture format (`Rgba8Uint`): R = `mat`, G = `aux`, B = `flags`,
-/// A = `shade`. Do not reorder fields.
+/// Simulation and snapshot layout. The renderer packs the visible fields separately.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(C)]
 pub struct Cell {
@@ -62,7 +61,7 @@ impl Cell {
         shade: 0,
     };
 
-    /// The cell as its four texture bytes `[mat, aux, flags, shade]`.
+    /// The cell as four bytes `[mat, aux, flags, shade]`.
     pub const fn to_bytes(self) -> [u8; 4] {
         [self.mat.0, self.aux, self.flags.bits(), self.shade]
     }
