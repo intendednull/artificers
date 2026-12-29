@@ -73,7 +73,7 @@ shot('lab')
 if p.touch:p.send(op='drag',**{'from':[84,280],'to':[34,260],'steps':5,'hold_end_ms':400})
 else:p.send(op='hold',keys=['KeyA','KeyW'],ms=450)
 shot('walk')
-if 'btn.wardrobe.save_back' in p.nodes():click('btn.wardrobe.save_back');shot('lab-return')
+if 'btn.wardrobe.save_back' in p.nodes():p.problem('swipe opened the wardrobe');click('btn.wardrobe.save_back');shot('lab-return')
 for live in (False,True):
     try:match(live)
     except Exception as err:
