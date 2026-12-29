@@ -431,6 +431,12 @@ See [sizes and replay timing](perf/2026-12-27-live-watch.md).
 
 ### 4.4 Wire protocol
 
+Room protocol 12 accompanies SIM 47. The existing calamity choice selects the Storm.
+Each peer derives strikes from the seed and the round or Live clock. A powder launch
+adds a flight countdown to the Artificer snapshot. A queued explosion distinguishes a
+powder payload from a shot that ignites loose powder. The new content hash and simulation
+version require a fresh room handshake. The party protocol stays unchanged.
+
 Room protocol 11 appends `live_rules` to the match config: the Live Trial mode, chosen by the
 host. The last Live Trial hash also carries a tally of knockouts and stolen lives, exactly
 beside an outcome. The tally is no part of the vote; the relay only counts it, without names.

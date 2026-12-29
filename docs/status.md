@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**v0.47.0 candidate · SIM 47 · room protocol 12**
+
+- Hosts can pick **Alchemical Storm** under Match Rules. Acid rain eats through cover, lightning hits the oil, then ember meteors fall. After two passes the sky picks the highest player, even under a roof. Rising Lava Tide stays the default.
+- **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you.
+- The cast log groups the Storm’s hits. Players keep their awards. Phones get the same rain with half the texture data per cell.
+- The arenas are unchanged. The new simulation needs a matching game version in every seat. See [the weather rules](creative-design.md#alchemical-storm) and [the keg tests](playtest/keg-launches.md).
+
 **The fourth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Scores say how much damage was indirect,** such as “291 damage (97 indirect)”. The cast log shows the total for all scores and says that pools and burning can count without a known cast. In a replay, damage, blasts and knockouts appear only when they happen, also after jumping back.

@@ -149,7 +149,10 @@ and a meteor blast, even through a roof or spawn shield. Equal heights use a see
 This happens once per turn or every second in Live. Crown Hunt continues to credit a recent
 rival and transfer a leader’s life under the same rule as the tide.
 
-The summary and cast log track damage from weather cells and strikes as **the Storm**.
+The cast log totals hits by the Storm across both passes, with separate lines for acid,
+oil and lightning, embers and the final barrage. A replay shows only damage and knockouts
+through the current tick. Awards stay with players. A Storm knockout can have its own line
+when the summary has no Crown Hunt finish to explain.
 Materials created by a reaction, later status effects and falls use the usual attribution.
 A spell can still earn a knockout in Live when the weather finishes the target.
 
