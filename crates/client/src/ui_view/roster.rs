@@ -7,9 +7,15 @@ use sim::Px;
 use crate::camera::CameraRig;
 use crate::game::{Actors, cell_to_world};
 
-/// The background of the list, while it isn't see-through for another reason.
+/// The phone roster stays transparent while picking a respawn.
 #[derive(Component)]
-pub struct Panel;
+pub struct Panel {
+    pub picking: bool,
+}
+
+/// The active row draws another layer of colour over the panel.
+#[derive(Component)]
+pub struct Highlight;
 
 /// A framed part of the match HUD. Its frame reaches further than the controls and numbers in
 /// it, which are all that the QA bounds know.
@@ -31,10 +37,12 @@ pub(crate) fn frames<'a>(
 
 const SOLID: f32 = 0.92;
 const CLEAR: f32 = 0.35;
+pub const TINT: f32 = 0.11;
+pub const GLOW: f32 = 0.65;
 /// The whole way takes a fifth of a second.
 const FADE_PER_SEC: f32 = (SOLID - CLEAR) * 5.0;
 /// Half the size of an Artificer with the sign over the head, and half of a Ball's, in cells.
-const ARTIFICER: Vec2 = Vec2::new(7.0, 18.0);
+const ARTIFICER: Vec2 = Vec2::new(11.0, 18.0);
 const BALL: Vec2 = Vec2::splat(4.0);
 
 /// Whether something of `half` cells around `at` is behind `panel` (logical window pixels).
@@ -45,29 +53,74 @@ fn behind(panel: Rect, rig: &CameraRig, size: (u16, u16), at: Px, half: Vec2) ->
     !panel.intersect(thing).is_empty()
 }
 
+// Keep one fade across HUD rebuilds. A few pixels of clearance before
+// restoring the colour keep camera rounding at the edge from pulsing it.
+#[derive(Default)]
+pub struct Fade {
+    alpha: Option<f32>,
+    covered: bool,
+}
+
+impl Fade {
+    fn bounds(&self, panel: Rect) -> Rect {
+        if self.covered {
+            panel.inflate(5.)
+        } else {
+            panel
+        }
+    }
+
+    fn advance(&mut self, covered: bool, dt: f32) -> f32 {
+        self.covered = covered;
+        let goal = if covered { CLEAR } else { SOLID };
+        let step = FADE_PER_SEC * dt.min(0.1);
+        let now = self.alpha.unwrap_or(goal);
+        let next = now + (goal - now).clamp(-step, step);
+        self.alpha = Some(next);
+        next
+    }
+}
+
+fn highlight(alpha: f32, fill: &mut BackgroundColor, border: &mut BorderColor) {
+    let strength = ((alpha - CLEAR) / (SOLID - CLEAR)).clamp(0., 1.);
+    fill.0.set_alpha(TINT * strength);
+    // Leave the leading stripe, arrow and all the figures at full strength.
+    border.top.set_alpha(GLOW * strength);
+    border.bottom.set_alpha(GLOW * strength);
+    border.right.set_alpha(GLOW * strength);
+}
+
 pub fn see_through(
     time: Res<Time<Real>>,
     rig: Option<Res<CameraRig>>,
     actors: Option<Res<Actors>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut panels: Query<(&ComputedNode, &UiGlobalTransform, &mut BackgroundColor), With<Panel>>,
-    mut alpha: Local<Option<f32>>,
+    mut panels: Query<(&Panel, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor)>,
+    mut rows: Query<(&Highlight, &mut BackgroundColor, &mut BorderColor), Without<Panel>>,
+    mut fade: Local<Fade>,
 ) {
     let (Some(rig), Some(actors), Ok(window)) = (rig, actors, window.single()) else {
         return;
     };
-    for (node, xf, mut color) in &mut panels {
+    for (panel, node, xf, mut color) in &mut panels {
         let rect = super::rect_of(node, xf);
         let scale = window.scale_factor().max(0.01);
         let rect = Rect::from_corners(rect.min / scale, rect.max / scale);
-        let covered = (actors.artificers.iter().filter(|w| w.alive))
-            .any(|w| behind(rect, &rig, actors.size, w.pos, ARTIFICER))
+        let rect = fade.bounds(rect);
+        let covered = panel.picking
+            || (actors.artificers.iter().filter(|w| w.alive))
+                .any(|w| behind(rect, &rig, actors.size, w.pos, ARTIFICER))
             || (actors.bodies.iter()).any(|b| behind(rect, &rig, actors.size, b.pos, BALL));
-        let goal = if covered { CLEAR } else { SOLID };
-        let step = FADE_PER_SEC * time.delta_secs().min(0.1);
-        let now = alpha.unwrap_or(goal);
-        let next = now + (goal - now).clamp(-step, step);
-        *alpha = Some(next);
+        let previous = fade.alpha;
+        if panel.picking {
+            fade.alpha = Some(CLEAR);
+        }
+        let next = fade.advance(covered, time.delta_secs());
+        for (_, mut fill, mut border) in &mut rows {
+            if fill.is_added() || previous != Some(next) {
+                highlight(next, &mut fill, &mut border);
+            }
+        }
         if (color.0.alpha() - next).abs() > 1e-3 {
             color.0.set_alpha(next);
         }
@@ -79,6 +132,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_turn_highlight_yields_and_stays_clear_through_edge_jitter() {
+        for width in [148., 256.] {
+            let panel = Rect::new(0., 0., width, 134.);
+            let mut fade = Fade::default();
+            let mut fill = BackgroundColor(Color::WHITE);
+            let mut border = BorderColor::all(Color::WHITE);
+            assert_eq!(fade.advance(false, 0.), SOLID);
+            let halfway = fade.advance(true, 0.1);
+            assert!(halfway > CLEAR && halfway < SOLID);
+            for offset in [1., -1., 2., -2.] {
+                let covered = fade.bounds(panel).max.x > width + offset;
+                let alpha = fade.advance(covered, 0.1);
+                highlight(alpha, &mut fill, &mut border);
+                assert!(fill.0.alpha() < 1e-5 && border.right.alpha() < 1e-5);
+                assert_eq!(border.left.alpha(), 1.);
+            }
+            assert!(fade.bounds(panel).max.x < width + 6.);
+            fade.advance(false, 0.1);
+            highlight(fade.advance(false, 0.1), &mut fill, &mut border);
+            assert!((fill.0.alpha() - TINT).abs() < 1e-5);
+            assert!((border.top.alpha() - GLOW).abs() < 1e-5);
+        }
+    }
+
+    #[test]
     fn a_player_counts_as_covered_from_the_first_visible_pixel() {
         // An arena of 512×288 cells at 2 pixels a cell in the middle of 1280×720.
         let rig = CameraRig::for_test(Vec2::ZERO, 2.0, Vec2::new(1280.0, 720.0));
@@ -86,8 +164,8 @@ mod tests {
         let at = |x, y, half| behind(panel, &rig, (512, 288), Px { x, y }, half);
         // Its left edge is at 128 pixels, its top at 72: the panel ends at cell (86, 64).
         assert!(at(40, 40, ARTIFICER));
-        assert!(at(92, 40, ARTIFICER));
-        assert!(!at(94, 40, ARTIFICER));
+        assert!(at(96, 40, ARTIFICER));
+        assert!(!at(98, 40, ARTIFICER));
         assert!(at(40, 81, ARTIFICER));
         assert!(!at(40, 83, ARTIFICER));
         assert!(!at(92, 40, BALL));

@@ -1276,8 +1276,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     BackgroundColor(t.slate_bg.with_alpha(if see_through { 0.35 } else { 0.92 })),
                     BorderColor::all(t.ink_border),
                 ));
-                if live && is_match && r.name == "wizards" && !see_through {
-                    e.insert(super::roster::Panel);
+                if live && is_match && r.name == "wizards" {
+                    e.insert(super::roster::Panel {
+                        picking: see_through,
+                    });
                 }
             }
             if !live {
@@ -5425,7 +5427,7 @@ fn spawn_artificer_row(
     }
 
     let (border_rect, border_color, bg_color) = if is_active {
-        let glow = pc.with_alpha(0.65);
+        let glow = pc.with_alpha(super::roster::GLOW);
         (
             UiRect {
                 left: Val::Px(4.0),
@@ -5439,7 +5441,7 @@ fn spawn_artificer_row(
                 right: glow,
                 bottom: glow,
             },
-            pc.with_alpha(0.11),
+            pc.with_alpha(super::roster::TINT),
         )
     } else {
         (
@@ -5476,6 +5478,7 @@ fn spawn_artificer_row(
         BackgroundColor(bg_color),
         border_color,
     ))
+    .insert_if(super::roster::Highlight, || is_active && live.is_some())
     .with_children(|row| {
         // Line 1: [▸] Real Name [(You)]
         row.spawn(Node {
@@ -5781,7 +5784,7 @@ impl SlimRow {
             }
         };
         let glow = if self.is_active {
-            pc.with_alpha(0.65)
+            pc.with_alpha(super::roster::GLOW)
         } else {
             Color::NONE
         };
@@ -5795,7 +5798,7 @@ impl SlimRow {
                 ..default()
             },
             BackgroundColor(if self.is_active {
-                pc.with_alpha(0.11)
+                pc.with_alpha(super::roster::TINT)
             } else {
                 Color::NONE
             }),
@@ -5806,6 +5809,7 @@ impl SlimRow {
                 bottom: if self.is_active { glow } else { t.ink_border },
             },
         ))
+        .insert_if(super::roster::Highlight, || self.is_active && live.is_some())
         .with_children(|row| {
             if self.is_active {
                 row.spawn((
