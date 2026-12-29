@@ -5518,7 +5518,9 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
             sim::SpellRef(rail)
         };
         let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
-        lobby.seats[0].spellbook.spells[0] = legacy_heavy;
+        let mut book = c.shell.model.hud_book_ref().clone();
+        book.spells[0] = legacy_heavy;
+        lobby.seats[0].spellbook = Some(book);
         c.act(UiAction::RoomJoined {
             lobby,
             seat: Some(sim::SeatId(0)),
