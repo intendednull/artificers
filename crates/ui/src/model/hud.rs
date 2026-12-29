@@ -2608,6 +2608,86 @@ pub(super) mod tests {
         }
     }
 
+    fn watching_duel() -> UiModel {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        let lobby = two_player_lobby();
+        m.party.watching = Some(lobby.room.clone());
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: None,
+        });
+        assert!(m.watching());
+        m
+    }
+
+    #[test]
+    fn a_watcher_keeps_result_and_replay_after_every_late_room_error() {
+        use proto::ErrorCode::*;
+        let late = [
+            VersionMismatch,
+            RoomNotFound,
+            RoomFull,
+            InProgress,
+            NotAdmin,
+            CannotStart,
+            BadToken,
+            TooLarge,
+            RateLimited,
+            Malformed,
+            MapTooSmall,
+            CannotWatch,
+        ]
+        .into_iter()
+        .map(UiAction::JoinFailed)
+        .chain([UiAction::Party(crate::PartyUiEvent::Error(
+            proto::PartyErrorCode::CannotWatch,
+        ))]);
+        for action in late {
+            let mut m = watching_duel();
+            m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+                outcome: Some(sim::Outcome::Draw),
+                rows: vec![],
+                gave_up: false,
+                has_replay: true,
+                highlight: None,
+                why: None,
+                cast_log: vec![],
+            })));
+            let before = m.view();
+            let winner = ids::READOUT_POST_WINNER.id();
+            let replay = ids::BTN_POST_WATCH_REPLAY.id();
+            assert!(before.nodes[&replay].enabled);
+            let effects = m.update(action);
+            assert!(
+                !effects
+                    .iter()
+                    .any(|e| matches!(e, crate::UiEffect::LeaveRoom))
+            );
+            let view = m.view();
+            assert_eq!(view.nodes[&winner].value, before.nodes[&winner].value);
+            assert!(view.nodes[&replay].enabled);
+            assert!(!view.nodes.contains_key(&ids::TOAST_PARTY_NOTICE.id()));
+            let actions = m.update(UiAction::Click(replay));
+            assert!(
+                actions
+                    .iter()
+                    .any(|e| matches!(e, crate::UiEffect::Replay(crate::ReplayOp::OpenLatest)))
+            );
+        }
+    }
+
+    #[test]
+    fn a_watcher_without_a_result_still_gets_the_lab_message() {
+        let mut m = watching_duel();
+        m.update(UiAction::JoinFailed(proto::ErrorCode::RoomNotFound));
+        let v = m.view();
+        assert_eq!(v.active_screen, ids::SCREEN_TITLE.id());
+        assert_eq!(
+            v.nodes[&ids::TOAST_PARTY_NOTICE.id()].label,
+            "That match is over"
+        );
+    }
+
     #[test]
     fn a_watcher_sees_whose_retreat_it_is() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
