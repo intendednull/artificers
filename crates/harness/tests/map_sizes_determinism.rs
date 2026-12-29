@@ -155,7 +155,8 @@ fn inv2_native_vs_wasm_sml_and_extremes() {
         ("Tall", "tall", "7", "600"),
         ("Small", "s", "7", "600"),
         ("Wide", "wide", "7", "600"),
-        ("Medium", "m", "7", "600"),
+        // As in the native test, seed 7 ends before the fifth sample here.
+        ("Medium", "m", "11", "600"),
         ("Large", "l", "7", "600"),
     ] {
         let native = Command::new(&native_bin)

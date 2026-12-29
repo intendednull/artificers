@@ -12,6 +12,11 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Keg launches.** Five of 36 powder contacts used to trap a player in fresh embers.
+Recheck a fuse from both ends and a shot into a keg at the caster's feet. Look for fire after
+the throw and a second change of direction from a later keg, with no second reaction hit in
+the same damage tick. [Contact and spell checks](keg-launches.md).
+
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.
