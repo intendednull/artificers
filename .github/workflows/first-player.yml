@@ -15,42 +15,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  previous:
-    name: Previous viewer and relay
+  targets:
+    name: What is played
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      plays: ${{ steps.read.outputs.plays }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: v0.46.0
           persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - name: Build the previous release
-        env:
-          CARGO_INCREMENTAL: '0'
-          TRUNK_SKIP_VERSION_CHECK: 'true'
-        run: |
-          git rev-parse HEAD
-          nix develop --command trunk build --release --cargo-profile web --dist out/dist
-          nix develop --command cargo build -p relay
-          cp target/debug/relay out/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: web
-          path: out
-          retention-days: 1
+      - id: read
+        run: echo "plays=$(jq -c . scripts/first-player/targets.json)" >> "$GITHUB_OUTPUT"
+
   play:
     name: ${{ matrix.play.story }} on ${{ matrix.play.commit }}
-    needs: previous
+    needs: targets
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
-        play: [{story: oldturns, commit: v0.46.0}, {story: oldlive, commit: v0.46.0}]
+        play: ${{ fromJSON(needs.targets.outputs.plays) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,8 +48,10 @@ jobs:
           browser: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: web
+          name: ${{ matrix.play.web || 'web' }}
           path: out
+          run-id: ${{ matrix.play.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Play
         shell: bash
         env:
@@ -78,7 +67,6 @@ jobs:
           name: films-${{ matrix.play.story }}
           path: |
             films/story.jsonl
-            films/*.artreplay
             films/*/pics/*.png
             films/*/film/*/*.jpg
             films/*/film/*/log.json

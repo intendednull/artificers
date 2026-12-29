@@ -1,17 +1,4 @@
 [
-  {
-    "story": "crown",
-    "run": 52436525227,
-    "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
-  },
-  {
-    "story": "mill",
-    "run": 52436525227,
-    "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
-  },
-  {
-    "story": "normal",
-    "run": 52436525227,
-    "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
-  }
+  {"story":"skyturns","run":52439471322,"web":"storm-web","commit":"873d1573"},
+  {"story":"skycrown","run":52439471322,"web":"storm-web","commit":"873d1573"}
 ]
