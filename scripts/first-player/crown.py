@@ -1,2 +1,2 @@
 from match import match
-match('Crown Hunt','Gallows Bridges',3)
+match('Crown Hunt','Gallows Bridges',2)

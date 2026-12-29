@@ -1,31 +1,6 @@
 [
   {
-    "story": "lab",
-    "run": 52418021535,
-    "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
-  },
-  {
-    "story": "turns",
-    "run": 52418021535,
-    "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
-  },
-  {
     "story": "crown",
-    "run": 52418021535,
-    "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
-  },
-  {
-    "story": "normal",
-    "run": 52418021535,
-    "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
-  },
-  {
-    "story": "messages",
-    "run": 52418021535,
-    "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
-  },
-  {
-    "story": "waiting",
     "run": 52418021535,
     "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
   }
