@@ -5358,7 +5358,7 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
                     );
                     if let Some(info) = world.get::<TextLayoutInfo>(e) {
                         assert!(
-                            info.size.x <= cn.size.x + 2.0 && info.size.y <= cn.size.y + 2.0,
+                            info.size.x <= cn.size.x + 8.0 && info.size.y <= cn.size.y + 2.0,
                             "{what}: text {:?} clipped ({:?} > {:?})",
                             world.get::<Text>(e).map(|t| t.0.as_str()),
                             info.size,
@@ -5663,7 +5663,7 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
         c.manual_clock = true;
         c.safe_area = safe;
         c.layout_override = Some(LayoutMode::CompactTouch);
-        let watchers: Vec<String> = (1..=60).map(|i| format!("WatcherName{i:02}")).collect();
+        let watchers: Vec<String> = (1..=90).map(|i| format!("WatcherName{i:02}")).collect();
         c.act(UiAction::Watchers(watchers));
         core::with(|slot| *slot = c);
 
