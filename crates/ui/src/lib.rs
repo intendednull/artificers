@@ -1100,6 +1100,9 @@ pub struct ReplayFacts {
     pub builds: String,
     #[serde(default)]
     pub local_only: bool,
+    /// Match-wide indirect damage to others credited through the playback tick.
+    #[serde(default)]
+    pub indirect_damage: u32,
     pub cast_log: Vec<CastLogEntry>,
 }
 
