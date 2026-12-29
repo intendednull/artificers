@@ -52,13 +52,45 @@ jobs:
           path: out
           run-id: ${{ matrix.play.run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.play.old
+        with:
+          name: web
+          path: earlier
+          run-id: ${{ matrix.play.old }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.play.archive
+        with:
+          pattern: films-old*
+          path: earlier
+          run-id: ${{ matrix.play.archive }}
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.play.story == 'direct'
+        with:
+          ref: ${{ matrix.play.commit }}
+          persist-credentials: false
+          path: candidate
       - name: Play
         shell: bash
         env:
           STORY: ${{ matrix.play.story }}
         run: |
           chmod +x out/relay
-          nix develop .#browser --command scripts/first-player/run.sh films "$STORY" | tee play.txt
+          if [[ "$STORY" == direct ]]; then
+            nix develop .#browser --command bash scripts/first-player/current.sh | tee play.txt
+          else
+            if [[ "$STORY" == archive ]]; then
+              mkdir -p archives
+              cp earlier/films-old*/*.artreplay archives/
+            elif [[ "$STORY" == oldpage || "$STORY" == latest ]]; then
+              mv out/dist candidate-dist
+              mv earlier/dist out/dist
+              STORY=oldpage
+            fi
+            nix develop .#browser --command scripts/first-player/run.sh films "$STORY" | tee play.txt
+          fi
           tail -40 play.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Keep films and pictures
         if: always()
