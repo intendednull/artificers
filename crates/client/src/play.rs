@@ -1140,6 +1140,7 @@ impl ReplayScore {
 struct RecordedTickFlags {
     turn_began: Option<SeatId>,
     sudden_death_began: bool,
+    turn_warning: bool,
     full_tide_began: bool,
 }
 
@@ -1163,7 +1164,14 @@ fn tick_callout(
     } else if flags.sudden_death_began {
         Some(match calamity {
             Some(sim::Calamity::LavaTide) => ("SUDDEN DEATH — LAVA TIDE RISING!", 3_000),
-            Some(sim::Calamity::AlchemicalStorm) => ("Next: acid rain", 2_200),
+            Some(sim::Calamity::AlchemicalStorm) => (
+                if flags.turn_warning {
+                    crate::scene::ROUND_FORECASTS[0]
+                } else {
+                    crate::scene::LIVE_FORECASTS[0]
+                },
+                2_200,
+            ),
             _ => ("SUDDEN DEATH!", 3_000),
         })
     } else {
@@ -1242,6 +1250,7 @@ fn apply_match_events(
             }
             SimEvent::SuddenDeath { .. } => {
                 flags.sudden_death_began = true;
+                flags.turn_warning = !m.live;
             }
             SimEvent::Damage {
                 artificer,

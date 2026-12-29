@@ -879,6 +879,17 @@ fn storm_frame(sim: &Sim) -> Option<StormFrame> {
     Some(f)
 }
 
+pub(crate) const ROUND_FORECASTS: [&str; 3] = [
+    "Next round: acid rain",
+    "Next round: oil and lightning",
+    "Next round: ember meteors",
+];
+pub(crate) const LIVE_FORECASTS: [&str; 3] = [
+    "Next: acid rain",
+    "Next: oil and lightning",
+    "Next: ember meteors",
+];
+
 pub(crate) fn forecast(sim: &Sim) -> Option<&'static str> {
     let age = sim.storm_ticks()?;
     let t = sim.turn();
@@ -889,8 +900,13 @@ pub(crate) fn forecast(sim: &Sim) -> Option<&'static str> {
     {
         return None;
     }
+    let next = if turns {
+        ROUND_FORECASTS
+    } else {
+        LIVE_FORECASTS
+    };
     if age < Sim::STORM_WARNING {
-        return Some("Next: acid rain");
+        return Some(next[0]);
     }
     if age >= Sim::STORM_HEAT {
         return (turns || age < Sim::STORM_HEAT + 180).then_some("The sky picks the highest");
@@ -900,9 +916,9 @@ pub(crate) fn forecast(sim: &Sim) -> Option<&'static str> {
         return None;
     }
     Some(match elapsed / Sim::STORM_BAND {
-        0 | 3 => "Next: oil and lightning",
-        1 | 4 => "Next: ember meteors",
-        2 => "Next: acid rain",
+        0 | 3 => next[1],
+        1 | 4 => next[2],
+        2 => next[0],
         _ => "The sky picks the highest",
     })
 }

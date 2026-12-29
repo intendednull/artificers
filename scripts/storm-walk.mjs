@@ -36,8 +36,9 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
     {expect: {screen: 'screen.match_hud', modals: []}},
   ]) await runStep(step);
 
-  const warnings = new Map([['Next: acid rain','01-acid'], ['Next: oil and lightning','02-oil'],
-    ['Next: ember meteors','04-embers'], ['The sky picks the highest','06-highest']]);
+  const next = live ? 'Next: ' : 'Next round: ';
+  const warnings = new Map([[next + 'acid rain','01-acid'], [next + 'oil and lightning','02-oil'],
+    [next + 'ember meteors','04-embers'], ['The sky picks the highest','06-highest']]);
   let passed = -1;
   for (let i = 0; i < 900; i++) {
     const s = await game();

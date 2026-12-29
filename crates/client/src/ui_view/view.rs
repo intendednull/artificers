@@ -8916,6 +8916,7 @@ fn readout<'a>(
     let is_sudden_death_callout = callout
         && (event.to_ascii_lowercase().contains("sudden death")
             || event.starts_with("Next: ")
+            || event.starts_with("Next round: ")
             || event == "The sky picks the highest"
             || event == crate::play::FINAL_TIDE_ALERT);
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");

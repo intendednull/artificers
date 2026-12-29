@@ -2364,6 +2364,7 @@ fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
         ..default()
     };
     for size in [
+        Vec2::new(568., 320.),
         Vec2::new(640., 360.),
         Vec2::new(667., 375.),
         Vec2::new(800., 360.),
@@ -2375,18 +2376,28 @@ fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
                 c.synced = false;
             });
             let mut app = phone(size, safe);
-            for text in [
+            let other = [
                 "SUDDEN DEATH — LAVA TIDE RISING!",
                 "SUDDEN DEATH!",
                 crate::play::FINAL_TIDE_ALERT,
-            ] {
+            ];
+            for text in crate::scene::ROUND_FORECASTS
+                .into_iter()
+                .chain(crate::scene::LIVE_FORECASTS)
+                .chain(other.into_iter().filter(|_| size.x >= 640.))
+            {
                 let mut facts = playing.clone();
-                facts.phase = Some(sim::TurnPhase::Sandbox);
-                facts.live = Some(HudLive {
-                    lives: 3,
-                    sudden_death: true,
-                    ..Default::default()
-                });
+                if !text.starts_with("Next round: ") {
+                    facts.phase = Some(sim::TurnPhase::Sandbox);
+                    facts.live = Some(HudLive {
+                        lives: 3,
+                        sudden_death: true,
+                        ..Default::default()
+                    });
+                } else {
+                    facts.phase = Some(sim::TurnPhase::TurnIntro);
+                    facts.live = None;
+                }
                 facts.callout = Some(text.into());
                 core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
                 for _ in 0..3 {
@@ -2394,6 +2405,17 @@ fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
                 }
                 let plate = core::with(|c| c.bounds[&ids::HUD_TOAST_CALLOUT.id()]);
                 let what = format!("{text} at {size}, safe {}: {plate:?}", safe.left);
+                let mut labels = app
+                    .world_mut()
+                    .query::<(&Text, &bevy::text::TextLayoutInfo)>();
+                let (_, info) = labels
+                    .iter(app.world())
+                    .find(|(label, _)| label.0 == text)
+                    .unwrap_or_else(|| panic!("missing {what}"));
+                assert!(
+                    !info.glyphs.is_empty() && info.glyphs.iter().all(|g| g.line_index == 0),
+                    "{what}"
+                );
                 assert!(plate.w > 60 && plate.h > 10, "{what}");
                 assert!(plate.h <= 40, "more than one line: {what}");
                 assert!((plate.y + plate.h) as f32 <= size.y * 0.3, "{what}");
