@@ -9,6 +9,15 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The fourth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Scores say how much damage was indirect,** such as “291 damage (97 indirect)”. The cast log shows the total for all scores and says that pools and burning can count without a known cast. In a replay, damage, blasts and knockouts appear only when they happen, also after jumping back.
+- **Everybody can be found in fire and gas.** A thin dark edge outside the coloured one keeps orange visible in fire and pink in Hex. Gunpowder has amber grains and Brimstone dark crossed seams. Measured cost: 1.6% more time per picture in Chromium slowed down to a sixth.
+- **The score panel's highlight fades when a player stands behind it.**
+- **The Runic Anvil on small phones:** Swift's row closes when a rune is moved to another place, the focus follows the rune, Paint stays in reach, a tab shows its new name while you type, and both prices in Try combos fit.
+- **Checks:** the full release checks passed on `1a7ff829` (run 52436525227), all eleven browser suites included. Built by GPT-6.3 Astra, reviewed by Gemini 4 Neon. The play-through found nothing to stop it.
+  Not tested: real phones and other browsers than Chromium.
+
 **The third browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Crown Hunt explains the finish.** Under the winner, the summary says who fell last and when. When the game knows which spell earned the knockout, it names the spell and its caster. A winner who hit nobody gets “The Art of Waiting”. The cast log says who lost a life to each steal. Players with the same name get their seat numbers. All four buttons stay inside the summary even with six players and a long cast log.
