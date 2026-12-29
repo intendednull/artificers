@@ -18,7 +18,11 @@ env:
 
 jobs:
   web:
-    name: Web build and size
+    strategy:
+      fail-fast: false
+      matrix:
+        art: [quiet, bright]
+    name: Film ${{ matrix.art }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -29,17 +33,73 @@ jobs:
         with:
           shell: default
           browser: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          name: film-web
+          key: release-web
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Alternative with wider colours and pale mineral flecks
+        if: matrix.art == 'bright'
+        run: |
+          sed -i 's/if outline_width > 1 {/if outline_width >= 1 {/' crates/client/src/sprites.rs
+          sed -i 's/vec3(0.155, 0.068, 0.007)/vec3(1.0, 1.0, 0.34)/;s/stroke(p.x + p.y, p.z) \* fade/stroke(p.x + p.y, p.z * 1.4) * fade/' crates/client/src/gas.wesl
+      - name: Build with a fixed plume around each player
+        run: |
+          sed -i '/^    let want_mode =/i\    let sim_unchanged = false;' crates/client/src/gas_render.rs
+          sed -i '/^    let (want_vis/i\    // fixture' crates/client/src/gas_render.rs
+          sed -i '/^    \/\/ fixture/r scripts/gas-film/cloud.rs' crates/client/src/gas_render.rs
+          nix develop --command rustc --version
+          nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: film-web-${{ matrix.art }}
           path: out/dist
-          run-id: 52428497971
-          github-token: ${{ github.token }}
+          retention-days: 1
       - name: Record
         run: nix develop --command bash scripts/gas-film/run.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.art }}
           path: pictures
           retention-days: 1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.art == 'quiet'
+        with:
+          name: film-web
+          path: old
+          run-id: 52428497971
+          github-token: ${{ github.token }}
+      - name: Compare the films at one sixth CPU speed
+        if: matrix.art == 'quiet'
+        run: |
+          ln -s out/dist new
+          nix develop --command bash scripts/gas-film/cost.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.art == 'quiet'
+        with:
+          name: cost
+          path: measurements
+          retention-days: 1
+  client:
+    name: Validate the client used for the pictures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - run: nix develop --command cargo fmt -p client --check
+      - if: always()
+        run: nix develop --command cargo nextest run -p client --no-fail-fast
+      - if: always()
+        run: nix develop --command cargo clippy -p client --all-targets -- -D warnings
