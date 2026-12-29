@@ -1425,7 +1425,7 @@ if (livePick) {
 if (opt.leader) {
   try {
     const {walkLeader} = await import('./leader-walk.mjs');
-    const n = await walkLeader({ui, send, evaluate, runStep, synced, W, H, shotDir, log: (m) => console.log('  leader: ' + m)});
+    const n = await walkLeader({ui, send, evaluate, runStep, synced, touchPath, W, H, shotDir, log: (m) => console.log('  leader: ' + m)});
     console.log(`pass The leader's crown and ${n} taken lives (${mobile ? 'phone' : 'desktop'})`);
     results.push({suite: 'leader', pass: true});
   } catch (error) {

@@ -8,7 +8,7 @@ import {join} from 'node:path';
 const SEATS = [0, 1, 2, 3];
 const TAKEN = 2; // lives to film
 
-export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
+export async function walkLeader({ui, send, evaluate, runStep, synced, touchPath, W, H, shotDir, log}) {
   const shot = async (name) => {
     if (!shotDir || /^(taken|crown)/.test(name)) return;
     await synced();
@@ -92,6 +92,15 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
   log('ROWS ' + end.nodes['list.post.stats']?.value);
   for (const l of (end.nodes['panel.post.cast_log']?.value ?? '').split('\n')) if (/ KO/.test(l)) log('CAST ' + l);
   await sleep(600); await shot('end');
+  if (W < 700) {
+    // The four scores and the log share the modal's scroll area on a short phone.
+    // Start in the upper half on the scores, never inside the nested log.
+    for (let i = 0; i < 3; i++) {
+      await touchPath(Array.from({length: 9}, (_, j) => ({x: W / 2, y: H * .44 - 13 * j})));
+      await sleep(300);
+      await shot('scores-' + i);
+    }
+  }
   await runStep({do: 'click', id: 'btn.post.watch_replay'});
   await sleep(1500);
   await runStep({do: 'select', id: 'slider.replay.timeline', option: '100%'});

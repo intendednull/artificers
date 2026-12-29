@@ -61,6 +61,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         v: [{dir: small, args: '--mobile --size 640x360 --safe-area 0,59,16,59'}, {dir: phone, args: --mobile --size 667x375}, {dir: desktop, args: --size 1280x720}]
     steps:
