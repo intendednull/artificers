@@ -15,7 +15,9 @@ fn plate(
     let id = key.id();
     let Some(n) = snap.nodes.get(&id) else { return };
     let t = ctx.theme;
-    let main = key == BTN_TITLE_QUICK_DUEL || (key == BTN_WELCOME_ENTER && n.enabled);
+    let setup = key == BTN_TITLE_QUICK_DUEL && ctx.party.state.is_none();
+    let main = (key == BTN_TITLE_QUICK_DUEL && !setup) || (key == BTN_WELCOME_ENTER && n.enabled);
+    let label = if setup { "Match Setup" } else { label };
     let compact = ctx.compact();
     let stroke = Color::NONE;
     let face = if main {
@@ -634,6 +636,57 @@ pub(super) fn top_feedback_pill(
         });
 }
 
+/// One row of direct solo starts. A party keeps the room flow instead.
+fn solo_buttons(p: &mut ChildSpawnerCommands, ctx: &BuildCtx) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    p.spawn(pocket::line()).with_children(|row| {
+        for (live, title, caption) in [
+            (false, "Quick Duel", "Take turns"),
+            (
+                true,
+                ui::model::live_mode::LiveMode::Standing.name(),
+                "In real time",
+            ),
+        ] {
+            let face = if live {
+                Finish::Selected
+            } else {
+                Finish::Action
+            };
+            row.spawn((
+                Node {
+                    flex_grow: 1.,
+                    flex_basis: Val::Px(0.),
+                    height: Val::Px(if compact { 50. } else { 70. }),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    row_gap: Val::Px(2.),
+                    ..default()
+                },
+                t.metal.plate(face),
+                Hit::Solo { live },
+                LAYER_MODAL,
+                BorderColor::all(Color::NONE),
+                BaseBorder::all(Color::NONE),
+            ))
+            .with_children(|tile| {
+                tile.spawn((
+                    Text::new(title),
+                    t.body_font_px(if compact { 16. } else { 21. }),
+                    TextColor(if live { t.cyan } else { t.void }),
+                ));
+                tile.spawn((
+                    Text::new(caption),
+                    t.body_font_px(if compact { 12. } else { 15. }),
+                    TextColor(if live { t.parchment } else { t.void }),
+                ));
+            });
+        }
+    });
+}
+
 pub(super) fn console(
     scrim: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -642,9 +695,16 @@ pub(super) fn console(
 ) {
     let t = ctx.theme;
     let simulator = *modal == MODAL_HUB_SIMULATOR.id();
+    let solo = simulator && ctx.party.state.is_none();
     let compact = ctx.compact();
     let w = (ctx.usable_viewport().x - 28.).min(if compact { 520. } else { 610. });
-    let gap = if compact { 6. } else { 12. };
+    let gap = if compact && solo {
+        4.
+    } else if compact {
+        6.
+    } else {
+        12.
+    };
     scrim
         .spawn((
             Node {
@@ -704,15 +764,25 @@ pub(super) fn console(
                 let id = READOUT_SIM_LOADOUT.id();
                 let n = &snap.nodes[&id];
                 p.spawn((
-                    Text::new(format!(
-                        "Practice with {}",
-                        truncate_chars(n.value.as_deref().unwrap_or_default(), 24)
-                    )),
+                    Text::new(if solo {
+                        format!(
+                            "You vs Easy Bot · {}",
+                            truncate_chars(n.value.as_deref().unwrap_or_default(), 20)
+                        )
+                    } else {
+                        format!(
+                            "Practice with {}",
+                            truncate_chars(n.value.as_deref().unwrap_or_default(), 24)
+                        )
+                    }),
                     t.body_font_px(if compact { 14. } else { 17. }),
                     TextColor(t.cyan),
                     QaTag(id),
                     LAYER_MODAL,
                 ));
+            }
+            if solo {
+                solo_buttons(p, ctx);
             }
             let buttons: &[FixedId] = if simulator {
                 &[
@@ -757,7 +827,7 @@ pub(super) fn console(
                     }
                 });
             }
-            if simulator {
+            if simulator && !solo {
                 let friend = ctx.party.practice_friend.and_then(|id| {
                     let party = ctx.party.state?;
                     party.members.iter().find(|m| m.id == id)
@@ -770,9 +840,6 @@ pub(super) fn console(
                                 "{}. Join in whenever you like.",
                                 Status::Practice.sentence(&name)
                             )
-                        }
-                        None if ctx.party.state.is_none() => {
-                            "Quick Duel vs Easy Bot. Choose Live Trial under Play Style.".into()
                         }
                         None => "Practice is real time. Enter or leave whenever you like.".into(),
                     }),

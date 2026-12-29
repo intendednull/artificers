@@ -58,6 +58,8 @@ pub enum Hit {
     Node(QaId),
     /// A row of an open select dropdown.
     Option { select: QaId, option: String },
+    /// Local shortcuts through the standard Quick Duel setup.
+    Solo { live: bool },
     /// View-only controls of the open map selector.
     ArenaPage {
         label: &'static str,

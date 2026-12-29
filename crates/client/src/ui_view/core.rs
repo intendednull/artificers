@@ -168,6 +168,7 @@ pub struct Core {
     /// Highlighted option index inside `open_select` during keyboard navigation.
     pub open_select_idx: Option<usize>,
     pub(super) arena_grid: Option<super::view::arena_picker::Grid>,
+    pub(super) solo_fights: BTreeMap<&'static str, Rect>,
     pub(super) arena_controls: BTreeMap<&'static str, Rect>,
     pub(super) arena_thumbs: BTreeMap<usize, Rect>,
     /// The widget (text input or keyboard-navigated control) with keyboard focus, if any.
@@ -267,6 +268,7 @@ impl Core {
             open_select: None,
             open_select_idx: None,
             arena_grid: None,
+            solo_fights: BTreeMap::new(),
             arena_controls: BTreeMap::new(),
             arena_thumbs: BTreeMap::new(),
             focus: None,
@@ -360,6 +362,57 @@ impl Core {
             self.act(UiAction::TrySpell(spell));
         }
         self.queued_spell = None;
+    }
+
+    /// Run the same synchronous local actions as Match Setup. On a bad
+    /// book, unavailable map or room change, leave the normal lobby visible.
+    pub(super) fn solo_fight(&mut self, live: bool) {
+        use ui::ids::*;
+        use ui::model::live_mode::LiveMode;
+        let available =
+            |s: &Shell, id: QaId| s.snapshot_arc().nodes.get(&id).is_some_and(|n| n.enabled);
+        if self.shell.model.party().is_some()
+            || self.shell.snapshot_arc().open_modals.last() != Some(&MODAL_HUB_SIMULATOR.id())
+            || !available(&self.shell, BTN_TITLE_QUICK_DUEL.id())
+        {
+            return;
+        }
+        self.act(UiAction::Click(BTN_TITLE_QUICK_DUEL.id()));
+        let Some(room) = self.shell.model.room() else {
+            return;
+        };
+        if !room.quick
+            || room.net != Some(ui::TransportState::Local)
+            || room.lobby.seats.len() != 2
+            || room.lobby.seats[1].kind != proto::SeatKind::Bot(proto::BotKind::Easy)
+        {
+            return;
+        }
+        if live {
+            self.act(UiAction::Select {
+                id: SELECT_LOBBY_PLAY_STYLE.id(),
+                option: LiveMode::Standing.name().into(),
+            });
+        }
+        let mode = if live {
+            sim::MatchMode::Live
+        } else {
+            sim::MatchMode::Duel
+        };
+        if self
+            .shell
+            .model
+            .room()
+            .is_none_or(|r| r.lobby.config.mode != mode)
+        {
+            return;
+        }
+        for key in [BTN_LOBBY_TOGGLE_READY, BTN_LOBBY_START_MATCH] {
+            if !available(&self.shell, key.id()) {
+                break;
+            }
+            self.act(UiAction::Click(key.id()));
+        }
     }
 
     /// Applies an action from real input or the bridge, counting activations as the headless
@@ -727,6 +780,12 @@ impl Core {
     /// The snapshot with `bounds` filled from the last layout.
     pub fn snapshot(&self) -> UiSnapshot {
         let mut s = (*self.shell.snapshot_arc()).clone();
+        // Keep the setup action's stable ID for existing walks.
+        if self.shell.model.party().is_none()
+            && let Some(setup) = s.nodes.get_mut(&ui::ids::BTN_TITLE_QUICK_DUEL.id())
+        {
+            setup.label = "Match Setup".into();
+        }
         for (id, n) in &mut s.nodes {
             n.bounds = self.bounds.get(id).copied();
         }
@@ -769,6 +828,7 @@ impl Core {
         self.open_select = None;
         self.open_select_idx = None;
         self.arena_grid = None;
+        self.solo_fights.clear();
         self.arena_controls.clear();
         self.arena_thumbs.clear();
         self.focus = None;
@@ -901,6 +961,7 @@ impl Core {
             "safe_area": self.safe_area.to_json(),
             "held": self.shell.held(),
             "open_select": self.open_select.as_ref().map(QaId::as_str),
+            "solo_fights": self.solo_fights,
             "arena_picker": self.arena_grid.map(|grid| json!({
                 "focus": grid.cursor, "start": grid.start(), "page_size": grid.page_size(),
                 "controls": self.arena_controls, "images": self.arena_thumbs,
@@ -973,6 +1034,30 @@ pub fn canvas_size(id: &QaId, label: &str) -> (i32, i32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn solo_portal_runs_the_real_local_lobby_for_both_fights() {
+        use ui::ids::*;
+        for live in [false, true] {
+            let mut c = Core::with_mode(Mode::Real);
+            c.solo_fight(live);
+            assert!(c.shell.model.room().is_none());
+            c.act(UiAction::Click(STATION_HUB_SIMULATOR.id()));
+            assert_eq!(
+                c.snapshot().nodes[&BTN_TITLE_QUICK_DUEL.id()].label,
+                "Match Setup"
+            );
+            c.solo_fight(live);
+            c.tick(16);
+            let room = c.shell.model.room().unwrap();
+            assert_eq!(
+                room.lobby.seats[1].kind,
+                proto::SeatKind::Bot(proto::BotKind::Easy)
+            );
+            assert_eq!(room.lobby.config.mode == sim::MatchMode::Live, live);
+            assert_eq!(c.snapshot().active_screen.as_str(), "screen.match_hud");
+        }
+    }
+
     use super::*;
 
     #[cfg(not(target_arch = "wasm32"))]

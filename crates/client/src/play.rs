@@ -7270,6 +7270,59 @@ pub(crate) mod tests {
         (598..=606).contains(&ticks)
     }
 
+    /// Exercise the plugin, not just the candidate selection. Forgetting
+    /// to schedule the draw system must fail this test.
+    #[test]
+    fn respawn_plugin_draws_one_touch_outline_and_retires_it_on_tap() {
+        use crate::camera::CameraRig;
+        use crate::pointer::Pointer;
+        use crate::respawn_pick::{LandingOutline, RespawnPickPlugin};
+        use bevy::prelude::{Assets, Font, Vec2};
+        let mut c = Core::with_mode(Mode::Real);
+        c.shell.set_layout(ui::LayoutMode::CompactTouch);
+        crate::ui_view::core::with(|core| *core = c);
+        let (mut room, mut host, mut guest, clock) = host_knocked_out("OUTLINES");
+        for _ in 0..300 {
+            if host.local_pick().is_some() {
+                break;
+            }
+            clock.set(clock.get() + 16);
+            room.pump(wall_ms());
+            host.step(16, &mut HumanFrame::default());
+            guest.step(16, &mut HumanFrame::default());
+        }
+        let me = host.local_pick().expect("open pick");
+        let sim = host.sim().unwrap();
+        let mut spots = Vec::new();
+        sim.respawn_spots(me, &mut spots);
+        assert!(!spots.is_empty());
+        let mut actors = crate::game::Actors::default();
+        actors.size = sim.size();
+        actors.match_generation = host.generation;
+        NET.with(|n| *n.borrow_mut() = Some(host));
+        let mut app = App::new();
+        app.init_resource::<Assets<Font>>();
+        let fonts = crate::fonts::Fonts::add(&mut app.world_mut().resource_mut::<Assets<Font>>());
+        app.add_plugins(bevy::input::InputPlugin)
+            .init_resource::<crate::input::InputGate>()
+            .init_resource::<Pointer>()
+            .insert_resource(actors)
+            .insert_resource(fonts)
+            .insert_resource(CameraRig::for_test(Vec2::ZERO, 1., Vec2::new(667., 375.)))
+            .add_plugins(RespawnPickPlugin);
+        let count = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            world.query::<&LandingOutline>().iter(world).count()
+        };
+        assert_eq!(count(&mut app), 1);
+        app.world_mut().resource_mut::<Pointer>().arena_tap = Some(Vec2::new(333., 188.));
+        assert_eq!(count(&mut app), 0);
+        assert_eq!(count(&mut app), 0);
+        NET.with(|n| *n.borrow_mut() = None);
+        EMULATED_CLOCK.set(None);
+    }
+
     #[test]
     fn live_trial_whoever_does_nothing_is_dropped_in_where_the_room_would() {
         let game = host_knocked_out("IDLEDROP");
