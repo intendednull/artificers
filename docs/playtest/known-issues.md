@@ -24,7 +24,7 @@ Highlights, then play through again. The knockout and stolen life should arrive 
 **First shots.** Check that a wall or a displaced rival retires the opening advice. The cross
 belongs at the first projectile's terrain impact and the plate on the incoming side when free.
 After a knockout check a phone pick in both Live modes. The suggestion must go on a tap or
-a change to its footing. It once passed the selection test without being registered in the plugin.
+a change to its footing. Keep the outline inside the safe area. It once passed the selection test without being registered in the plugin.
 
 **First visit.** A swipe from (84, 280) to (34, 260) on a 667×375 phone opened the Wardrobe.
 Check that a tap still opens it and the swipe stays in the Lab. In Quick Duel the solo player

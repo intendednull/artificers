@@ -378,6 +378,15 @@ impl Suggestion {
     }
 }
 
+/// Room for the whole outline, in the same centred coordinates as the HUD.
+fn landing_room(view: Vec2, ppc: f32, safe: crate::shell::SafeAreaInsets) -> Rect {
+    let pad = Vec2::splat(10. * ppc);
+    Rect {
+        min: -view * 0.5 + Vec2::new(safe.left, safe.bottom) + pad,
+        max: view * 0.5 - Vec2::new(safe.right, safe.top) - pad,
+    }
+}
+
 /// Live Trial and Crown Hunt use the same pick window. This is only a
 /// drawing: it neither queues a choice nor changes the idle drop.
 fn suggest(
@@ -390,43 +399,40 @@ fn suggest(
     let sent = picks_sent().0;
     let tapped = guide.sent != sent;
     guide.sent = sent;
-    let phone =
-        crate::ui_view::core::with(|c| c.shell.model.layout() == ui::LayoutMode::CompactTouch);
-    let at = phone
-        .then(|| {
-            crate::play::with_net(|n| {
-                let me = n.local_pick()?;
-                let sim = n.sim()?;
-                let deadline = sim
-                    .tick_count()
-                    .saturating_add(u32::from(sim.live_life(me)?.down));
-                guide.update(
-                    (actors.match_generation, me, deadline),
-                    tapped,
-                    || {
-                        let mut spots = Vec::new();
-                        sim.respawn_spots(me, &mut spots);
-                        let hud =
-                            on_screen(&hud_panels(false), rig.view, Vec2::splat(10. * rig.ppc));
-                        let spot = spots
-                            .iter()
-                            .find(|s| {
-                                let p = cell_to_world(ghost_centre((s.x, s.y)), sim.size());
-                                let p = (p - rig.center) * rig.ppc;
-                                !hud.iter().any(|r| r.contains(p))
-                            })
-                            .or_else(|| spots.first())?;
-                        let feet = (spot.x, spot.y);
-                        Some((feet, support(sim, feet)))
-                    },
-                    |feet, ground| {
-                        sim.respawn_ok(me, feet.0, feet.1) && support(sim, feet) == *ground
-                    },
-                )
-            })
-            .flatten()
+    let phone = crate::ui_view::core::with(|c| {
+        (c.shell.model.layout() == ui::LayoutMode::CompactTouch).then_some(c.safe_area)
+    });
+    let at = phone.and_then(|safe| {
+        crate::play::with_net(|n| {
+            let me = n.local_pick()?;
+            let sim = n.sim()?;
+            let deadline = sim
+                .tick_count()
+                .saturating_add(u32::from(sim.live_life(me)?.down));
+            guide.update(
+                (actors.match_generation, me, deadline),
+                tapped,
+                || {
+                    let mut spots = Vec::new();
+                    sim.respawn_spots(me, &mut spots);
+                    let hud = on_screen(&hud_panels(false), rig.view, Vec2::splat(10. * rig.ppc));
+                    let room = landing_room(rig.view, rig.ppc, safe);
+                    let (feet, _) = spots
+                        .iter()
+                        .map(|s| {
+                            let feet = (s.x, s.y);
+                            let p = cell_to_world(ghost_centre(feet), sim.size());
+                            (feet, (p - rig.center) * rig.ppc)
+                        })
+                        .filter(|(_, p)| room.contains(*p))
+                        .min_by_key(|(_, p)| hud.iter().any(|r| r.contains(*p)))?;
+                    Some((feet, support(sim, feet)))
+                },
+                |feet, ground| sim.respawn_ok(me, feet.0, feet.1) && support(sim, feet) == *ground,
+            )
         })
-        .flatten();
+        .flatten()
+    });
     if let Some((e, old)) = guide.drawn {
         if at == Some(old) {
             return;
@@ -465,6 +471,23 @@ fn suggest(
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn a_touch_suggestion_clears_the_cutouts_on_both_sides_and_below() {
+        let safe = crate::shell::SafeAreaInsets {
+            left: 59.,
+            right: 59.,
+            bottom: 16.,
+            top: 0.,
+        };
+        let room = landing_room(Vec2::new(640., 360.), 1.25, safe);
+        // The farthest spot on The Drowned Apothecary landed at x=612.
+        for x in [-292., 292.] {
+            assert!(!room.contains(Vec2::new(x, 25.)));
+        }
+        assert!(!room.contains(Vec2::new(0., -159.)));
+        assert!(room.contains(Vec2::new(235., -110.)));
+    }
 
     #[test]
     fn a_touch_suggestion_stays_gone_after_a_tap_or_changed_ground() {
