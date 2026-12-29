@@ -2408,9 +2408,10 @@ fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
                 let mut labels = app
                     .world_mut()
                     .query::<(&Text, &bevy::text::TextLayoutInfo)>();
+                let displayed = super::view::display_case(text);
                 let (_, info) = labels
                     .iter(app.world())
-                    .find(|(label, _)| label.0 == text)
+                    .find(|(label, _)| label.0 == displayed)
                     .unwrap_or_else(|| panic!("missing {what}"));
                 assert!(
                     !info.glyphs.is_empty() && info.glyphs.iter().all(|g| g.line_index == 0),
