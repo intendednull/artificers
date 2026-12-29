@@ -780,15 +780,13 @@ fn shorten_wrapped_summary(
     let mut used_w: f32 = clusters.iter().map(|(_, adv)| *adv).sum();
     let mut cut = line_end;
     let shrinking_same_line = keep_lines >= total_lines;
-    let mut dropped = 0usize;
-    for (range, adv) in clusters.iter().rev() {
+    for (dropped, (range, adv)) in clusters.iter().rev().enumerate() {
         let fits = used_w + ellipsis_w <= avail_w + 0.5;
         if fits && (!shrinking_same_line || dropped >= 4) {
             break;
         }
         used_w = (used_w - *adv).max(0.0);
         cut = range.start.min(cut);
-        dropped += 1;
     }
     while cut > 0 && !text.is_char_boundary(cut) {
         cut -= 1;
