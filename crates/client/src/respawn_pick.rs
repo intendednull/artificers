@@ -68,6 +68,7 @@ impl Plugin for RespawnPickPlugin {
                     .after(GameSet::Input)
                     .before(GameSet::Tick),
                 say_refused.after(GameSet::Tick),
+                suggest.after(GameSet::Camera).after(pick),
             ),
         );
     }
@@ -280,14 +281,14 @@ pub(crate) fn pick(
     }
 
     // The ghost follows the mouse; on touch it marks the last tap until the drop lands.
-    let aim = if pointer.touch_active() {
+    let desktop =
+        crate::ui_view::core::with(|c| c.shell.model.layout() != ui::LayoutMode::CompactTouch);
+    let aim = if !desktop || pointer.touch_active() {
         tap
     } else {
         pointer.mouse.pos
     };
     // While the page is about to drop in a player who does nothing, it marks that place instead.
-    let desktop =
-        crate::ui_view::core::with(|c| c.shell.model.layout() != ui::LayoutMode::CompactTouch);
     let place = desktop
         .then(|| crate::play::with_net(|n| n.drop_place()).flatten())
         .flatten();
@@ -324,9 +325,161 @@ pub(crate) fn pick(
     }
 }
 
+type Feet = (u16, u16);
+type Support = [Option<(u16, sim::MatId)>; sim::ARTIFICER_W as usize];
+
+/// The first surface below each column of the body. Suggested feet can be
+/// above the floor, so even a still-legal pick can lose its footing.
+fn support(sim: &sim::Sim, (x, y): Feet) -> Support {
+    let (w, h) = sim.size();
+    std::array::from_fn(|i| {
+        let col = usize::from(x) + i - usize::from(sim::ARTIFICER_W) / 2;
+        (y + 1..h.min(y + 41)).find_map(|row| {
+            let mat = sim.cells()[usize::from(row) * usize::from(w) + col].mat;
+            sim.tables()
+                .mat(mat)
+                .filter(|m| matches!(m.phase, sim::Phase::Solid | sim::Phase::Powder))
+                .map(|_| (row, mat))
+        })
+    })
+}
+
+#[derive(Component)]
+pub(crate) struct LandingOutline;
+
+#[derive(Default)]
+struct Suggestion {
+    window: Option<(u64, sim::ArtificerId, u32)>,
+    sent: u32,
+    spot: Option<(Feet, Support)>,
+    drawn: Option<(Entity, Feet)>,
+}
+
+impl Suggestion {
+    /// Retire a suggestion for the rest of this pick window. Never chase the
+    /// player's finger with a different spot when the first one goes away.
+    fn update(
+        &mut self,
+        window: (u64, sim::ArtificerId, u32),
+        tapped: bool,
+        first: impl FnOnce() -> Option<(Feet, Support)>,
+        valid: impl FnOnce(Feet, &Support) -> bool,
+    ) -> Option<Feet> {
+        if self.window != Some(window) {
+            self.window = Some(window);
+            self.spot = if tapped { None } else { first() };
+        }
+        let (feet, ground) = self.spot.as_ref()?;
+        if tapped || !valid(*feet, ground) {
+            self.spot = None;
+            return None;
+        }
+        Some(*feet)
+    }
+}
+
+/// Live Trial and Crown Hunt use the same pick window. This is only a
+/// drawing: it neither queues a choice nor changes the idle drop.
+fn suggest(
+    mut commands: Commands,
+    mut guide: Local<Suggestion>,
+    actors: Res<Actors>,
+    rig: Res<CameraRig>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    let sent = picks_sent().0;
+    let tapped = guide.sent != sent;
+    guide.sent = sent;
+    let phone =
+        crate::ui_view::core::with(|c| c.shell.model.layout() == ui::LayoutMode::CompactTouch);
+    let at = phone
+        .then(|| {
+            crate::play::with_net(|n| {
+                let me = n.local_pick()?;
+                let sim = n.sim()?;
+                let deadline = sim
+                    .tick_count()
+                    .saturating_add(u32::from(sim.live_life(me)?.down));
+                guide.update(
+                    (actors.match_generation, me, deadline),
+                    tapped,
+                    || {
+                        let mut spots = Vec::new();
+                        sim.respawn_spots(me, &mut spots);
+                        let hud =
+                            on_screen(&hud_panels(false), rig.view, Vec2::splat(10. * rig.ppc));
+                        let spot = spots
+                            .iter()
+                            .find(|s| {
+                                let p = cell_to_world(ghost_centre((s.x, s.y)), sim.size());
+                                let p = (p - rig.center) * rig.ppc;
+                                !hud.iter().any(|r| r.contains(p))
+                            })
+                            .or_else(|| spots.first())?;
+                        let feet = (spot.x, spot.y);
+                        Some((feet, support(sim, feet)))
+                    },
+                    |feet, ground| {
+                        sim.respawn_ok(me, feet.0, feet.1) && support(sim, feet) == *ground
+                    },
+                )
+            })
+            .flatten()
+        })
+        .flatten();
+    if let Some((e, old)) = guide.drawn {
+        if at == Some(old) {
+            return;
+        }
+        commands.entity(e).despawn();
+        guide.drawn = None;
+    }
+    let Some(feet) = at else {
+        return;
+    };
+    let p = cell_to_world(ghost_centre(feet), actors.size);
+    let e = commands
+        .spawn((
+            LandingOutline,
+            Transform::from_xyz(p.x, p.y, Z_GHOST),
+            Visibility::Inherited,
+        ))
+        .with_children(|root| {
+            let ink = Color::srgba(0.48, 0.96, 0.9, 0.84);
+            let w = f32::from(sim::ARTIFICER_W);
+            let h = f32::from(sim::ARTIFICER_H);
+            for sign in [-1., 1.] {
+                for (x, y, size) in [
+                    (sign * w * 0.5, 0., Vec2::new(1., h - 1.)),
+                    (0., sign * h * 0.5, Vec2::new(w + 1., 1.)),
+                ] {
+                    root.spawn((Sprite::from_color(ink, size), Transform::from_xyz(x, y, 0.)));
+                }
+            }
+        })
+        .id();
+    guide.drawn = Some((e, feet));
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn a_touch_suggestion_stays_gone_after_a_tap_or_changed_ground() {
+        let mut guide = Suggestion::default();
+        let mut window = (1, sim::ArtificerId(1), 730);
+        let feet = (100, 120);
+        let first = || Some((feet, [None; sim::ARTIFICER_W as usize]));
+        for tapped in [true, false] {
+            assert_eq!(guide.update(window, false, first, |_, _| true), Some(feet));
+            assert_eq!(guide.update(window, tapped, first, |_, _| tapped), None);
+            assert_eq!(guide.update(window, false, first, |_, _| true), None);
+            window.2 += 600;
+        }
+        assert_eq!(guide.update(window, true, first, |_, _| true), None);
+    }
 
     /// Every way of doing something counts, and a held key goes on counting without a new press.
     #[test]
