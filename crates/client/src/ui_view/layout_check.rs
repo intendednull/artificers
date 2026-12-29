@@ -3532,6 +3532,181 @@ fn open_phone_anvil(size: Vec2, safe: SafeAreaInsets) -> App {
 }
 
 #[test]
+fn phone_painter_keeps_every_ink_and_tool_in_reach_and_the_grid_still() {
+    use ui::CanvasOp;
+    let mut errors = BTreeSet::new();
+    for (size, safe) in anvil_phones().chain([
+        (
+            Vec2::new(640., 360.),
+            SafeAreaInsets {
+                left: 59.,
+                right: 59.,
+                bottom: 16.,
+                ..default()
+            },
+        ),
+        (
+            Vec2::new(568., 320.),
+            SafeAreaInsets {
+                left: 64.,
+                right: 64.,
+                bottom: 21.,
+                ..default()
+            },
+        ),
+        (Vec2::new(800., 360.), default()),
+    ]) {
+        let mut app = open_phone_anvil(size, safe);
+        let grid = ids::CANVAS_ANVIL_GRID.id();
+        let draw = |op| UiAction::Canvas {
+            id: grid.clone(),
+            op,
+        };
+        let mut initial = None;
+        for action in [
+            UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()),
+            UiAction::Click(ids::BTN_ANVIL_CLEAR.id()),
+            UiAction::Click(ids::PALETTE_ANVIL_COLOR.at(23).unwrap()),
+            draw(CanvasOp::StrokeStart { x: 0, y: 0 }),
+            draw(CanvasOp::StrokeMove { x: 0, y: 15 }),
+            draw(CanvasOp::StrokeEnd { x: 0, y: 15 }),
+            UiAction::Click(ids::TAB_ANVIL_INKS.id()),
+            UiAction::Click(ids::PALETTE_ANVIL_CUSTOM.at(6).unwrap()),
+            UiAction::Click(ids::TAB_ANVIL_SHAPES.id()),
+            UiAction::Click(ids::TOGGLE_ANVIL_MIRROR_X.id()),
+        ] {
+            core::with(|c| c.act(action));
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let what = format!("{size} cut {}", safe.left);
+                let mut controls = Vec::new();
+                for (id, n) in &snap.nodes {
+                    if !(id.as_str().contains(".anvil.") || *id == ids::BTN_FEEDBACK_OPEN.id()) {
+                        continue;
+                    }
+                    let Some(&b) = c.bounds.get(id) else {
+                        errors.insert(format!("{what} missing {id}"));
+                        continue;
+                    };
+                    let text = matches!(n.role, Role::Error | Role::Badge);
+                    if (!text && (b.w < 44 || b.h < 44))
+                        || b.x < safe.left as i32
+                        || b.y < safe.top as i32
+                        || b.x + b.w > (size.x - safe.right) as i32
+                        || b.y + b.h > (size.y - safe.bottom) as i32
+                    {
+                        errors.insert(format!("{what} {id} {b:?}"));
+                    }
+                    // The error is one of the labels in the validator itself.
+                    if n.role == Role::Error {
+                        assert!(overlap(b, c.bounds[&ids::BADGE_ANVIL_VALIDATOR.id()]));
+                        continue;
+                    }
+                    for (other, rect) in &controls {
+                        if overlap(b, *rect) {
+                            errors.insert(format!("{what} {id} over {other}"));
+                        }
+                    }
+                    controls.push((id, b));
+                }
+                let b = c.bounds[&grid];
+                let minimum = if size.x - safe.left - safe.right >= 522. {
+                    160
+                } else {
+                    128
+                };
+                if b.w != b.h || b.w % 16 != 0 || b.w < minimum || *initial.get_or_insert(b) != b {
+                    errors.insert(format!("{what} grid {b:?}, first {initial:?}"));
+                }
+            });
+        }
+        core::with(|c| {
+            for y in 0..16 {
+                assert_eq!(c.shell.model.anvil_state().get(0, y), Some(24));
+            }
+        });
+    }
+    assert!(
+        errors.is_empty(),
+        "{} faults: {:?}",
+        errors.len(),
+        errors.iter().take(18).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn phone_painter_warns_when_all_seven_inks_are_taken() {
+    let safe = SafeAreaInsets {
+        left: 59.,
+        right: 59.,
+        bottom: 21.,
+        ..default()
+    };
+    let mut app = open_phone_anvil(Vec2::new(568., 320.), safe);
+    core::with(|c| {
+        let pixel = |i| UiAction::Canvas {
+            id: ids::CANVAS_ANVIL_GRID.id(),
+            op: ui::CanvasOp::ClickAt { x: i, y: 0 },
+        };
+        c.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        c.act(UiAction::Click(ids::TAB_ANVIL_INKS.id()));
+        for i in 0..7 {
+            c.act(UiAction::Click(ids::PALETTE_ANVIL_CUSTOM.at(i).unwrap()));
+            c.act(pixel(i32::from(i)));
+        }
+        c.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
+        c.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        c.act(UiAction::Click(ids::TAB_ANVIL_INKS.id()));
+        c.act(UiAction::Type {
+            id: ids::INPUT_ANVIL_HEX.id(),
+            text: "#123456".into(),
+        });
+        c.act(pixel(0));
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+    core::with(|c| {
+        let id = ids::BADGE_ANVIL_VALIDATOR.id();
+        let snap = c.shell.snapshot_arc();
+        assert_eq!(snap.nodes[&id].label, "7 inks per book");
+        let b = c.bounds[&id];
+        let top = c.bounds[&ids::BTN_ANVIL_SAVE.id()];
+        let tabs = c.bounds[&ids::TAB_ANVIL_INKS.id()];
+        assert!(
+            b.x + b.w <= 509 && b.y >= top.y + top.h && b.y + b.h <= tabs.y,
+            "{b:?}"
+        );
+    });
+    let mut query = app.world_mut().query::<(
+        &Text,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &bevy::text::TextLayoutInfo,
+    )>();
+    let mut labels = 0;
+    for (text, node, xf, info) in query.iter(app.world()) {
+        if text.0 == "7 inks per book"
+            || text.0 == "Use a palette color"
+            || text.0.contains("Private in matches")
+        {
+            let r = Rect::from_center_size(xf.translation, node.size().max(info.size));
+            assert!(
+                r.min.x >= 59. && r.max.x <= 509. && r.height() <= 16.,
+                "{r:?} {}",
+                text.0
+            );
+            labels += 1;
+        }
+    }
+    assert_eq!(labels, 3);
+}
+
+#[test]
 fn phone_anvil_renames_the_tab_while_the_field_has_focus() {
     let field = ids::INPUT_CRAFT_BOOK_NAME.id();
     let tab = ids::TAB_CRAFT_BOOK.at(0).unwrap();

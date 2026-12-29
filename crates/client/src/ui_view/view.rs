@@ -905,7 +905,9 @@ pub fn build(
                 if let Some(m) = &modal {
                     modal_layer(frame, ctx, snap, m);
                     let custom_without_header = m == &ui::ids::MODAL_WELCOME.id()
-                        || (compact && m == &ui::ids::MODAL_ANVIL.id())
+                        || (compact
+                            && m == &ui::ids::MODAL_ANVIL.id()
+                            && !touch_anvil::two_columns(ctx.usable_viewport()))
                         || m == &ui::ids::MODAL_STAMP.id()
                         || m == &ui::ids::MODAL_CANVAS_SIZE.id()
                         || m == &ui::ids::MODAL_CANVAS_REPLACE.id();

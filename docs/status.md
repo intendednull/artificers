@@ -869,7 +869,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 ## Backlog
 
 - **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Crown Hunt replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
-- **The icon editor is too wide on the smallest phones.** At 568×320 with 59 px cutouts and a 21 px bottom inset, tap Paint icon. Part of the palette and Apply to draft extend into the right cutout, and Feedback crowds Clear. The entry button fits.
 - **A second long notice can start partway down on a phone** (2026-12-28). When two groups of notices need to scroll and the second replaces the first without a frame between them, the second inherits the first group's scroll position. Restart it when the messages change in `ui_view/notices.rs`.
 - **Long notices can cover the spell dock on desktop** (2026-12-28). At 1280×720, a notice of two or three lines can lie across spells three through six. The new placement below the turn banner applies only to phones.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the

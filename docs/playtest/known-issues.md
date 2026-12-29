@@ -12,6 +12,10 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Item Anvil.** At 640×360 with 59 px side cutouts and 16 px below, open Paint icon, clear the picture and pick the last colour.
+Draw down the left edge. The canvas should stay in place as the count reaches 16. Undo once and check that the stroke disappears.
+Try the seventh custom ink, the last template and Apply to draft. Repeat at 568×320 and 667×375.
+
 **Runic Anvil on short phones.** Open Swift and drag one rune past another. The targets must stay put until release,
 then Swift should close and the moved rune should be selected. Check Paint icon before and after, rename a book
 without leaving the field, and read the price and wait on both cards in Try combos. Repeat with side cutouts.
