@@ -295,6 +295,7 @@ flow end to end.
 
 | Finding | Test |
 | :--- | :--- |
+| The Item Anvil lost its rightmost inks, shapes and part of Apply to draft on short phones | `phone_painter_keeps_every_ink_and_tool_in_reach_and_the_grid_still` checks the tools, all three shelves, the grid through a continuous edge stroke and the validator at 568×320, 640×360, 667×375 and 800×360. `phone_painter_warns_when_all_seven_inks_are_taken` checks the full-book warning with cutouts. |
 | Swift stayed open after a reorder, the book tab lagged behind typing, Paint needed a swipe and prices spilled out of Try combos | `phone_anvil_closes_swift_after_a_reorder_only` and the three `phone_anvil_` layout checks cover typing with focus, the rail and Paint, and both prices in every lesson at 568×320, 640×360 and 667×375 with 0, 44 and 59 px sides. |
 | Carry and Warp were missing from the six-seat scripted load | `bench_scenarios_run_cleanly_and_deterministically` now includes a homing Blink ride and a returning Warp in the supplemental book. Its all-choice assertion still checks every active workshop variant. |
 | A relay check accepted a click from a later knockout after a disconnect | `scripts/test-walk-input.mjs` checks seat, remaining lives, countdown, actual placement tick, a new click and the fallback flag. The room bridge tracks the last placement even while catching up. A slow camera or a control over a candidate must delay the click. |

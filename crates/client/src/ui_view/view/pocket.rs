@@ -82,13 +82,19 @@ pub(super) fn button(
         }
         row.spawn((
             Text::new(text.to_owned()),
-            t.body_font_px(if text.lines().count() >= 3 {
-                11.
-            } else if text.len() > 11 {
-                12.0
-            } else {
-                13.0
-            }),
+            t.body_font_px(
+                if text.lines().count() >= 3
+                    || (id.as_str().contains(".anvil.")
+                        && super::touch_anvil::two_columns(ctx.usable_viewport())
+                        && ctx.usable_viewport().x < 560.)
+                {
+                    11.
+                } else if text.len() > 11 {
+                    12.0
+                } else {
+                    13.0
+                },
+            ),
             TextColor(if anvil && primary && n.enabled {
                 t.void
             } else if anvil && n.selected {
@@ -98,7 +104,7 @@ pub(super) fn button(
             } else {
                 text_color(t, n)
             }),
-            TextLayout::no_wrap(),
+            TextLayout::no_wrap().with_justify(Justify::Center),
         ));
     });
 }
@@ -173,6 +179,7 @@ pub(super) fn palette(
     snap: &UiSnapshot,
     custom: bool,
     layer: Option<Layer>,
+    gap: f32,
 ) {
     let t = ctx.theme;
     let anvil = snap.nodes.contains_key(&MODAL_ANVIL.id());
@@ -191,7 +198,11 @@ pub(super) fn palette(
     };
     let curated = t.wardrobe_palette();
     for start in (0..count).step_by(cols) {
-        c.spawn(line()).with_children(|row| {
+        c.spawn(Node {
+            column_gap: Val::Px(gap),
+            ..line()
+        })
+        .with_children(|row| {
             for (i, &fixed_colour) in curated.iter().enumerate().skip(start).take(cols) {
                 let Some(id) = family.at(i as u16).filter(|_| i < count) else {
                     row.spawn(Node {
@@ -275,11 +286,11 @@ fn controls(c: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, lay
         }
     });
     if snap.nodes[&TAB_WARDROBE_PALETTE.id()].selected {
-        palette(c, ctx, snap, false, layer);
+        palette(c, ctx, snap, false, layer, 4.);
     } else if snap.nodes[&TAB_WARDROBE_INKS.id()].selected {
         let id = INPUT_WARDROBE_HEX.id();
         widget(c, ctx, &id, &snap.nodes[&id], layer);
-        palette(c, ctx, snap, true, layer);
+        palette(c, ctx, snap, true, layer, 4.);
         let id = READOUT_WARDROBE_INKS.id();
         let mut help = c.spawn((
             Text::new(value_text(&id, &snap.nodes[&id])),

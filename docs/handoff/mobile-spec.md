@@ -127,10 +127,12 @@ practice draft. Trying a different order never changes a saved book.
 
 **Anvil.** Choose Paint icon for the selected spell. Cancel discards the
 icon draft. The top bar also has Undo, Redo, Clear, Import, Export and the
-action for the current destination. The centre grid draws 16×16 cells at
-integer scale and receives brush input only inside its frame. Pencil,
-Eraser, Fill, Mirror, the pixel count and three previews stay in place
-on the left. On the right, Colours shows all 24 standard swatches,
+action for the current destination. The grid draws 16×16 cells at integer scale and
+receives brush input only inside its frame. Below 700 px of usable width
+or 336 px of usable height, the grid and three previews share the left
+column. Pencil, Eraser, Fill and Mirror sit below them. Feedback sits
+in the toolbar and the pixel count beside the spell number. On larger
+phones the tools, previews and count sit to the left of the grid. On the right, Colours shows all 24 standard swatches,
 Custom offers the seven book inks and hex field, and Shapes offers
 12 templates and five illustrated presets. All controls have at least
 44×44 CSS pixels. The same draft and history survive a layout switch.
