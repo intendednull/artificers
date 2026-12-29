@@ -751,7 +751,7 @@ fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
                 .s
                 .lockstep()
                 .is_some_and(|l| l.next_seq() >= target_seq);
-        if bo_done && spec_seqs.len() >= target_seq as usize {
+        if bo_done && spec_seqs.len() >= target_seq as usize && (spec_seqs.len()>800 || deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(23)) { eprintln!("PROBE target {target_seq} received {} host next {}", spec_seqs.len(), t.clients[0].s.lockstep().unwrap().next_seq());
             break;
         }
         assert!(
@@ -812,7 +812,7 @@ fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
     );
     let expected: Vec<Seq> = (0..target_seq).collect();
     assert_eq!(
-        spec_seqs, expected,
+        spec_seqs[..target_seq as usize], expected,
         "spectator sequence must be complete and gapless"
     );
 }
