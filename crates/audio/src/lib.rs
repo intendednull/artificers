@@ -894,6 +894,7 @@ impl AudioDirector {
                 sim::StormCue::Embers => "gas_flash",
                 sim::StormCue::Highest => "foundry_bell",
                 sim::StormCue::Lightning => "cloud_discharge",
+                sim::StormCue::Meteor => "stamp_shatter",
             };
             if let Some(p) = self.cfg.patch(sound) {
                 self.trigger(p, None, None)

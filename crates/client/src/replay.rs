@@ -531,7 +531,16 @@ impl CastLogRecorder {
         if let Some(story) = &mut self.story {
             story.note(sim, events);
         }
-        for ev in events {
+        // The meteor impact comes after queued effects. It was never part
+        // of the spell that happened to be the latest cast.
+        let meteor = if sim.stats().storm_cue == Some(sim::StormCue::Meteor) {
+            events
+                .iter()
+                .rposition(|e| matches!(e, SimEvent::Explosion { .. }))
+        } else {
+            None
+        };
+        for (index, ev) in events.iter().enumerate() {
             match *ev {
                 SimEvent::PhaseChanged { phase, turn, round } => {
                     self.current_turn = turn;
@@ -578,7 +587,7 @@ impl CastLogRecorder {
                         self.last_cast.cast((seat, line.map(|p| p.tick)));
                     }
                 }
-                SimEvent::Explosion { .. } => {
+                SimEvent::Explosion { .. } if meteor != Some(index) => {
                     self.turn_explosions = self.turn_explosions.saturating_add(1);
                     if let Some(p) = &mut self.pending {
                         p.chain = p.chain.max(self.turn_explosions);

@@ -283,7 +283,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
     if c.mode == sim::MatchMode::Live {
         let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
             if c.live_rules == sim::LiveRules::Leader {
-                "Storm after 42–60s"
+                "Storm after 65–90s"
             } else {
                 "Storm after 60–80s"
             }

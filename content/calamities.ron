@@ -7,7 +7,7 @@
   // warning and each band get one full round. Period in world ticks.
   AlchemicalStorm(
     acid: Acid, oil: Oil, ember: Ember, fire: Fire, current: Electricity,
-    meteor: "meteor", live_seconds: (60, 75, 80), crown_seconds: (42, 55, 60), rain_period: 9,
+    meteor: "meteor", live_seconds: (60, 75, 80), crown_seconds: (65, 90, 90), rain_period: 9,
     bolt_radius: 14, bolt_damage: 42, meteor_power: 150, lethal_hits: 3,
   ),
 ]

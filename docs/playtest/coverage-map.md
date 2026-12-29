@@ -10,6 +10,7 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Alchemical Storm | `crates/content/tests/storm.rs`, `round_storm_log_and_replay_reconstruct_damage_and_the_winner`, `crown_hunt_storm_replays_weather_damage_without_crediting_a_bystander`, `storm_bands_have_distinct_shipped_cues` | Round order and waiting, cave ceilings, snapshot resume, replay seeks and scoring. Run `scripts/ui-walk.mjs --storm --mobile --size 640x360` with `STORM_TURNS=1` for turns. Use `STORM_WALK=1` with the Live relay, P2P, watcher or perf-match walk. |
 | Direct and indirect in the cast log | `only_owned_cloud_hits_add_to_indirect_cast_damage`, `a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone` | Hits, blasts, lightning, clouds with and without an owner, and the longest names at 667×375 with and without cutouts. |
 | Six-seat summary and replay controls | `six_scores_and_a_long_log_keep_the_buttons_inside_the_summary`, `the_winner_fits_the_bar_of_a_finished_replay` | Six scores, a highlight, a reason and 138 casts must leave all four buttons in the desktop panel. On phones the complete 100% reading must fit inside Timeline beside Restart. |
 | Archived highlights | `an_archived_highlight_is_shown_once_in_both_views` | Check a full highlight with a self-hit and an older short description through the same incompatible replay. Both the summary and the log show each line once. |
@@ -271,7 +272,7 @@ tests below with disposable profiles, muted browsers and synthetic input.
 - **Custom spellbooks across multiplayer transports.** Local Trial Lab covers the seven equal shortcuts. Recheck the same mixed delivery in relay and P2P play.
 - **Firefox and Safari.** The client lead owns running the browser and P2P scripts on these engines. The current driver uses Chromium.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
-- **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Ceiling Collapse / Arcane Meltdown pending). The Alchemical Storm prototype pairs Easy bots in both modes with the tide using the `storm` harness example. The sealed ceiling test in `crates/content/tests/storm.rs` checks weather entry, snapshot restore and idle termination. Network and device coverage remain open.
+- **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Ceiling Collapse / Arcane Meltdown pending). The `storm` harness example pairs Easy bots with the same seeds and maps under both finales. The third argument selects ordinary four- and six-seat Live trials (`1`) or Crown Hunt (`2`). The `storm_trail` example emits the native frame hashes for web comparison. Physical phone coverage remains open.
 
 ## 3a. Customization and sharing flows (operator addendum to rule 13, 2026-12-12)
 

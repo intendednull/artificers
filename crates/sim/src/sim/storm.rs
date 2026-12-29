@@ -299,6 +299,7 @@ impl Sim {
     // At most one direct strike, on this world tick. A queued explosion
     // could be deferred past the end of the turn and land during aim.
     fn ember_impact(&mut self, p: StormProps, out: &mut Vec<SimEvent>, x: u16, y: u16) {
+        self.stats.storm_cue = Some(StormCue::Meteor);
         let tables = self.tables.clone();
         if let Some(cont) = self.explode(&tables, x, y, p.meteor, 130, NO_SEAT, out) {
             self.enqueue(cont)
