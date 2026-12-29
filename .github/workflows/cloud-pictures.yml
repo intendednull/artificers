@@ -18,11 +18,7 @@ env:
 
 jobs:
   web:
-    strategy:
-      fail-fast: false
-      matrix:
-        art: [quiet, bright]
-    name: Film ${{ matrix.art }}
+    name: Film the roster
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -38,11 +34,6 @@ jobs:
           key: release-web
           cmd-format: nix develop --command {0}
           save-if: false
-      - name: Alternative with wider colours and pale mineral flecks
-        if: matrix.art == 'bright'
-        run: |
-          sed -i 's/if outline_width > 1 {/if outline_width >= 1 {/' crates/client/src/sprites.rs
-          sed -i 's/vec3(0.155, 0.068, 0.007)/vec3(1.0, 1.0, 0.34)/;s/stroke(p.x + p.y, p.z) \* fade/stroke(p.x + p.y, p.z * 1.4) * fade/' crates/client/src/gas.wesl
       - name: Build with a fixed plume around each player
         run: |
           sed -i '/^    let want_mode =/i\    let sim_unchanged = false;' crates/client/src/gas_render.rs
@@ -52,7 +43,7 @@ jobs:
           nix develop --command trunk build --release --cargo-profile web --dist out/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: film-web-${{ matrix.art }}
+          name: film-web
           path: out/dist
           retention-days: 1
       - name: Record
@@ -60,28 +51,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: pictures-${{ matrix.art }}
+          name: pictures
           path: pictures
           retention-days: 1
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: matrix.art == 'quiet'
-        with:
-          name: film-web
-          path: old
-          run-id: 52428497971
-          github-token: ${{ github.token }}
-      - name: Compare the films at one sixth CPU speed
-        if: matrix.art == 'quiet'
-        run: |
-          ln -s out/dist new
-          nix develop --command bash scripts/gas-film/cost.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.art == 'quiet'
-        with:
-          name: cost
-          path: measurements
-          retention-days: 1
   client:
     name: Validate the client used for the pictures
     runs-on: ubuntu-24.04
