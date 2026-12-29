@@ -646,7 +646,7 @@ fn solo_buttons(p: &mut ChildSpawnerCommands, ctx: &BuildCtx) {
             (
                 true,
                 ui::model::live_mode::LiveMode::Standing.name(),
-                "Cast together",
+                "In real time",
             ),
         ] {
             let face = if live {

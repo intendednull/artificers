@@ -68,6 +68,7 @@ impl Plugin for RespawnPickPlugin {
                     .after(GameSet::Input)
                     .before(GameSet::Tick),
                 say_refused.after(GameSet::Tick),
+                suggest.after(GameSet::Camera),
             ),
         );
     }
@@ -343,6 +344,9 @@ fn support(sim: &sim::Sim, (x, y): Feet) -> Support {
     })
 }
 
+#[derive(Component)]
+pub(crate) struct LandingOutline;
+
 #[derive(Default)]
 struct Suggestion {
     window: Option<(u64, sim::ArtificerId, u32)>,
@@ -436,6 +440,7 @@ fn suggest(
     let p = cell_to_world(ghost_centre(feet), actors.size);
     let e = commands
         .spawn((
+            LandingOutline,
             Transform::from_xyz(p.x, p.y, Z_GHOST),
             Visibility::Inherited,
         ))

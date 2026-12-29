@@ -58,3 +58,19 @@ impl Metalwork {
             }))
     }
 }
+
+// The same recessed plate as the spell line, on the screen camera.
+impl super::theme::Theme {
+    pub(crate) fn shot_plate(&self, size: Vec2) -> Sprite {
+        Sprite {
+            image: self.metal.plates[Finish::Inset as usize].clone(),
+            custom_size: Some(size),
+            image_mode: bevy::sprite::SpriteImageMode::Sliced(TextureSlicer {
+                border: BorderRect::all(Finish::Inset.corner() as f32),
+                sides_scale_mode: SliceScaleMode::Tile { stretch_value: 1.0 },
+                ..default()
+            }),
+            ..default()
+        }
+    }
+}

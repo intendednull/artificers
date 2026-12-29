@@ -1,6 +1,8 @@
 //! A quiet mark at an observed terrain impact, never at a predicted endpoint.
 use super::*;
+use crate::camera::SCREEN_LAYER;
 use crate::scene::{GameData, WorldSource};
+use bevy::camera::visibility::RenderLayers;
 use sim::{ArtificerId, BodyId, MatId, Phase, Px, SeatId, SimEvent};
 
 pub(super) fn still_there(start: Px, now: Px) -> bool {
@@ -57,6 +59,8 @@ fn unobstructed(from: Px, to: Px, open: impl Fn(i32, i32) -> bool) -> bool {
 pub(super) struct Stop {
     owner: Option<(u64, SeatId)>,
     flight: Option<BodyId>,
+    from: Px,
+    cursor: Option<Vec2>,
     mark: Option<(Px, MatId)>,
     left: f32,
     labels: Option<(Entity, Entity, MatId, f32)>,
@@ -75,13 +79,28 @@ impl Stop {
             match *event {
                 SimEvent::Cast { artificer, .. } if artificer == me => {
                     self.clear();
-                    if let Some(SimEvent::BodySpawned { body, .. }) = events.get(i + 1) {
+                    if let Some(SimEvent::BodySpawned { body, at }) = events.get(i + 1) {
                         self.flight = Some(*body);
+                        self.from = *at;
                     }
                 }
                 SimEvent::Impact { body, at, mat } if Some(body) == self.flight => {
                     self.flight = None;
-                    if mat != MatId::AIR {
+                    // A built bridge reports its deposited material at the
+                    // end of a Fill corridor. That is not an obstruction.
+                    let built = events[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|e| !matches!(e, SimEvent::BodySpawned { .. }))
+                        .any(|e| {
+                            matches!(e, SimEvent::Stamp {
+                            kind: sim::StampKind::Fill,
+                            to,
+                            mat: placed,
+                            ..
+                        } if *to == at && *placed == mat)
+                        });
+                    if mat != MatId::AIR && !built {
                         self.mark = Some((at, mat));
                         self.left = 1.6;
                     }
@@ -100,7 +119,7 @@ impl Stop {
 
 /// Keep the text close enough to belong to the cross. If every side is
 /// occupied, omit the mark instead of covering another player or the HUD.
-fn beside(point: Vec2, half: Vec2, view: Vec2, obstacles: &[Rect]) -> Option<Vec2> {
+fn beside(point: Vec2, from: Vec2, half: Vec2, view: Vec2, obstacles: &[Rect]) -> Option<Vec2> {
     let free = |p: Vec2, h: Vec2| {
         (p.abs() + h).cmple(view * 0.5).all()
             && obstacles
@@ -111,7 +130,13 @@ fn beside(point: Vec2, half: Vec2, view: Vec2, obstacles: &[Rect]) -> Option<Vec
         return None;
     }
     let d = half + 12.;
-    [Vec2::Y, -Vec2::Y, Vec2::X, -Vec2::X]
+    let delta = from - point;
+    let back = if delta.x.abs() > delta.y.abs() {
+        Vec2::X * delta.x.signum()
+    } else {
+        Vec2::Y * delta.y.signum()
+    };
+    [back, back.perp(), -back.perp(), -back]
         .into_iter()
         .map(|dir| point + dir * d)
         .find(|&p| free(p, half))
@@ -126,9 +151,9 @@ pub(super) fn show(
     data: Res<GameData>,
     rig: Res<CameraRig>,
     time: Res<Time<Real>>,
-    fonts: Res<crate::fonts::Fonts>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    art: (Res<crate::fonts::Fonts>, Res<crate::ui_view::theme::Theme>),
+    pointer: Res<Pointer>,
+    buttons: (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     touches: Res<Touches>,
     scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -145,11 +170,13 @@ pub(super) fn show(
                 && crate::play::with_net(|n| !n.practising() && !n.catching_up()).unwrap_or(false)
         })
         .map(|s| (actors.match_generation, s));
-    let interrupted = keys.get_just_pressed().next().is_some()
-        || mouse.get_just_pressed().next().is_some()
+    let interrupted = buttons.0.get_just_pressed().next().is_some()
+        || buttons.1.get_just_pressed().next().is_some()
         || touches.any_just_pressed()
         || scroll.delta != Vec2::ZERO
+        || (state.mark.is_some() && state.cursor != pointer.mouse.pos)
         || crate::ui_view::core::with(|c| !c.shell.model.modals().is_empty());
+    state.cursor = pointer.mouse.pos;
     if state.owner != owner || interrupted {
         state.clear();
     }
@@ -165,9 +192,17 @@ pub(super) fn show(
             state.observe(events, me.id, seat);
         }
         if let Some(id) = state.flight
-            && !actors.bodies.iter().any(|b| b.id == id && b.owner == me.id)
+            && clock.hold <= 0.
         {
-            state.flight = None;
+            if let Some(body) = actors
+                .bodies
+                .iter()
+                .find(|b| b.id == id && b.owner == me.id)
+            {
+                state.from = body.pos;
+            } else {
+                state.flight = None;
+            }
         }
     } else {
         state.clear();
@@ -197,16 +232,17 @@ pub(super) fn show(
                 max: p + Vec2::new(15., 38.) * rig.ppc,
             }
         }));
-        let half = half_size(&text, size) + Vec2::new(6., 2.);
+        let half = (half_size(&text, size) + Vec2::new(6., 2.)).ceil();
         Some((
             point,
-            beside(point, half, rig.view, &obstacles)?,
+            beside(point, screen(state.from), half, rig.view, &obstacles)?,
+            half,
             text,
             mat,
             size,
         ))
     });
-    let Some((point, pos, text, mat, size)) = placement else {
+    let Some((point, pos, half, text, mat, size)) = placement else {
         if let Some((cross, label, _, _)) = state.labels.take() {
             commands.entity(cross).despawn();
             commands.entity(label).despawn();
@@ -222,10 +258,31 @@ pub(super) fn show(
     }
     let (cross, label, _, _) = *state.labels.get_or_insert_with(|| {
         let ink = Color::srgb_u8(255, 215, 138);
-        let mut spawn = |word: &str, px| {
-            crate::juice::spawn_text(&mut commands, word, &fonts.body, px, ink, 1.4).0
-        };
-        (spawn("×", 16.), spawn(&text, size), mat, size)
+        let layer = || RenderLayers::layer(SCREEN_LAYER);
+        let cross = commands
+            .spawn((Transform::default(), Visibility::Hidden, layer()))
+            .with_children(|root| {
+                for sign in [-1., 1.] {
+                    let turn = Quat::from_rotation_z(sign * std::f32::consts::FRAC_PI_4);
+                    for (color, pad, z) in [(Color::srgb_u8(8, 12, 22), 3., 0.), (ink, 0., 0.1)] {
+                        let stroke = Vec2::new(size * 0.94, 2.5) + pad;
+                        root.spawn((
+                            Sprite::from_color(color, stroke),
+                            Transform::from_xyz(0., 0., z).with_rotation(turn),
+                            layer(),
+                        ));
+                    }
+                }
+            })
+            .id();
+        let label = crate::juice::spawn_text(&mut commands, &text, &art.0.body, size, ink, 1.).0;
+        commands.spawn((
+            art.1.shot_plate(2. * half),
+            Transform::from_xyz(0., 0., -0.2),
+            layer(),
+            ChildOf(label),
+        ));
+        (cross, label, mat, size)
     });
     for (entity, p) in [(cross, point), (label, pos)] {
         commands.entity(entity).insert((
@@ -291,6 +348,15 @@ mod tests {
         s.clear();
         s.observe(&[cast(me), spawn(3), impact(3, MatId::AIR)], me, seat);
         assert!(s.mark.is_none());
+        let bridge = SimEvent::Stamp {
+            kind: sim::StampKind::Fill,
+            at,
+            to: at,
+            mat: stone,
+            size: 4,
+        };
+        s.observe(&[cast(me), spawn(5), bridge, impact(5, stone)], me, seat);
+        assert!(s.mark.is_none());
         s.observe(&[cast(me), spawn(4), impact(4, stone)], me, seat);
         assert_eq!(s.mark, Some((at, stone)));
         s.observe(
@@ -314,12 +380,22 @@ mod tests {
         let view = Vec2::new(568., 320.);
         let half = Vec2::new(80., 15.);
         let above = Rect::new(-80., 16., 80., 50.);
-        let at = beside(Vec2::ZERO, half, view, &[above]).unwrap();
+        let at = beside(Vec2::ZERO, Vec2::NEG_Y, half, view, &[above]).unwrap();
         assert!(at.y < 0.);
+        for side in [Vec2::X, Vec2::NEG_X] {
+            let label = beside(Vec2::ZERO, side, half, view, &[]).unwrap();
+            assert!(label.dot(side) > half.x);
+        }
         assert_eq!(
-            beside(Vec2::ZERO, half, view, &[Rect::new(-10., -10., 10., 10.)]),
+            beside(
+                Vec2::ZERO,
+                Vec2::X,
+                half,
+                view,
+                &[Rect::new(-10., -10., 10., 10.)]
+            ),
             None
         );
-        assert_eq!(beside(Vec2::new(0., 160.), half, view, &[]), None);
+        assert_eq!(beside(Vec2::new(0., 160.), Vec2::X, half, view, &[]), None);
     }
 }
