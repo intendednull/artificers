@@ -1,17 +1,17 @@
-name: First player
+name: Batch playtest
 
 # Plays the next versions as a person would and keeps films and pictures. Throwaway, only on this branch: a read-only token,
 # no secrets. The web builds come from finished runs of the release checks; `targets.json` says from which.
 on:
   push:
-    branches: [wip/after48-walk]
+    branches: [wip/gas-batch-walk]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: after48-walk-recheck
+  group: gas-batch-walk
   cancel-in-progress: true
 
 jobs:
@@ -72,4 +72,5 @@ jobs:
             films/*/film/*/log.json
             films/*/trace*.json
             films/*/console.json
+            films/*/play.log
           retention-days: 1

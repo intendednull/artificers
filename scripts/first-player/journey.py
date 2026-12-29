@@ -49,6 +49,31 @@ def record(p,tag):
     return u
 def waitpost(p,limit=120):
     return p.until(lambda h,u:'post_match' in h['modals'] and 'readout.post.winner' in u,limit)
+def check_totals(p,u,where):
+    key='panel.'+where+'.cast_log'
+    if key not in u:
+        tell(p.name,'no log',where=where)
+        return
+    label,text=u[key][:2]
+    if where=='post':
+        stats=u['list.post.stats'][1]
+        p.total=sum(map(int,re.findall(r'\((\d+) indirect\)',stats)))
+        p.stats=stats
+    got=int((re.findall(r'(\d+) indirect in scores',label) or ['0'])[0])
+    tell(p.name,'totals',where=where,total=getattr(p,'total',None),label=label,knockouts=[s for s in (text or '').splitlines() if ' KO' in s])
+    if got!=getattr(p,'total',got):p.problem('wrong indirect total in '+where)
+def scrub(p,tag,fraction):
+    b=p.nodes().get('slider.replay.timeline',{}).get('bounds','')
+    if ',' not in b:
+        p.problem('no slider '+tag)
+        return
+    x,y,w,h=map(float,b.split(','))
+    p.send(op='click_at',x=round(x+2+(w-4)*fraction),y=round(y+h/2))
+    p.send(op='wait',ms=650)
+    if not p.until(lambda h,u:'Seeking' not in u.get('readout.replay.status',{}).get('value','Seeking'),90):p.problem('stuck seeking '+tag)
+    u=record(p,tag)
+    if fraction==1:check_totals(p,u,'replay')
+    elif fraction==0 and ' KO' in (u.get('panel.replay.cast_log',[None,''])[1] or ''):p.problem('knockout before match '+tag)
 def replay(p,tag,seek=False):
     if not p.until(lambda h,u:'readout.replay.status' in u,30):
         p.problem('no viewer '+tag);p.shot('failed-'+tag);return
@@ -66,14 +91,18 @@ def replay(p,tag,seek=False):
             p.send(op='click_at',x=round(x+w-2),y=round(y+h/2))
     if not p.until(lambda h,u:any(x in u.get('readout.replay.status',{}).get('value','') for x in ('Finished','Verified','Different','Incomplete')),300):
         p.problem('did not finish '+tag)
-    record(p,tag+'-end')
+    final=record(p,tag+'-end')
+    if any(x in (final['readout.replay.status'][1] or '') for x in ('Different','Incomplete')):p.problem('replay mismatch '+tag)
     if p.touch:
         for size in [small,medium]:
             sizes(p,size)
             record(p,tag+'-timeline-'+str(size[0]))
     if 'btn.replay.toggle_log' in p.nodes():
         if 'panel.replay.cast_log' not in p.nodes():p.click('btn.replay.toggle_log')
-        p.send(op='wait',ms=600); record(p,tag+'-log')
+        p.send(op='wait',ms=600)
+        check_totals(p,record(p,tag+'-log'),'replay')
+        if tag not in ('file','code'):
+            for fraction in [.5,0.,1.]:scrub(p,tag+'-jump-'+str(int(fraction*100)),fraction)
         if 'btn.replay.log_filter' in p.nodes():
             p.click('btn.replay.log_filter');p.send(op='wait',ms=500);record(p,tag+'-highlights')
     save(p,tag)
@@ -97,6 +126,7 @@ def check_end(p,tag,mode):
     if not waitpost(p,70):
         p.problem('summary missing');p.shot('missing-end');return
     u=record(p,tag);save(p,tag)
+    check_totals(p,u,'post')
     tell(p.name,'final state',**state(p))
     if mode==MODE and 'panel.post.cast_log' in u:
         if not p.touch and u.get('panel.post.cast_log',[0]*4)[3]:

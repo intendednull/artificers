@@ -1253,6 +1253,10 @@ class QaSeat {
         return;
       }
 
+      case 'letters':
+        for (const ch of cmd.text) await this.typeChar(ch);
+        await this.synced();
+        return;
       case 'type':
         await this.doType(cmd);
         return;

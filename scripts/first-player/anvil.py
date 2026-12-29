@@ -1,0 +1,68 @@
+from journey import *
+p=Player("nina",True)
+def review(size):
+    w,h,side=size
+    def capture(tag):
+        p.send(op='wait',ms=480)
+        p.shot(str(w)+'-'+tag)
+        nodes=p.nodes()
+        tell(p.name,tag,width=w,controls={k:v for k,v in nodes.items() if k in ('input.craft.book_name','btn.craft.paint_item','slot.craft.rune.0','slot.craft.rune.1','btn.combo.a','btn.combo.b') or (k.startswith('tab.craft.book.') and 'selected' in v['flags'])})
+        return nodes
+    def enter():
+        first_visit(p,'Nina','/',(w,h))
+        p.send(op='cutouts',side=side,bottom=16 if side else 0)
+        p.click('station.hub.crafting')
+        p.send(op='wait',ms=2400)
+    enter()
+    capture('start')
+    p.click('tab.craft.utility')
+    capture('swift')
+    p.send(op='drag',**{'from':'slot.craft.rune.0','to':'slot.craft.rune.1','steps':12,'step_ms':42})
+    rows=capture('drop')
+    if 'selected' not in rows.get('slot.craft.rune.1',{}).get('flags','') or 'btn.craft.util.gust_wave' in rows:p.problem('wrong selection after move '+str(w))
+    p.click('btn.craft.paint_item')
+    if 'canvas.anvil.grid' not in capture('paint'): p.problem('missing paint '+str(w))
+    enter()
+    field='input.craft.book_name'
+    name='Amber'+str(w)
+    p.click(field)
+    js(p,"(()=>{const e=document.getElementById('artificers-kb-input');e.setSelectionRange(0,e.value.length);return !!e})()")
+    p.send(op='letters',text=name)
+    rows=capture('typing')
+    if not js(p,"document.activeElement?.id === 'artificers-kb-input'"):p.problem('focus '+str(w))
+    if not any(k.startswith('tab.craft.book.') and v['label']==name for k,v in rows.items()):p.problem('tab during edit '+str(w))
+    p.send(op='click',selector='#artificers-kb-done')
+    if capture('renamed').get(field,{}).get('value')!=name:p.problem('rename '+str(w))
+    if 'select.craft.more' in p.nodes():p.send(op='select',id='select.craft.more',option='Combos')
+    else:p.click('btn.craft.combos')
+    for lesson in range(1,28):
+        if lesson>1:p.click('btn.combo.next')
+        nodes=capture('pair-'+str(lesson)) if lesson in (1,2,6,11,16,21,27) else p.nodes()
+        for k in ('btn.combo.a','btn.combo.b'):
+            v=nodes.get(k,{})
+            if not re.search(r'\d+ pts?',v.get('value','')) or ',' not in v.get('bounds',''):p.problem('price '+str((w,lesson,k)))
+        if lesson==1:
+            p.click('btn.combo.b')
+            capture('second')
+for size in [(568,320,0),small,(667,375,0)]:
+    try:review(size)
+    except Exception:
+        p.shot('failed-'+str(size[0]));p.problem(traceback.format_exc()[-350:])
+lab=Player('host')
+lab.shot('lab')
+lab.send(op='hold',keys=['KeyA','KeyW'],ms=480)
+lab.send(op='key',key='KeyQ')
+lab.send(op='wait',ms=450)
+lab.shot('lab-moved')
+info=js(lab,'window.__artificers_ui.view().hub')
+tell(lab.name,'lab movement',info=info)
+if not info['moved_from_spawn'] or info['casts']!=0:lab.problem('movement or stray cast')
+lab.click('station.hub.simulator','btn.title.sandbox')
+lab.until(lambda h,u:'match_hud' in h['screen'])
+lab.send(op='wait',ms=1000)
+before=lab.game()
+lab.film('practice',3000,200,dict(op='click_at',x=780,y=260,hold_ms=700))
+after=lab.game()
+tell(lab.name,'practice',casts=after.get('recent_casts'))
+if not before.get('sandbox') or after.get('cast_seq',0)<=before.get('cast_seq',0):lab.problem('practice cast')
+done(p,lab)

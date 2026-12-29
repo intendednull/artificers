@@ -50,6 +50,7 @@ def match(mode,arena,bots,turns=False):
                 host.click('btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm');break
     run_parallel(camera,guest,play)
     run_parallel(*[lambda p=p:check_end(p,'summary',mode) for p in pages])
+    if len({p.stats for p in pages if hasattr(p,'stats')})>1:host.problem('scores disagree')
     def watch_again(p):
         if over(p) and 'enabled' in p.nodes().get('btn.post.watch_replay',{}).get('flags',''):
             p.click('btn.post.watch_replay')
@@ -58,5 +59,5 @@ def match(mode,arena,bots,turns=False):
         if desk:
             run_parallel(lambda:watch_again(host),lambda:watch_again(ada),lambda:watch_again(nina))
         elif mode==MODE:run_parallel(lambda:replay_three(host),lambda:watch_again(ada),lambda:watch_again(nina))
-        else:host.click('btn.post.watch_replay');replay(host,'immediate')
+        else:run_parallel(lambda:watch_again(host),lambda:watch_again(ada),lambda:watch_again(nina))
     done(*pages)
