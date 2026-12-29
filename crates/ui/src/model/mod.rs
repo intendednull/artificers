@@ -2284,6 +2284,11 @@ impl UiModel {
         self.layout
     }
 
+    /// Active toast ids in chronological arrival order (oldest first, newest last).
+    pub fn toast_order(&self) -> Vec<QaId> {
+        self.toasts.iter().map(|(id, _, _)| id.clone()).collect()
+    }
+
     /// Current device-local touch movement mode (`Joystick` default, or classic `Buttons`).
     pub fn touch_controls(&self) -> crate::TouchControlMode {
         self.touch_controls
