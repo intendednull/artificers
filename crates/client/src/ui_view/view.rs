@@ -959,7 +959,9 @@ pub fn build(
                     }
                     let mut group = frame.spawn((tr, ZIndex(50)));
                     if in_match {
-                        group.insert(super::notices::Stack);
+                        group.insert(super::notices::Stack {
+                            watching: snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
+                        });
                     }
                     group.with_children(|r| {
                         for (id, n) in toasts {
@@ -4353,7 +4355,7 @@ fn top_pill_fit(
         .is_some_and(|n| n.selected);
     let border = if hud.catching_up {
         1.5
-    } else if hud.full_tide || local || retreat {
+    } else if hud.full_tide || (hud.live.is_none() && local) || retreat {
         2.
     } else {
         1.
@@ -4915,6 +4917,10 @@ fn spawn_hud_pause(
                 node.max_width = Val::Px(150.0);
             }
             let mut e = rg.spawn((node, BackgroundColor(t.slate_bg.with_alpha(0.72))));
+            if below {
+                // Positioned absolutely below Pause, outside the region's measured height.
+                e.insert(super::notices::Region("network"));
+            }
             if let Some(layer) = live {
                 e.insert((QaTag((*id).clone()), layer));
             }

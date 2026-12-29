@@ -269,6 +269,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
     let ring_group = commands
         .spawn((
+            super::notices::Region("joystick"),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
