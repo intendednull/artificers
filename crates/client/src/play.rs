@@ -5368,6 +5368,7 @@ pub(crate) mod tests {
     mod leader_replay;
     mod outdated_page;
     mod pick_delivery;
+    mod watch_result;
     use super::*;
     use crate::ui_view::core::Core;
     use ui::QaId;
