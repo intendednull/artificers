@@ -324,7 +324,6 @@ impl Flavor {
         let light = base[0].max(base[1]).max(base[2]);
         let tile = uv + Vec2::new(time * 0.14, time * 0.16);
         let v = (tile - tile.floor() - Vec2::splat(0.5)).abs();
-        let diamond = v.x + v.y;
         // Marks go when the cloud behind them goes.
         let body = ((alpha - 0.15) / 0.55).clamp(0., 1.);
         let fade = body * body * (3. - 2. * body);
@@ -354,12 +353,15 @@ impl Flavor {
             Self::Powder => (
                 tone([0.60, 0.40, 0.35]),
                 [1., 0.65, 0.16],
-                rim(diamond, 0.25),
+                Self::mark(flow).map_or(0., |(p, radius)| rim(p.x + p.y, radius)),
             ),
             Self::Brimstone => (
                 tone([1., 0.90, 0.13]),
-                [1., 1., 0.62],
-                rim(v.x - v.y, 0.095) * 0.63,
+                [0.43, 0.29, 0.08],
+                Self::mark(flow).map_or(0., |(p, radius)| {
+                    let ends = ((radius - p.max_element()) / 0.09).clamp(0., 1.);
+                    rim(p.x - p.y, 0.095) * ends * 0.85
+                }),
             ),
             Self::Water => {
                 // Three rising wisps per tile, the usual sign for steam.
