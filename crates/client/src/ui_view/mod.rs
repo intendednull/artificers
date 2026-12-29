@@ -91,9 +91,19 @@ impl Plugin for UiViewPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (notices::place, measure, hover_style, roster::see_through)
+                (
+                    notices::place,
+                    roster::clear_health,
+                    measure,
+                    hover_style,
+                    roster::see_through,
+                )
                     .chain()
-                    .after(UiSystems::PostLayout),
+                    .after(UiSystems::PostLayout)
+                    // Measure only after both the hit order and inherited
+                    // visibility reflect newly opened menus and tooltips.
+                    .after(UiSystems::Stack)
+                    .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(Last, digits::draw)
             .add_systems(Update, wardrobe_preview::animate.after(sync));

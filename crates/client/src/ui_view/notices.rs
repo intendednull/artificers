@@ -1,12 +1,44 @@
-//! Phone matches only. The world hint and UI layout both finish this frame
+//! Match and editor notices. The world hint and UI layout both finish this frame
 //! before we place the notices, so rebuilding the HUD never flashes them over the dock.
 use super::{PrimaryWindow, UiGlobalTransform, rect_of};
 use bevy::prelude::*;
 use bevy::ui::CalculatedClip;
 
 #[derive(Component)]
-pub(super) struct Stack {
-    pub watching: bool,
+pub(super) enum Stack {
+    Match { watching: bool },
+    Editor,
+}
+
+/// A HUD rebuild keeps the position, but a replacement notice starts at its first line.
+#[derive(Default)]
+pub(super) struct Reading {
+    messages: Vec<(ui::QaId, String)>,
+    ms: f32,
+}
+
+impl Reading {
+    fn advance(&mut self, snap: &ui::UiSnapshot, dt: f32) -> f32 {
+        let messages = snap
+            .nodes
+            .iter()
+            .filter(|(id, _)| id.as_str().starts_with("toast."))
+            .map(|(id, n)| (id, &n.label));
+        if !self
+            .messages
+            .iter()
+            .map(|(id, text)| (id, text))
+            .eq(messages.clone())
+        {
+            self.messages = messages
+                .map(|(id, text)| (id.clone(), text.clone()))
+                .collect();
+            self.ms = 0.;
+        }
+        let elapsed = self.ms / ui::model::TOAST_MS as f32;
+        self.ms += dt * 1000.;
+        elapsed
+    }
 }
 
 #[derive(Component)]
@@ -41,11 +73,11 @@ fn gap(mut top: f32, bottom: f32, height: f32, mut obstacles: Vec<Rect>) -> (f32
 pub(super) fn place(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut scrolling: Local<f32>,
+    mut reading: Local<Reading>,
     mut synced: ResMut<super::Synced>,
     window: Single<&Window, With<PrimaryWindow>>,
     safe_area: Res<super::SafeAreaInsets>,
-    stack: Query<(Entity, &Children, &Stack)>,
+    stack: Query<(Entity, &Children, &Stack, &ChildOf)>,
     regions: Query<(Entity, &Region, &InheritedVisibility)>,
     children: Query<&Children>,
     mut nodes: Query<(&ComputedNode, &mut UiGlobalTransform)>,
@@ -53,8 +85,8 @@ pub(super) fn place(
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     synced.notice_clip = None;
-    let Ok((group, notices, stack)) = stack.single() else {
-        *scrolling = 0.;
+    let Ok((group, notices, stack, parent)) = stack.single() else {
+        reading.ms = 0.;
         return;
     };
     let area = |e| nodes.get(e).ok().map(|(n, xf)| rect_of(n, xf));
@@ -63,57 +95,78 @@ pub(super) fn place(
     if height <= 0. {
         return;
     }
-    let scale = window.scale_factor();
-    let margin = (4. * scale).ceil();
-    let half = notices
-        .iter()
-        .filter_map(area)
-        .map(|r| r.width() * 0.5)
-        .fold(0., f32::max);
-    let mut top = frame.min.y;
-    let mut bottom = (window.height() - safe_area.bottom) * scale;
-    let mut obstacles = Vec::new();
-    for (e, region, visible) in &regions {
-        // HUD regions exist only while shown. The joystick is persistent.
-        if region.0 == "joystick" && !visible.get() {
-            continue;
-        }
-        let Some(r) = area(e).filter(|r| !r.is_empty()) else {
-            continue;
-        };
-        match region.0 {
-            "top" => top = r.max.y + margin,
-            "watch" if stack.watching => bottom = bottom.min(r.min.y - margin),
-            "bars" | "dock" | "pad" | "actions" => bottom = bottom.min(r.min.y - margin),
-            _ => obstacles.push(r),
-        }
-    }
-    if let Some((_, hint)) = crate::cast_hint::said() {
-        obstacles.push(Rect::from_corners(hint.min * scale, hint.max * scale));
-    }
     let centre = frame.center().x;
-    obstacles.retain_mut(|r| {
-        r.min.y -= margin;
-        r.max.y += margin;
-        r.min.x < centre + half + margin && r.max.x > centre - half - margin
-    });
-    let (y, space) = gap(top, bottom, height, obstacles);
+    let (y, space) = match stack {
+        Stack::Editor => {
+            let Some(strip) = area(parent.parent()) else {
+                return;
+            };
+            (
+                strip.min.y + ((strip.height() - height).max(0.) * 0.5).round(),
+                strip.height(),
+            )
+        }
+        Stack::Match { watching } => {
+            let scale = window.scale_factor();
+            let margin = (4. * scale).ceil();
+            let half = notices
+                .iter()
+                .filter_map(area)
+                .map(|r| r.width() * 0.5)
+                .fold(0., f32::max);
+            let mut top = frame.min.y;
+            let mut bottom = (window.height() - safe_area.bottom) * scale;
+            let mut obstacles = Vec::new();
+            for (e, region, visible) in &regions {
+                // HUD regions exist only while shown. The joystick is persistent.
+                if region.0 == "joystick" && !visible.get() {
+                    continue;
+                }
+                let Some(r) = area(e).filter(|r| !r.is_empty()) else {
+                    continue;
+                };
+                match region.0 {
+                    "top" => top = r.max.y + margin,
+                    "watch" if *watching => bottom = bottom.min(r.min.y - margin),
+                    "bars" | "dock" | "pad" | "actions" => bottom = bottom.min(r.min.y - margin),
+                    _ => obstacles.push(r),
+                }
+            }
+            if let Some((_, hint)) = crate::cast_hint::said() {
+                obstacles.push(Rect::from_corners(hint.min * scale, hint.max * scale));
+            }
+
+            obstacles.retain_mut(|r| {
+                r.min.y -= margin;
+                r.max.y += margin;
+                r.min.x < centre + half + margin && r.max.x > centre - half - margin
+            });
+            gap(top, bottom, height, obstacles)
+        }
+    };
     // Layout starts from the original node styles on every frame. Translate
     // the whole stack including its text before measuring and drawing it.
     // A rare stack taller than the gap scrolls through it. Hold the first
     // and last lines still for a quarter of the notice lifetime each.
-    let factor = (space / height).clamp(11. / 13., 1.);
+    let factor = if matches!(stack, Stack::Editor) {
+        1.
+    } else {
+        (space / height).clamp(11. / 13., 1.)
+    };
     let overflow = height * factor - space;
     let mut target = Vec2::new(centre, y);
     let origin = Vec2::new(centre, frame.min.y);
     if overflow > 0.5 {
         let clip = Rect::new(frame.min.x, y, frame.max.x, y + space);
         synced.notice_clip = Some(clip);
-        let elapsed = *scrolling / ui::model::TOAST_MS as f32;
+        let elapsed = synced
+            .snap
+            .as_deref()
+            .map_or(0., |snap| reading.advance(snap, time.delta_secs()));
         target.y -= (overflow * (2. * elapsed - 0.5).clamp(0., 1.)).round();
-        *scrolling += time.delta_secs() * 1000.;
+        synced.measure_dirty = true;
     } else {
-        *scrolling = 0.;
+        reading.ms = 0.;
     }
     for entity in std::iter::once(group).chain(children.iter_descendants(group)) {
         if let Ok((_, mut xf)) = nodes.get_mut(entity) {
