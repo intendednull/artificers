@@ -94,14 +94,10 @@ pub struct AudioPlugin;
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         let data = app.world().resource::<GameData>();
-        let text = content::builtin::files()
-            .remove("audio.ron")
-            .unwrap_or_default();
-        let config = DirectorConfig::from_audio_ron(&text)
-            .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
+        let (config,sounds):(DirectorConfig,ElementSounds)=serde_json::from_slice(include_bytes!("sound.json")).unwrap();
         let mut director = AudioDirector::new(&config, &data.tables.sfx_classes)
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
-        let sounds = element_sounds();
+
         let materials: Vec<&str> = data.tables.materials.iter().map(|m| &*m.name).collect();
         director
             .set_element_sounds(&sounds, &data.tables.sfx_classes, &materials)
@@ -756,6 +752,7 @@ mod tests {
     #[test]
     fn native_backend_decodes_and_plays_the_element_clips() {
         let data = GameData::load().unwrap();
+
         let sounds = element_sounds();
         let names = sounds.clip_names();
         let (mut audio_backend, pending) = backend::init_live(&data.present.audio, &[], &names);

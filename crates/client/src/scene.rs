@@ -30,11 +30,8 @@ pub struct GameData {
 
 impl GameData {
     pub fn load() -> Result<GameData, String> {
-        let files = content::builtin::files();
-        let set = content::load(&files).map_err(|e| format!("content load: {e:?}"))?;
-        let tables = content::compile(&set).map_err(|e| format!("content compile: {e:?}"))?;
-        let present =
-            content::load_presentation(&files, &set).map_err(|e| format!("presentation: {e:?}"))?;
+        let (tables,materials,present):(Tables,Vec<content::schema::Material>,Presentation)=serde_json::from_slice(include_bytes!("data.json")).map_err(|e|e.to_string())?;
+        let set=ContentSet{materials,..Default::default()};
         Ok(GameData {
             tables: Arc::new(tables),
             set,

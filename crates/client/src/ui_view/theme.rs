@@ -475,11 +475,9 @@ impl Theme {
     }
 
     pub fn load(fonts: &crate::fonts::Fonts, images: &mut Assets<Image>) -> Theme {
-        let files = content::builtin::files();
-        let set = content::load(&files).ok();
-        let pres = set
-            .as_ref()
-            .and_then(|s| content::load_presentation(&files, s).ok());
+        let data=crate::scene::GameData::load().unwrap();
+        let set=Some(data.set);
+        let pres=Some(data.present);
         let t = pres.as_ref().map(|p| &p.theme);
         let tok = |name: &str, fallback: &str| {
             t.and_then(|t| t.color(name))
