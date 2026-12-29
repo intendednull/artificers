@@ -1,15 +1,5 @@
 [
   {
-    "story": "anvil",
-    "run": 52436525227,
-    "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
-  },
-  {
-    "story": "clouds",
-    "run": 52436525227,
-    "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
-  },
-  {
     "story": "crown",
     "run": 52436525227,
     "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
@@ -21,11 +11,6 @@
   },
   {
     "story": "normal",
-    "run": 52436525227,
-    "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
-  },
-  {
-    "story": "turns",
     "run": 52436525227,
     "commit": "1a7ff8293d488d48b97d35f1eab43cdfe69d9906"
   }

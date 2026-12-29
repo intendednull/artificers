@@ -72,6 +72,7 @@ def scrub(p,tag,fraction):
     p.send(op='wait',ms=650)
     if not p.until(lambda h,u:'Seeking' not in u.get('readout.replay.status',{}).get('value','Seeking'),90):p.problem('stuck seeking '+tag)
     u=record(p,tag)
+    if fraction==0 and '0:00 /' not in u['readout.replay.status'][1]:p.problem('not at zero '+tag)
     if fraction==1:check_totals(p,u,'replay')
     elif fraction==0 and ' KO' in (u.get('panel.replay.cast_log',[None,''])[1] or ''):p.problem('knockout before match '+tag)
 def replay(p,tag,seek=False):
@@ -102,7 +103,12 @@ def replay(p,tag,seek=False):
         p.send(op='wait',ms=600)
         check_totals(p,record(p,tag+'-log'),'replay')
         if tag not in ('file','code'):
-            for fraction in [.5,0.,1.]:scrub(p,tag+'-jump-'+str(int(fraction*100)),fraction)
+            scrub(p,tag+'-jump-50',.5)
+            if 'Paused' not in status(p)[1]:
+                p.click('btn.replay.play_pause')
+            if not p.until(lambda h,u:'Paused' in u.get('readout.replay.status',{}).get('value',''),15):
+                p.problem('cannot pause before rewind')
+            for fraction in [0.,.5,0.,1.]:scrub(p,tag+'-paused-'+str(int(fraction*100)),fraction)
         if 'btn.replay.log_filter' in p.nodes():
             p.click('btn.replay.log_filter');p.send(op='wait',ms=500);record(p,tag+'-highlights')
     save(p,tag)
