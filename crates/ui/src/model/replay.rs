@@ -104,7 +104,20 @@ pub fn parse_timeline_target(option: &str, total_ticks: u32) -> Option<u32> {
     Some(((u64::from(total_ticks) * pct) / 100) as u32)
 }
 
-const CAST_TIP: &str = "Direct damage comes from hits, blasts and lightning. The log only counts damage linked to the caster. Pools and burning can add indirect damage to the summary even when no single cast is known.";
+const CAST_TIP: &str = "Direct damage comes from hits, blasts and lightning. The total includes indirect damage to others across all scores. Pools and burning can count even when no single cast is known. Only hits linked to a cast appear on its line.";
+
+/// The total includes hits already on cast lines, regardless of filter. Keep it outside
+/// the list so it never names a caster or displaces a cast.
+fn log_heading(title: &str, indirect: u32, layout: crate::LayoutMode) -> String {
+    if indirect == 0 {
+        return title.to_owned();
+    }
+    let mut heading = format!("{title} · {indirect} indirect in scores");
+    if layout == crate::LayoutMode::CompactTouch {
+        heading.push_str("\nPools and burning can count without a known cast.");
+    }
+    heading
+}
 
 fn matching_casts(
     entries: &[CastLogEntry],
@@ -242,11 +255,16 @@ impl UiModel {
             let log_text =
                 format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, usize::MAX);
             let count = self.replay.post_cast_log.len();
+            let indirect = self
+                .hud
+                .post
+                .iter()
+                .flat_map(|p| &p.rows)
+                .fold(0u32, |n, row| n.saturating_add(row.env_damage));
+            let title = log_heading(&format!("Cast Log ({count})"), indirect, self.layout);
             v.put(
                 ids::PANEL_POST_CAST_LOG,
-                UiNode::new(Role::Panel, format!("Cast Log ({count})"))
-                    .val(log_text)
-                    .tip(CAST_TIP),
+                UiNode::new(Role::Panel, title).val(log_text).tip(CAST_TIP),
             );
         }
         v.put(
@@ -469,9 +487,12 @@ impl UiModel {
             };
             v.put(
                 ids::PANEL_REPLAY_CAST_LOG,
-                UiNode::new(Role::Panel, "Recent casts")
-                    .val(text)
-                    .tip(CAST_TIP),
+                UiNode::new(
+                    Role::Panel,
+                    log_heading("Recent casts", f.indirect_damage, self.layout),
+                )
+                .val(text)
+                .tip(CAST_TIP),
             );
         }
 
@@ -780,6 +801,47 @@ mod tests {
     }
 
     #[test]
+    fn phones_explain_a_wholly_indirect_score_without_inventing_a_cast() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.screen = Screen::Match { sandbox: false };
+        let mut cast = sample_entry(60, 0, false, 0, 0);
+        cast.damage = 0;
+        let row = |name: &str, team, env_damage| crate::PostMatchRow {
+            name: name.into(),
+            team: sim::TeamId(team),
+            survived_ticks: 120,
+            damage_dealt: 0,
+            env_damage,
+            self_damage: 6,
+            kos: 0,
+            stolen: 0,
+        };
+        let _ = m.update(UiAction::MatchOver(Box::new(PostMatchFacts {
+            gave_up: false,
+            why: None,
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![row("Ash", 0, 70), row("Bo", 1, 36)],
+            highlight: None,
+            cast_log: vec![cast.clone()],
+            has_replay: false,
+        })));
+        let view = m.view();
+        let stats = view.nodes[&ids::LIST_POST_STATS.id()]
+            .value
+            .as_deref()
+            .unwrap();
+        assert!(
+            stats.contains("70 damage (70 indirect)") && stats.contains("36 damage (36 indirect)")
+        );
+        let panel = &view.nodes[&ids::PANEL_POST_CAST_LOG.id()];
+        assert!(panel.label.contains("106 indirect in scores"));
+        assert!(panel.label.contains("without a known cast"));
+        assert_eq!(panel.value, Some(cast.format_line()));
+        assert_eq!(m.replay.post_cast_log, [cast]);
+    }
+
+    #[test]
     fn cast_log_filters_all_highlights_and_me() {
         let entries = vec![
             sample_entry(60, 0, false, 0, 1),  // local ordinary
@@ -820,6 +882,7 @@ mod tests {
             seeking: None,
             indexed_ticks: 0,
             local_only: false,
+            indirect_damage: 0,
             builds: "Codex 1".into(),
             moment_ticks: vec![600],
             cast_log: vec![sample_entry(60, 0, false, 0, 1)],

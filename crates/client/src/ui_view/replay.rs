@@ -258,6 +258,8 @@ pub fn spawn_cast_log_panel<'a>(
     } else {
         ctx.replay.visible_casts()
     };
+    let mut heading = n.label.lines();
+    let title = heading.next().unwrap_or_default();
     let body = n.value.as_deref().unwrap_or("No casts recorded.");
     e.with_children(|col| {
         col.spawn(Node {
@@ -268,7 +270,7 @@ pub fn spawn_cast_log_panel<'a>(
         })
         .with_children(|row| {
             row.spawn((
-                Text::new(n.label.clone()),
+                Text::new(title),
                 header_font.clone(),
                 TextColor(t.brass_bright),
             ));
@@ -277,6 +279,9 @@ pub fn spawn_cast_log_panel<'a>(
                 row.spawn((Text::new(HOLD_HINT), header_font, TextColor(t.ash)));
             }
         });
+        for note in heading {
+            col.spawn((Text::new(note), line_font.clone(), TextColor(t.ash)));
+        }
         for (i, line) in body.lines().enumerate() {
             let entry = if is_post {
                 ctx.replay.post_cast_log.get(i)

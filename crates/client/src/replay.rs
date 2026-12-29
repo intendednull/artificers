@@ -3,6 +3,7 @@
 //! `docs/handoff/replays-and-inspect-spec.md` §2, §4–§7, §10).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use net::replay::{
@@ -407,6 +408,13 @@ struct PendingCast {
     seat: SeatId,
     slot: u8,
     caster: ArtificerId,
+    result: CastResult,
+}
+
+/// Mutable readings on one line. During replay indexing keep the readings at the ticks
+/// they change, so a seek never reveals the end of a cast (including a fatal hit).
+#[derive(Clone, Copy, Debug, Default)]
+struct CastResult {
     damage: u32,
     self_damage: u32,
     indirect: ui::CastIndirect,
@@ -414,6 +422,56 @@ struct PendingCast {
     knockouts: u8,
     /// The part of `self_damage` by pieces the caster brought down on themselves.
     crushed_self: u32,
+}
+
+impl CastResult {
+    fn of(e: &CastLogEntry) -> Self {
+        Self {
+            damage: e.damage,
+            self_damage: e.self_damage,
+            indirect: e.indirect.unwrap_or_default(),
+            chain: e.chain,
+            knockouts: e.knockouts,
+            crushed_self: e.crushed_self,
+        }
+    }
+
+    fn show(self, e: &mut CastLogEntry) {
+        e.damage = self.damage;
+        e.self_damage = self.self_damage;
+        e.indirect = Some(self.indirect);
+        e.chain = self.chain;
+        e.knockouts = self.knockouts;
+        e.crushed_self = self.crushed_self;
+    }
+}
+
+/// Only the forward index writes here. A seat can make one main cast per tick.
+/// Room players and delayed watchers already see events at their own world tick.
+#[derive(Clone, Debug, Default)]
+struct CastHistory {
+    changes: BTreeMap<(u32, u8), Vec<(u32, CastResult)>>,
+}
+
+impl CastHistory {
+    fn note(&mut self, tick: u32, seat: SeatId, cast: u32, result: CastResult) {
+        let changes = self.changes.entry((cast, seat.0)).or_default();
+        if let Some((at, last)) = changes.last_mut()
+            && *at == tick
+        {
+            *last = result;
+        } else {
+            changes.push((tick, result));
+        }
+    }
+
+    fn show(&self, tick: u32, e: &mut CastLogEntry) {
+        if let Some(changes) = self.changes.get(&(e.tick, e.seat.0)) {
+            let end = changes.partition_point(|&(at, _)| at <= tick);
+            let result = changes[..end].last().map(|&(_, r)| r).unwrap_or_default();
+            result.show(e);
+        }
+    }
 }
 
 /// Pure, bounded Cast Log extractor driven directly by [`SimEvent`]s (§2).
@@ -441,6 +499,7 @@ pub struct CastLogRecorder {
     /// Turns: health after the last tick, by [`ArtificerId`]. A piece counts for what it took.
     hp: Vec<u16>,
     entries: Arc<Vec<CastLogEntry>>,
+    history: Option<CastHistory>,
     /// Only in a trial by the leader's rules.
     story: Option<crate::play::story::Story>,
 }
@@ -462,6 +521,7 @@ impl CastLogRecorder {
             last_cast: crate::play::credit::LastCast::default(),
             hp: Vec::new(),
             entries: Arc::new(Vec::new()),
+            history: None,
             story: None,
         }
     }
@@ -556,12 +616,7 @@ impl CastLogRecorder {
                             seat,
                             slot,
                             caster: artificer,
-                            damage: 0,
-                            self_damage: 0,
-                            indirect: ui::CastIndirect::default(),
-                            chain: 0,
-                            knockouts: 0,
-                            crushed_self: 0,
+                            result: CastResult::default(),
                         });
                         self.last_cast.cast((seat, Some(tick)));
                     }
@@ -575,7 +630,10 @@ impl CastLogRecorder {
                 SimEvent::Explosion { .. } => {
                     self.turn_explosions = self.turn_explosions.saturating_add(1);
                     if let Some(p) = &mut self.pending {
-                        p.chain = p.chain.max(self.turn_explosions);
+                        p.result.chain = p.result.chain.max(self.turn_explosions);
+                        if let Some(h) = &mut self.history {
+                            h.note(tick, p.seat, p.tick, p.result);
+                        }
                     }
                 }
                 // A fall, burning floor or another seat's mine can hurt
@@ -608,15 +666,18 @@ impl CastLogRecorder {
                     let mut running = self.pending.iter_mut().chain(&mut self.others);
                     if let Some(p) = running.find(|p| by == Some(p.seat)) {
                         let hit = u32::from(amount);
-                        p.damage = p.damage.saturating_add(hit);
+                        p.result.damage = p.result.damage.saturating_add(hit);
                         let indirect = if artificer == p.caster {
-                            p.self_damage = p.self_damage.saturating_add(hit);
-                            &mut p.indirect.caster
+                            p.result.self_damage = p.result.self_damage.saturating_add(hit);
+                            &mut p.result.indirect.caster
                         } else {
-                            &mut p.indirect.others
+                            &mut p.result.indirect.others
                         };
                         if !crate::play::direct_hit(cause) {
                             *indirect = indirect.saturating_add(hit);
+                        }
+                        if let Some(h) = &mut self.history {
+                            h.note(tick, p.seat, p.tick, p.result);
                         }
                     }
                 }
@@ -624,7 +685,7 @@ impl CastLogRecorder {
                     if live =>
                 {
                     let claim = self.credit.take(artificer, tick);
-                    let cast = claim.and_then(|(by, hit)| self.count_knockout(by, hit));
+                    let cast = claim.and_then(|(by, hit)| self.count_knockout(by, hit, tick));
                     if let Some(story) = &mut self.story {
                         story.fell(sim, ev, claim.map(|c| c.0), cast, events);
                     }
@@ -637,19 +698,17 @@ impl CastLogRecorder {
                         if let Some((seat, Some(line))) = caster
                             && is_opponent_ko(sim, seat, artificer)
                         {
-                            self.count_knockout(seat, line);
+                            self.count_knockout(seat, line, tick);
                         }
                         continue;
                     }
                     if burned && matches!(ev, SimEvent::Knockout { .. }) {
                         continue;
                     }
-                    let caster = self.pending.as_ref().map(|p| p.seat);
-                    if let Some(caster) = caster
-                        && is_opponent_ko(sim, caster, artificer)
-                        && let Some(p) = &mut self.pending
+                    if let Some(p) = &self.pending
+                        && is_opponent_ko(sim, p.seat, artificer)
                     {
-                        p.knockouts = p.knockouts.saturating_add(1);
+                        self.count_knockout(p.seat, p.tick, tick);
                     }
                 }
                 SimEvent::MatchEnded { outcome } => {
@@ -684,37 +743,16 @@ impl CastLogRecorder {
         let own = artificer_seat(sim, victim) == Some(seat);
         let amount = u32::from(amount);
         let add = |n: &mut u32| *n = n.saturating_add(amount);
-        let count = |damage: &mut u32,
-                     self_damage: &mut u32,
-                     crushed_self: &mut u32,
-                     indirect: &mut ui::CastIndirect| {
-            add(damage);
+        self.update_cast(seat, line, sim.tick_count(), |r| {
+            add(&mut r.damage);
             if own {
-                add(self_damage);
-                add(crushed_self);
-                add(&mut indirect.caster);
+                add(&mut r.self_damage);
+                add(&mut r.crushed_self);
+                add(&mut r.indirect.caster);
             } else {
-                add(&mut indirect.others);
+                add(&mut r.indirect.others);
             }
-        };
-        if let Some(p) = (self.pending.as_mut()).filter(|p| p.seat == seat && p.tick == line) {
-            count(
-                &mut p.damage,
-                &mut p.self_damage,
-                &mut p.crushed_self,
-                &mut p.indirect,
-            );
-        } else if let Some(i) =
-            (self.entries.iter()).rposition(|e| e.seat == seat && e.tick == line)
-        {
-            let e = &mut Arc::make_mut(&mut self.entries)[i];
-            count(
-                &mut e.damage,
-                &mut e.self_damage,
-                &mut e.crushed_self,
-                e.indirect.get_or_insert_default(),
-            );
-        }
+        });
     }
 
     /// Returns a read-only snapshot of the Cast Log including any currently in-flight cast.
@@ -734,10 +772,19 @@ impl CastLogRecorder {
         let mut out = Vec::new();
         let (mut highlights, mut local) = (0, 0);
         for (i, e) in self.entries[..end].iter().rev().enumerate() {
-            let highlight = e.is_highlight() && highlights < ROWS;
             let mine = e.is_local && local < ROWS;
+            // Final results can rule a row out, but only events through this tick
+            // can make it a highlight and displace another row from the window.
+            if i >= ROWS && !mine && (highlights == ROWS || !e.is_highlight()) {
+                continue;
+            }
+            let mut e = e.clone();
+            if let Some(h) = &self.history {
+                h.show(tick, &mut e);
+            }
+            let highlight = e.is_highlight() && highlights < ROWS;
             if i < ROWS || highlight || mine {
-                out.push(e.clone());
+                out.push(e);
             }
             highlights += usize::from(highlight);
             local += usize::from(mine);
@@ -748,7 +795,11 @@ impl CastLogRecorder {
         out.reverse();
         for p in self.pending.iter().chain(&self.others) {
             if p.tick <= tick {
-                out.push(self.describe(tables, p));
+                let mut e = self.describe(tables, p);
+                if let Some(h) = &self.history {
+                    h.show(tick, &mut e);
+                }
+                out.push(e);
             }
         }
         out.sort_by_key(|e| e.tick);
@@ -780,16 +831,40 @@ impl CastLogRecorder {
 
     /// Counts for the cast of `by` that was running at tick `hit`, not for one made since. Returns
     /// that cast's tick and slot.
-    fn count_knockout(&mut self, by: SeatId, hit: u32) -> Option<(u32, u8)> {
+    fn count_knockout(&mut self, by: SeatId, hit: u32, tick: u32) -> Option<(u32, u8)> {
+        self.update_cast(by, hit, tick, |r| {
+            r.knockouts = r.knockouts.saturating_add(1)
+        })
+    }
+
+    /// A late result can belong to a cast already filed, even across a turn change.
+    fn update_cast(
+        &mut self,
+        by: SeatId,
+        hit: u32,
+        tick: u32,
+        change: impl FnOnce(&mut CastResult),
+    ) -> Option<(u32, u8)> {
         let mut running = self.pending.iter_mut().chain(&mut self.others);
-        if let Some(p) = running.find(|p| p.seat == by && p.tick <= hit) {
-            p.knockouts = p.knockouts.saturating_add(1);
-            return Some((p.tick, p.slot));
+        let (cast, slot, result) = if let Some(p) = running.find(|p| p.seat == by && p.tick <= hit)
+        {
+            change(&mut p.result);
+            (p.tick, p.slot, p.result)
+        } else {
+            let i = self
+                .entries
+                .iter()
+                .rposition(|e| e.seat == by && e.tick <= hit)?;
+            let e = &mut Arc::make_mut(&mut self.entries)[i];
+            let mut result = CastResult::of(e);
+            change(&mut result);
+            result.show(e);
+            (e.tick, e.slot, result)
+        };
+        if let Some(h) = &mut self.history {
+            h.note(tick, by, cast, result);
         }
-        let i = (self.entries.iter()).rposition(|e| e.seat == by && e.tick <= hit)?;
-        let e = &mut Arc::make_mut(&mut self.entries)[i];
-        e.knockouts = e.knockouts.saturating_add(1);
-        Some((e.tick, e.slot))
+        Some((cast, slot))
     }
 
     fn describe(&self, tables: &Tables, p: &PendingCast) -> CastLogEntry {
@@ -814,12 +889,12 @@ impl CastLogRecorder {
             slot: p.slot,
             spell_name,
             rune_chain,
-            damage: p.damage,
-            self_damage: p.self_damage,
-            indirect: Some(p.indirect),
-            chain: p.chain,
-            knockouts: p.knockouts,
-            crushed_self: p.crushed_self,
+            damage: p.result.damage,
+            self_damage: p.result.self_damage,
+            indirect: Some(p.result.indirect),
+            chain: p.result.chain,
+            knockouts: p.result.knockouts,
+            crushed_self: p.result.crushed_self,
             is_archived: false,
             stolen_from: Vec::new(),
             is_ultimate: earned_gold(tables, book, p.slot),
@@ -1042,10 +1117,57 @@ struct ActiveReplay {
     sub_ms: u32,
     turn_ticks: Vec<u32>,
     log: CastLogRecorder,
+    score: Option<crate::play::ReplayScore>,
     destination: Option<Destination>,
     last_moment: Option<u32>,
     first_frame: bool,
     records: Vec<(TickStats, Vec<SimEvent>)>,
+}
+
+/// Exercise the actual viewer on a recorded trial after its index is already complete.
+#[cfg(test)]
+pub(crate) fn check_crush_seek(file: ReplayFile, tables: Arc<Tables>, at: u32, total: u32) {
+    let end = file.summary.total_ticks;
+    let mut viewer = ActiveReplay::open(file, tables, 1, KeyframeBudget::Phone, &[]).unwrap();
+    viewer.paused = true;
+    while viewer.tick(16, false) {}
+    let mut seek = |tick| {
+        viewer.seek(tick);
+        for _ in 0..=end {
+            if viewer.destination.is_none() {
+                break;
+            }
+            viewer.tick(16, false);
+        }
+        let facts = viewer.facts();
+        assert_eq!(facts.current_tick, tick);
+        assert_eq!(facts.indexed_ticks, end);
+        facts
+    };
+    assert_eq!(seek(end).indirect_damage, total);
+    let after = seek(at);
+    let cast = after
+        .cast_log
+        .iter()
+        .find(|e| !e.stolen_from.is_empty())
+        .unwrap();
+    assert_eq!((cast.seat, cast.knockouts), (SeatId(1), 1));
+    assert!(cast.tick < at);
+    let before = seek(at - 1);
+    let earlier = before
+        .cast_log
+        .iter()
+        .find(|e| e.seat == cast.seat && e.tick == cast.tick)
+        .unwrap();
+    assert!(earlier.stolen_from.is_empty());
+    assert_eq!(earlier.knockouts, 0);
+    assert!(before.indirect_damage < after.indirect_damage);
+    assert_eq!(seek(0).indirect_damage, 0);
+    for _ in 0..2 {
+        assert_eq!(seek(at), after);
+        assert_eq!(seek(at - 1), before);
+    }
+    assert_eq!(seek(end).indirect_damage, total);
 }
 
 impl ActiveReplay {
@@ -1091,15 +1213,18 @@ impl ActiveReplay {
             })
             .collect();
         let config = file.replay.start.config.clone();
-        let teams = (file.replay.start.seats.iter()).map(|s| s.team).collect();
+        let teams: Vec<_> = (file.replay.start.seats.iter()).map(|s| s.team).collect();
         let mut log = CastLogRecorder::new(names.clone(), books.clone(), locals.to_vec());
         let arena = arena(file.replay.start.level, &file.replay.blobs);
         let opened = open_replay(file, tables.content_hash, budget, |replay| {
             build_sim_for_replay(replay, &tables)
         })
         .map_err(|_| "This replay needs a map or build that is unavailable.".to_owned())?;
+        let mut score = None;
         let backend = match opened {
             OpenedReplay::Playable(player) => {
+                score = Some(crate::play::ReplayScore::new(player.sim(), teams.clone()));
+                log.history = Some(CastHistory::default());
                 log = log.telling(&config, teams, 0);
                 log.seat_names = log.shown_names(&names);
                 ViewerBackend::Playable(player)
@@ -1157,6 +1282,7 @@ impl ActiveReplay {
             sub_ms: 0,
             turn_ticks: vec![0],
             log,
+            score,
             destination: None,
             last_moment: None,
             first_frame: true,
@@ -1309,6 +1435,10 @@ impl ActiveReplay {
                     winner,
                     why,
                     moment_ticks: player.moments().iter().map(|m| m.tick).collect(),
+                    indirect_damage: self
+                        .score
+                        .as_ref()
+                        .map_or(0, |s| s.indirect_at(current_tick)),
                     cast_log: self.log.visible_window(player.sim().tables(), current_tick),
                 }
             }
@@ -1359,6 +1489,9 @@ impl ActiveReplay {
                     && self.turn_ticks.last().copied() != Some(tick)
                 {
                     self.turn_ticks.push(tick);
+                }
+                if let Some(score) = &mut self.score {
+                    score.observe(sim, events);
                 }
                 if !events.is_empty() {
                     self.log.observe(sim.tables(), sim, events);
@@ -2335,12 +2468,7 @@ mod tests {
             seat: SeatId(0),
             slot: 0,
             caster: ArtificerId(0),
-            damage: 0,
-            self_damage: 0,
-            indirect: ui::CastIndirect::default(),
-            chain: 0,
-            knockouts: 0,
-            crushed_self: 0,
+            result: CastResult::default(),
         });
         let damage = |by| SimEvent::Damage {
             artificer: ArtificerId(0),
@@ -2502,6 +2630,7 @@ mod tests {
         let mut sim = Sim::new(t.clone(), &init).expect("sim");
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         let mut log = CastLogRecorder::new(vec![], books, vec![]);
+        log.history = Some(CastHistory::default());
         let at = sim::Px { x: 1, y: 2 };
         let cast = |who| SimEvent::Cast {
             artificer: ArtificerId(who),
@@ -2543,6 +2672,12 @@ mod tests {
         tick(&mut log, &[cast(1)]);
         tick(&mut log, &[&[cast(2)], &plank[..]].concat());
         assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 0, 0), (2, 0, 0)]);
+        // The first cast is filed. Neither the hit nor the later knockout may
+        // leak through its line to a viewer who has only seen the cast.
+        for (at, damage, kos) in [(5, 5, 1), (2, 0, 0), (4, 5, 0), (5, 5, 1)] {
+            let lines = log.visible_window(&t, at);
+            assert_eq!((lines[0].damage, lines[0].knockouts), (damage, kos));
+        }
         // Nobody had hurt them in the next life, so nobody gets that one.
         tick(&mut log, &plank);
         assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
@@ -2555,6 +2690,59 @@ mod tests {
         assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
         log.flush(&t);
         assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 5, 0), (2, 0, 0)]);
+    }
+
+    #[test]
+    fn a_turn_shows_each_knockout_only_when_it_happened_even_after_filing() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut init = sim::MatchInit::duel(42, &t);
+        let mut third = init.seats[1].clone();
+        third.team = sim::TeamId(2);
+        init.seats.push(third);
+        init.level.spawns.push((384, 200));
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![]);
+        log.history = Some(CastHistory::default());
+        let mut tick = |log: &mut CastLogRecorder, events: &[SimEvent]| {
+            sim.tick(TickInput::default(), &mut Vec::new());
+            log.observe(&t, &sim, events);
+        };
+        let at = sim::Px { x: 1, y: 2 };
+        tick(
+            &mut log,
+            &[SimEvent::Cast {
+                artificer: ArtificerId(0),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            }],
+        );
+        tick(
+            &mut log,
+            &[SimEvent::RingOut {
+                artificer: ArtificerId(1),
+                at,
+            }],
+        );
+        tick(
+            &mut log,
+            &[SimEvent::Knockout {
+                artificer: ArtificerId(2),
+                at,
+            }],
+        );
+        for filed in [false, true] {
+            if filed {
+                log.flush(&t);
+            }
+            for (at, n) in [(3, 2), (1, 0), (2, 1), (3, 2)] {
+                let rows = log.visible_window(&t, at);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].knockouts, n);
+                assert_eq!(rows[0].is_highlight(), n > 0);
+            }
+            assert_eq!(log.snapshot(&t)[0].knockouts, 2);
+        }
     }
 
     #[test]
@@ -2575,12 +2763,7 @@ mod tests {
             seat: SeatId(0),
             slot: 0,
             caster: ArtificerId(0),
-            damage: 0,
-            self_damage: 0,
-            indirect: ui::CastIndirect::default(),
-            chain: 0,
-            knockouts: 0,
-            crushed_self: 0,
+            result: CastResult::default(),
         };
         let px = sim::Px { x: 1, y: 2 };
         // Seats: 0 (team 0) cast, 1 (team 1) is an opponent, 2 (team 0) is a teammate.

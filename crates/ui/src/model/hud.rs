@@ -135,7 +135,7 @@ fn score_line(row: &crate::PostMatchRow) -> String {
     use std::fmt::Write;
     let mut line = format!("{}: {} damage", row.name, row.total_damage());
     if row.env_damage > 0 {
-        let _ = write!(line, ", {} indirect", row.env_damage);
+        let _ = write!(line, " ({} indirect)", row.env_damage);
     }
     if row.self_damage > 0 {
         let _ = write!(line, " · {} self-damage", row.self_damage);
@@ -3181,12 +3181,12 @@ pub(super) mod tests {
         row.kos = 2;
         assert_eq!(
             super::score_line(&row),
-            "Theo: 8 damage, 8 indirect · 2 KOs · survived 0 s"
+            "Theo: 8 damage (8 indirect) · 2 KOs · survived 0 s"
         );
         row.stolen = 1;
         assert_eq!(
             super::score_line(&row),
-            "Theo: 8 damage, 8 indirect · 2 KOs · stole 1 life · survived 0 s"
+            "Theo: 8 damage (8 indirect) · 2 KOs · stole 1 life · survived 0 s"
         );
     }
 
@@ -3215,7 +3215,7 @@ pub(super) mod tests {
         let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
         assert_eq!(
             stats.value.as_deref(),
-            Some("Ash: 79 damage, 53 indirect · 10 self-damage · 1 KO · survived 2 s")
+            Some("Ash: 79 damage (53 indirect) · 10 self-damage · 1 KO · survived 2 s")
         );
         let tip = stats.tooltip.as_ref().unwrap();
         assert!(tip.summary.contains("rising tide") && tip.summary.contains("last attacker"));

@@ -88,7 +88,7 @@ fn play(
 
 /// Saves the match as the client does, opens the file as a player would, and plays it again: once in
 /// the viewer and once in the room's own simulation, which counts for the summary.
-fn assert_the_file_tells_the_same(mut played: Played) {
+fn assert_the_file_tells_the_same(mut played: Played, crush: Option<u32>) {
     let tables = real_catalog().tables.clone();
     let ls = &mut played.ls;
     let names = NAMES.map(String::from);
@@ -122,6 +122,11 @@ fn assert_the_file_tells_the_same(mut played: Played) {
     assert_eq!(opened.summary.total_ticks, end);
     assert_eq!(opened.summary.outcome, outcome);
     let world = crate::replay::build_sim_for_replay(&opened.replay, &tables).unwrap();
+
+    if let Some(at) = crush {
+        let total = ls.sim().score.stats.iter().map(|row| row.env).sum();
+        crate::replay::check_crush_seek(opened.clone(), tables.clone(), at, total);
+    }
 
     // From here on nothing but the opened file is used.
     let file = &opened.replay;
@@ -371,7 +376,7 @@ fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
     let stats = &played.ls.sim().score.stats;
     assert_eq!((stats[1].kos, stats[1].stolen), (1, 1));
     assert_eq!((stats[2].kos, stats[2].stolen), (0, 0));
-    assert_the_file_tells_the_same(played);
+    assert_the_file_tells_the_same(played, Some(at));
 }
 
 /// An ordinary match of bots, whatever happens in it.
@@ -381,5 +386,5 @@ fn a_leader_trial_of_bots_is_the_same_in_a_saved_replay() {
     let played = play("gallows_bridges", 1, [0, 1, 2], |sim, info| {
         bots.iter_mut().map(|b| b.input(sim, info)).collect()
     });
-    assert_the_file_tells_the_same(played);
+    assert_the_file_tells_the_same(played, None);
 }

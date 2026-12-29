@@ -473,6 +473,9 @@ pub fn structure_key(
                 | "btn.replay.play_pause"
         ) {
             let _ = write!(k, "={}", n.label);
+        } else if matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log") {
+            // A pool can change the score without changing any cast line.
+            let _ = write!(k, "={}:{:?}", n.label, n.value);
         } else if id.as_str().starts_with("btn.controls.bind.")
             || id.as_str().starts_with("palette.anvil.custom.")
             || id.as_str().starts_with("palette.wardrobe.custom.")
@@ -481,7 +484,6 @@ pub fn structure_key(
             || id.as_str() == "toggle.wardrobe.preview_bg"
             || id.as_str() == "btn.anvil.undo"
             || id.as_str() == "btn.anvil.redo"
-            || matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log")
         {
             let _ = write!(k, "={:?}", n.value);
         }

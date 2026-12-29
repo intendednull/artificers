@@ -674,33 +674,10 @@ impl std::ops::Deref for RoomSim {
 
 impl RoomSim {
     fn new(world: Sim, init: &MatchInit) -> Self {
-        let actors = world.artificers();
-        let count = actors
-            .iter()
-            .map(|a| usize::from(a.id.0) + 1)
-            .max()
-            .unwrap_or(0);
-        let mut owners = vec![None; count];
-        let mut hp = vec![0; count];
-        for actor in &actors {
-            let i = usize::from(actor.id.0);
-            owners[i] = actor.seat.map(|s| usize::from(s.0));
-            hp[i] = actor.hp;
-        }
-        let score = Scorecard {
-            stats: vec![RowStats::default(); init.seats.len()],
-            teams: init.seats.iter().map(|s| s.team).collect(),
-            turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
-            turn_cast: false,
-            artificer_hp: hp,
-            live: live::is_live_trial(&world),
-            full_tide: world.full_lava_tide(),
-            tide_fatal: 0,
-            credit: credit::LiveCredit::default(),
-            last_cast: credit::LastCast::default(),
-        };
+        let teams: Vec<_> = init.seats.iter().map(|s| s.team).collect();
+        let (score, owners) = Scorecard::new(&world, teams.clone());
+        let count = owners.len();
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
-        let teams = init.seats.iter().map(|s| s.team).collect();
         let from = world.tick_count();
         Self {
             world,
@@ -720,23 +697,12 @@ impl RoomSim {
     }
 
     fn record_tick(&mut self, events: &[SimEvent], active: Option<usize>) {
-        // A rise can occur without an event: the warning preceded it.
-        let full = self.world.full_lava_tide();
-        let began = full && !self.score.full_tide;
-        self.flags = if events.is_empty() {
-            RecordedTickFlags::default()
-        } else {
+        if !events.is_empty() {
             self.casts.observe(self.world.tables(), &self.world, events);
-            apply_match_events(
-                &mut self.score,
-                events,
-                &self.owners,
-                active,
-                self.world.tick_count(),
-            )
-        };
-        self.flags.full_tide_began = began;
-        self.score.full_tide = full;
+        }
+        self.flags = self
+            .score
+            .record_tick(&self.world, events, &self.owners, active);
     }
 
     /// With the names as they are, for the replay file.
@@ -813,9 +779,6 @@ impl proto::LockstepSim for RoomSim {
         }
         // Only this tick's events enter the cast log and scorecard.
         self.record_tick(&out[first..], None);
-        if first < out.len() {
-            live::settle_lives(&mut self.score, &self.world, &out[first..]);
-        }
     }
     fn enable_open_sandbox(&mut self) {
         let _ = self.world.enable_open_sandbox();
@@ -1074,6 +1037,98 @@ struct Scorecard {
     credit: credit::LiveCredit,
     /// Turns: the seat that a falling piece counts for.
     last_cast: credit::LastCast<usize>,
+}
+
+impl Scorecard {
+    fn new(world: &Sim, teams: Vec<sim::TeamId>) -> (Self, Vec<Option<usize>>) {
+        let actors = world.artificers();
+        let count = actors
+            .iter()
+            .map(|a| usize::from(a.id.0) + 1)
+            .max()
+            .unwrap_or(0);
+        let mut owners = vec![None; count];
+        let mut hp = vec![0; count];
+        for actor in &actors {
+            let i = usize::from(actor.id.0);
+            owners[i] = actor.seat.map(|s| usize::from(s.0));
+            hp[i] = actor.hp;
+        }
+        let score = Scorecard {
+            stats: vec![RowStats::default(); teams.len()],
+            teams,
+            turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
+            turn_cast: false,
+            artificer_hp: hp,
+            live: live::is_live_trial(world),
+            full_tide: world.full_lava_tide(),
+            tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
+            last_cast: credit::LastCast::default(),
+        };
+        (score, owners)
+    }
+
+    fn record_tick(
+        &mut self,
+        world: &Sim,
+        events: &[SimEvent],
+        owners: &[Option<usize>],
+        active: Option<usize>,
+    ) -> RecordedTickFlags {
+        // A rise can occur without an event: the warning preceded it.
+        let full = world.full_lava_tide();
+        let began = full && !self.full_tide;
+        let mut flags = RecordedTickFlags::default();
+        if !events.is_empty() {
+            flags = apply_match_events(self, events, owners, active, world.tick_count());
+            if self.live {
+                live::settle_lives(self, world, events);
+            }
+        }
+        flags.full_tide_began = began;
+        self.full_tide = full;
+        flags
+    }
+}
+
+/// The replay index sees ticks once, in order. Reuse the match's attribution and HP caps,
+/// keeping only changes to the total shown above the casts.
+pub(crate) struct ReplayScore {
+    score: Scorecard,
+    owners: Vec<Option<usize>>,
+    indirect: Vec<(u32, u32)>,
+}
+
+impl ReplayScore {
+    pub(crate) fn new(world: &Sim, teams: Vec<sim::TeamId>) -> Self {
+        let (score, owners) = Scorecard::new(world, teams);
+        Self {
+            score,
+            owners,
+            indirect: Vec::new(),
+        }
+    }
+
+    pub(crate) fn observe(&mut self, world: &Sim, events: &[SimEvent]) {
+        let active = if self.score.live {
+            None
+        } else {
+            world.turn().active_seat.map(|s| usize::from(s.0))
+        };
+        self.score.record_tick(world, events, &self.owners, active);
+        if !events.is_empty() {
+            let total = self.score.stats.iter().map(|s| s.env).sum::<u32>();
+            if self.indirect.last().map_or(0, |&(_, n)| n) != total {
+                self.indirect.push((world.tick_count(), total));
+            }
+        }
+    }
+
+    pub(crate) fn indirect_at(&self, tick: u32) -> u32 {
+        let end = self.indirect.partition_point(|&(at, _)| at <= tick);
+        self.indirect[..end].last().map_or(0, |&(_, n)| n)
+    }
 }
 
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
