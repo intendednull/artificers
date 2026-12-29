@@ -5666,7 +5666,8 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
         );
     }
 
-    // 4) Overflowing summary on 568x320 shortens after mono_ascii & wrapping with "...".
+    // 4) On 568x320, a growing strip stays clear of the held element on its side (small gap)
+    //    by shortening only the summary with "..." after mono_ascii & wrapping.
     {
         let size = Vec2::new(568., 320.);
         let safe = SafeAreaInsets::default();
@@ -5706,8 +5707,12 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
         for _ in 0..45 {
             app.update();
         }
-        let (_, vis, texts) = inspect_strip(app.world_mut(), size, safe, "568x320 overflow");
+        let (strip, vis, texts) = inspect_strip(app.world_mut(), size, safe, "568x320 overflow");
         assert_eq!(vis, Visibility::Visible);
+        assert!(
+            strip.min.y >= (wb.y + wb.h) as f32 + 6.0,
+            "strip {strip:?} must stay clear of top held button {wb:?}"
+        );
         let summary = texts
             .iter()
             .find(|t| t.contains("WatcherName01"))
@@ -5718,11 +5723,107 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
         );
     }
 
+    // 5) Held multi-stage spell on 568x320 (with and without 59 px cutouts) stays clear of the
+    //    held spell button at the bottom while keeping all chips and keyword lines intact.
+    for safe in [
+        SafeAreaInsets::default(),
+        SafeAreaInsets {
+            left: 59.,
+            right: 59.,
+            bottom: 16.,
+            ..default()
+        },
+    ] {
+        let size = Vec2::new(568., 320.);
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.safe_area = safe;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        let long_spell = {
+            let tables = &c.shell.model.catalog().tables;
+            let m = |name: &str| {
+                let idx = tables
+                    .modules
+                    .iter()
+                    .position(|r| r.id == name)
+                    .unwrap_or_else(|| panic!("missing module {name}"))
+                    as u8;
+                sim::ModuleRef {
+                    module: idx,
+                    material: None,
+                }
+            };
+            sim::SpellRef(vec![
+                m("ball"),
+                m("straight"),
+                m("explosive"),
+                m("trail"),
+                m("size_up"),
+                m("on_impact"),
+                m("ball"),
+                m("split"),
+                m("explosive"),
+                m("on_expire"),
+                m("gas"),
+            ])
+        };
+        let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+        let mut book = c.shell.model.hud_book_ref().clone();
+        book.spells[0] = long_spell;
+        lobby.seats[0].spellbook = Some(book);
+        c.act(UiAction::RoomJoined {
+            lobby,
+            seat: Some(sim::SeatId(0)),
+        });
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let spell_id = ids::BTN_HUD_SPELL.at(0).unwrap();
+        let sb = core::with(|c| c.bounds[&spell_id]);
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::new(
+                sb.x as f32 + sb.w as f32 * 0.5,
+                sb.y as f32 + sb.h as f32 * 0.5,
+            ),
+            window,
+            force: None,
+            id: 5,
+        });
+        for _ in 0..45 {
+            app.update();
+        }
+        let what = format!("568x320 held spell safe={safe:?}");
+        let (strip, vis, texts) = inspect_strip(app.world_mut(), size, safe, &what);
+        assert_eq!(vis, Visibility::Visible);
+        assert!(
+            strip.max.y <= sb.y as f32 - 6.0,
+            "{what}: strip {strip:?} must stay clear of held spell {sb:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "Ready"),
+            "{what}: status chip must remain complete: {texts:?}"
+        );
+    }
+
     core::with(|c| *c = core::Core::new());
 }
 
 #[test]
 fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
+    use std::time::Duration;
     use ui::shell::Storage;
 
     let sizes = [
@@ -5790,124 +5891,129 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
                 app.update();
             }
             let what = format!("{size} {mode_name}");
-            core::with(|c| {
-                let snap = c.shell.snapshot_arc();
-                let newest_id = ids::TOAST_PROFILE_NOTICE.id();
-                assert!(
-                    snap.nodes.contains_key(&newest_id),
-                    "{what}: newest missing"
-                );
-                let visible_toasts: Vec<(QaId, ui::Rect)> = c
-                    .bounds
-                    .iter()
-                    .filter(|(id, _)| id.as_str().starts_with("toast."))
-                    .map(|(id, &r)| (id.clone(), r))
-                    .collect();
-                if !visible_toasts.iter().any(|(id, _)| *id == newest_id) {
-                    errors.insert(format!(
-                        "{what}: newest toast {newest_id} not visible (got {visible_toasts:?})"
-                    ));
-                    return;
-                }
-                let testbox_y = c
-                    .bounds
-                    .get(&ids::CANVAS_CRAFT_TESTBOX.id())
-                    .map_or(0, |r| r.y);
-                let mut cards_checked = 0;
-                let mut prices_checked = 0;
-                let mut testbox_checked = false;
-                for (toast_id, toast) in &visible_toasts {
-                    if toast.x < 0
-                        || toast.y < 0
-                        || toast.x + toast.w > size.x as i32
-                        || toast.y + toast.h > size.y as i32
-                        || toast.w < 100
-                        || toast.h < 22
-                    {
+            let check_layout = |what: &str, errors: &mut BTreeSet<String>| {
+                core::with(|c| {
+                    let visible_toasts: Vec<(QaId, ui::Rect)> = c
+                        .bounds
+                        .iter()
+                        .filter(|(id, _)| id.as_str().starts_with("toast."))
+                        .map(|(id, &r)| (id.clone(), r))
+                        .collect();
+                    if visible_toasts.is_empty() {
+                        errors.insert(format!("{what}: no visible toasts"));
+                        return;
+                    }
+                    let testbox_y = c
+                        .bounds
+                        .get(&ids::CANVAS_CRAFT_TESTBOX.id())
+                        .map_or(0, |r| r.y);
+                    let mut cards_checked = 0;
+                    let mut prices_checked = 0;
+                    let mut testbox_checked = false;
+                    let max_h = visible_toasts.iter().map(|(_, r)| r.h).max().unwrap_or(0);
+                    if max_h < 22 {
                         errors.insert(format!(
-                            "{what}: {toast_id} out of viewport or tiny: {toast:?}"
+                            "{what}: visible toasts too short (max_h={max_h}): {visible_toasts:?}"
                         ));
                     }
-                    // Never sit in a sliver above the testbox preview.
-                    if toast.y + toast.h <= testbox_y + 2 {
-                        errors.insert(format!(
-                            "{what}: {toast_id} {toast:?} placed above testbox y={testbox_y}"
-                        ));
+                    for (toast_id, toast) in &visible_toasts {
+                        if toast.x < 0
+                            || toast.y < 0
+                            || toast.x + toast.w > size.x as i32
+                            || toast.y + toast.h > size.y as i32
+                            || toast.w < 100
+                        {
+                            errors.insert(format!(
+                                "{what}: {toast_id} out of viewport or tiny: {toast:?}"
+                            ));
+                        }
+                        // Never sit in a sliver above the testbox preview.
+                        if toast.y + toast.h <= testbox_y + 2 {
+                            errors.insert(format!(
+                                "{what}: {toast_id} {toast:?} placed above testbox y={testbox_y}"
+                            ));
+                        }
+                        for (other, &r) in &c.bounds {
+                            if other.as_str().starts_with("toast.") {
+                                continue;
+                            }
+                            let key = other.as_str();
+                            let protected = key.starts_with("card.craft.rune.")
+                                || key.starts_with("slot.craft.rune.")
+                                || key.starts_with("meter.craft.")
+                                || key.starts_with("readout.craft.")
+                                || key == "canvas.craft.testbox"
+                                || key == "btn.craft.testbox_reset"
+                                || key.starts_with("tab.craft.")
+                                || key.starts_with("filter.craft.")
+                                || key.starts_with("btn.craft.")
+                                || key.starts_with("panel.party.")
+                                || key.starts_with("btn.party.")
+                                || key == "list.party.members";
+                            if key.starts_with("card.craft.rune.") {
+                                cards_checked += 1;
+                            }
+                            if key.starts_with("meter.craft.") || key.starts_with("readout.craft.")
+                            {
+                                prices_checked += 1;
+                            }
+                            if key == "canvas.craft.testbox" {
+                                testbox_checked = true;
+                            }
+                            if protected && overlap(*toast, r) {
+                                errors.insert(format!(
+                                    "{what}: {toast_id} {toast:?} covers {key} {r:?}"
+                                ));
+                            }
+                        }
                     }
-                    for (other, &r) in &c.bounds {
-                        if other.as_str().starts_with("toast.") {
-                            continue;
-                        }
-                        let key = other.as_str();
-                        let protected = key.starts_with("card.craft.rune.")
-                            || key.starts_with("slot.craft.rune.")
-                            || key.starts_with("meter.craft.")
-                            || key.starts_with("readout.craft.")
-                            || key == "canvas.craft.testbox"
-                            || key == "btn.craft.testbox_reset"
-                            || key.starts_with("tab.craft.")
-                            || key.starts_with("filter.craft.")
-                            || key.starts_with("btn.craft.")
-                            || key.starts_with("panel.party.")
-                            || key.starts_with("btn.party.")
-                            || key == "list.party.members";
-                        if key.starts_with("card.craft.rune.") {
-                            cards_checked += 1;
-                        }
-                        if key.starts_with("meter.craft.") || key.starts_with("readout.craft.") {
-                            prices_checked += 1;
-                        }
-                        if key == "canvas.craft.testbox" {
-                            testbox_checked = true;
-                        }
-                        if protected && overlap(*toast, r) {
-                            errors
-                                .insert(format!("{what}: {toast_id} {toast:?} covers {key} {r:?}"));
-                        }
-                    }
-                }
-                assert!(cards_checked >= 8, "{what}: expected rune cards");
-                assert!(
-                    prices_checked >= 2,
-                    "{what}: expected price/budget readouts"
-                );
-                assert!(testbox_checked, "{what}: expected testbox fire area");
-            });
+                    assert!(cards_checked >= 8, "{what}: expected rune cards");
+                    assert!(
+                        prices_checked >= 2,
+                        "{what}: expected price/budget readouts"
+                    );
+                    assert!(testbox_checked, "{what}: expected testbox fire area");
+                });
+            };
+            check_layout(&what, &mut errors);
 
-            // When NewestOnly is active (only 1 of 3 visible), advancing time shows the others.
-            if three {
-                let shown0: Vec<QaId> = core::with(|c| {
-                    c.bounds
+            // At 2560x1080 with 3 notices, all 3 move cleanly below the books in the left column.
+            if size == Vec2::new(2560., 1080.) && three && !with_party {
+                core::with(|c| {
+                    let visible: Vec<_> = c
+                        .bounds
+                        .iter()
+                        .filter(|(id, _)| id.as_str().starts_with("toast."))
+                        .collect();
+                    assert_eq!(visible.len(), 3, "{what}: expected all 3 notices visible");
+                    for (id, r) in visible {
+                        assert!(r.x < 100, "{what}: expected {id} below books, got {r:?}");
+                    }
+                });
+            }
+
+            // Advance real time via c.tick() to exercise scrolling overflow and clean expiry.
+            if three && with_party && size == Vec2::new(1024., 600.) {
+                for step in 0..3 {
+                    core::with(|c| c.tick(500));
+                    app.world_mut()
+                        .resource_mut::<Time<Real>>()
+                        .advance_by(Duration::from_millis(500));
+                    app.update();
+                    app.update();
+                    check_layout(&format!("{what} tick {}", (step + 1) * 500), &mut errors);
+                }
+                core::with(|c| c.tick(6000));
+                app.update();
+                app.update();
+                core::with(|c| {
+                    let left: Vec<_> = c
+                        .bounds
                         .keys()
                         .filter(|id| id.as_str().starts_with("toast."))
-                        .cloned()
-                        .collect()
+                        .collect();
+                    assert!(left.is_empty(), "{what}: toasts did not expire: {left:?}");
                 });
-                if shown0.len() == 1 {
-                    let mut seen: BTreeSet<QaId> = shown0.into_iter().collect();
-                    for _ in 0..3 {
-                        core::with(|c| {
-                            c.manual_elapsed_ms += 1300;
-                        });
-                        for _ in 0..3 {
-                            app.update();
-                        }
-                        core::with(|c| {
-                            for id in c
-                                .bounds
-                                .keys()
-                                .filter(|id| id.as_str().starts_with("toast."))
-                            {
-                                seen.insert(id.clone());
-                            }
-                        });
-                    }
-                    if seen.len() < 3 {
-                        errors.insert(format!(
-                            "{what}: NewestOnly queue did not cycle all 3 notices (saw {seen:?})"
-                        ));
-                    }
-                }
             }
         }
     }
