@@ -3678,6 +3678,10 @@ fn agent_bot_kind(k: BotKind) -> Option<agent::BotKind> {
 /// A finished lobby as the rematch screen shows it: not started, humans unready.
 fn rematch_lobby(mut l: LobbyState) -> LobbyState {
     l.started = false;
+    l.config.sudden_death.calamity = proto::fallback_calamity(
+        l.config.sudden_death.calamity,
+        proto::ALCHEMICAL_STORM_OFFERED,
+    );
     for s in l.seats.iter_mut().filter(|s| s.kind == SeatKind::Human) {
         s.ready = false;
     }
@@ -15783,5 +15787,25 @@ pub(crate) mod tests {
             seen[steady].0
         );
         same_live_hashes(&peers, 3);
+    }
+
+    #[test]
+    fn rematch_lobby_falls_back_from_unoffered_storm() {
+        let mut lobby = LobbyState {
+            room: RoomCode("LOCAL".into()),
+            seats: Vec::new(),
+            config: sim::MatchConfig::duel(),
+            level: None,
+            admin: SeatId(0),
+            started: true,
+            llm_think_s: proto::DEFAULT_LLM_THINK_S,
+        };
+        lobby.config.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
+        let next = rematch_lobby(lobby);
+        assert!(!next.started);
+        assert_eq!(
+            next.config.sudden_death.calamity,
+            Some(sim::Calamity::LavaTide)
+        );
     }
 }

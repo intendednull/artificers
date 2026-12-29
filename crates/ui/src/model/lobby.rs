@@ -210,20 +210,39 @@ fn llm_think_label(s: u16) -> String {
         .map_or_else(|| format!("{s}s"), |i| LLM_THINKS[i].to_owned())
 }
 const RETREAT_TICKS: [u32; 4] = [120, 180, 240, 300];
-const SUDDEN_DEATH: &[&str] = &[
-    "Rising Lava Tide",
-    "Alchemical Storm",
-    "Ceiling Collapse",
-    "Runic Meltdown",
-    "Off",
+const SUDDEN_DEATH_ENTRIES: [(&str, Option<Calamity>); 5] = [
+    ("Rising Lava Tide", Some(Calamity::LavaTide)),
+    ("Alchemical Storm", Some(Calamity::AlchemicalStorm)),
+    ("Ceiling Collapse", Some(Calamity::CeilingCollapse)),
+    ("Runic Meltdown", Some(Calamity::ArcaneMeltdown)),
+    ("Off", None),
 ];
-const CALAMITIES: [Option<Calamity>; 5] = [
-    Some(Calamity::LavaTide),
-    Some(Calamity::AlchemicalStorm),
-    Some(Calamity::CeilingCollapse),
-    Some(Calamity::ArcaneMeltdown),
-    None,
-];
+
+fn sudden_death_entries(
+    storm_offered: bool,
+) -> impl Iterator<Item = (&'static str, Option<Calamity>)> {
+    SUDDEN_DEATH_ENTRIES
+        .into_iter()
+        .filter(move |&(_, c)| proto::calamity_offered(c, storm_offered))
+}
+
+fn sudden_death_options(storm_offered: bool) -> Vec<(String, bool)> {
+    sudden_death_entries(storm_offered)
+        .map(|(label, _)| (label.to_owned(), true))
+        .collect()
+}
+
+fn sudden_death_calamity(option: &str, storm_offered: bool) -> Option<Calamity> {
+    sudden_death_entries(storm_offered)
+        .find(|&(label, _)| label == option)
+        .map_or(Some(Calamity::LavaTide), |(_, c)| c)
+}
+
+fn sudden_death_label(calamity: Option<Calamity>, storm_offered: bool) -> &'static str {
+    sudden_death_entries(storm_offered)
+        .find(|&(_, c)| c == calamity)
+        .map_or("Rising Lava Tide", |(label, _)| label)
+}
 const SD_ROUNDS: &[&str] = &["Round 6", "Round 8 (Default)", "Round 10"];
 const SD_ROUND_N: [u16; 3] = [6, 8, 10];
 const BOTS: [BotKind; 3] = [BotKind::Easy, BotKind::Tactical, BotKind::LlmHarness];
@@ -280,14 +299,16 @@ pub enum RoomKind {
 
 /// Compact 1-line summary of the collapsible `Match Rules` drawer (U2).
 fn rules_summary(c: &sim::MatchConfig) -> String {
+    let calamity =
+        proto::fallback_calamity(c.sudden_death.calamity, proto::ALCHEMICAL_STORM_OFFERED);
     if c.mode == sim::MatchMode::Live {
-        let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+        let sd = if calamity == Some(Calamity::AlchemicalStorm) {
             if c.live_rules == sim::LiveRules::Leader {
                 "Storm after 65–90s"
             } else {
                 "Storm after 60–80s"
             }
-        } else if c.sudden_death.calamity.is_some() {
+        } else if calamity.is_some() {
             "Lava Tide after 1½–2½ min"
         } else {
             "Sudden Death Off"
@@ -302,7 +323,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
         None => "Unlimited turn".to_owned(),
     };
     let retreat = format!("{}s retreat", c.phase_ticks.retreat / sim::TICKS_PER_SECOND);
-    let sd = match c.sudden_death.calamity {
+    let sd = match calamity {
         Some(Calamity::LavaTide) => format!("Lava Tide Rd {}", c.sudden_death.start_round),
         Some(Calamity::AlchemicalStorm) => format!("Storm Rd {}", c.sudden_death.start_round),
         Some(Calamity::CeilingCollapse) => format!("Collapse Rd {}", c.sudden_death.start_round),
@@ -423,7 +444,10 @@ impl UiModel {
             "select.lobby.play_style" => s(PLAY_STYLES),
             "select.lobby.turn_timer"
                 if self.room.as_ref().is_some_and(|r| {
-                    r.lobby.config.sudden_death.calamity == Some(Calamity::AlchemicalStorm)
+                    proto::fallback_calamity(
+                        r.lobby.config.sudden_death.calamity,
+                        proto::ALCHEMICAL_STORM_OFFERED,
+                    ) == Some(Calamity::AlchemicalStorm)
                 }) =>
             {
                 s(&TURN_TIMERS[..3])
@@ -431,7 +455,7 @@ impl UiModel {
             "select.lobby.turn_timer" => s(TURN_TIMERS),
             "select.lobby.retreat_timer" => s(RETREAT_TIMERS),
             "select.lobby.llm_think" => s(LLM_THINKS),
-            "select.lobby.sudden_death" => s(SUDDEN_DEATH),
+            "select.lobby.sudden_death" => sudden_death_options(proto::ALCHEMICAL_STORM_OFFERED),
             "select.lobby.sd_round" => s(SD_ROUNDS),
             "select.lobby.map" => self.map_options().into_iter().map(|o| (o, true)).collect(),
             x if x.starts_with("select.lobby.spellbook.") => self
@@ -547,7 +571,8 @@ impl UiModel {
                 config.phase_ticks.retreat = RETREAT_TICKS[pos(RETREAT_TIMERS)]
             }
             "select.lobby.sudden_death" => {
-                config.sudden_death.calamity = CALAMITIES[pos(SUDDEN_DEATH)]
+                config.sudden_death.calamity =
+                    sudden_death_calamity(option, proto::ALCHEMICAL_STORM_OFFERED);
             }
             "select.lobby.sd_round" => config.sudden_death.start_round = SD_ROUND_N[pos(SD_ROUNDS)],
             "select.lobby.map" => {
@@ -572,6 +597,10 @@ impl UiModel {
                 if config.gravity != grav || config.wind != wind {
                     config.gravity = grav;
                     config.wind = wind;
+                    config.sudden_death.calamity = proto::fallback_calamity(
+                        config.sudden_death.calamity,
+                        proto::ALCHEMICAL_STORM_OFFERED,
+                    );
                     out.push(UiEffect::Lobby(LobbyOp::SetConfig(config)));
                 }
                 return out;
@@ -603,6 +632,10 @@ impl UiModel {
             }
             _ => return Vec::new(),
         }
+        config.sudden_death.calamity = proto::fallback_calamity(
+            config.sudden_death.calamity,
+            proto::ALCHEMICAL_STORM_OFFERED,
+        );
         if config.sudden_death.calamity == Some(Calamity::AlchemicalStorm)
             && config.phase_ticks.action.is_none()
         {
@@ -1004,6 +1037,10 @@ impl UiModel {
                     cfg.wind = lobby.config.wind;
                 }
             }
+            cfg.sudden_death.calamity = proto::fallback_calamity(
+                cfg.sudden_death.calamity,
+                proto::ALCHEMICAL_STORM_OFFERED,
+            );
             out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
         } else if seat == Some(lobby.admin)
             && !lobby.started
@@ -1015,6 +1052,14 @@ impl UiModel {
                 cfg.mode = self.create_match_mode();
             }
             let mut changed = false;
+            let calamity = proto::fallback_calamity(
+                cfg.sudden_death.calamity,
+                proto::ALCHEMICAL_STORM_OFFERED,
+            );
+            if cfg.sudden_death.calamity != calamity {
+                cfg.sudden_death.calamity = calamity;
+                changed = true;
+            }
             // `CreateRoom` carries the mode alone. The room needs the rules of this one, too.
             if created && let Some(mode) = self.created_live_mode() {
                 let before = cfg.live_rules;
@@ -1584,10 +1629,8 @@ impl UiModel {
             .iter()
             .position(|t| *t == c.phase_ticks.retreat)
             .unwrap_or(1);
-        let pos_sd = CALAMITIES
-            .iter()
-            .position(|t| *t == c.sudden_death.calamity)
-            .unwrap_or(0);
+        let calamity =
+            proto::fallback_calamity(c.sudden_death.calamity, proto::ALCHEMICAL_STORM_OFFERED);
         let pos_sr = SD_ROUND_N
             .iter()
             .position(|t| *t == c.sudden_death.start_round)
@@ -1656,8 +1699,8 @@ impl UiModel {
                         .val(opt(RETREAT_TIMERS, pos_r as u8)),
                 );
             }
-            let sd_val = opt(SUDDEN_DEATH, pos_sd as u8);
-            let (sd_summary, sd_chip) = match c.sudden_death.calamity {
+            let sd_val = sudden_death_label(calamity, proto::ALCHEMICAL_STORM_OFFERED);
+            let (sd_summary, sd_chip) = match calamity {
                 Some(Calamity::LavaTide) => (
                     if live {
                         "Lava rises after 90 / 120 / 150 seconds on Small / Medium / Large maps. At the ceiling everyone burns twice a second, even through a shield. Last team alive wins."
@@ -1676,7 +1719,11 @@ impl UiModel {
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
                 Some(_) => (
-                    "Coming Soon — not yet active in matches. Choose Rising Lava Tide or Alchemical Storm.",
+                    if proto::ALCHEMICAL_STORM_OFFERED {
+                        "Coming Soon — not yet active in matches. Choose Rising Lava Tide or Alchemical Storm."
+                    } else {
+                        "Coming Soon — not yet active in matches. Choose Rising Lava Tide."
+                    },
                     format!("{sd_val} (Coming Soon)"),
                 ),
             };
@@ -1689,7 +1736,7 @@ impl UiModel {
                         "Sudden Death",
                         sd_summary,
                         [sd_chip],
-                        if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+                        if calamity == Some(Calamity::AlchemicalStorm) {
                             ["Acid"]
                         } else {
                             ["Lava Tide"]
@@ -1700,7 +1747,7 @@ impl UiModel {
                 v.put(
                     ids::SELECT_LOBBY_SD_ROUND,
                     UiNode::new(Role::Select, "Sudden Death Round")
-                        .on(admin && c.sudden_death.calamity.is_some())
+                        .on(admin && calamity.is_some())
                         .val(opt(SD_ROUNDS, pos_sr as u8)),
                 );
             }
@@ -1910,14 +1957,17 @@ impl UiModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveMode, MAP_DUE_MS, WORDS, extract_room_code_input, normalise_room_code, note};
+    use super::{
+        LiveMode, MAP_DUE_MS, WORDS, extract_room_code_input, normalise_room_code, note,
+        sudden_death_calamity, sudden_death_label, sudden_death_options,
+    };
     use crate::model::hud::tests::two_player_lobby;
     use crate::shell::HeadlessShell;
     use crate::{Catalog, TransportState, UiAction, UiEffect, UiModel, ids};
     use proto::{
         BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind,
     };
-    use sim::MatchConfig;
+    use sim::{Calamity, MatchConfig};
     use std::sync::Arc;
 
     #[test]
@@ -3057,6 +3107,154 @@ mod tests {
                 crate::UiEffect::Lobby(proto::LobbyOp::SetSpellbook { .. })
             )),
             "rejoin must keep the lobby-selected spellbooks"
+        );
+    }
+
+    #[test]
+    fn alchemical_storm_is_hidden_when_off_and_restored_when_on() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        let mut lobby = two_player_lobby();
+        lobby.started = false;
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::Click(ids::BTN_LOBBY_TOGGLE_RULES.id()));
+
+        let opts = m.options(&ids::SELECT_LOBBY_SUDDEN_DEATH.id());
+        let labels: Vec<&str> = opts.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Rising Lava Tide",
+                "Ceiling Collapse",
+                "Runic Meltdown",
+                "Off",
+            ]
+        );
+
+        // Labels and values stay in step for every offered option.
+        for (label, expected) in [
+            ("Ceiling Collapse", Some(Calamity::CeilingCollapse)),
+            ("Runic Meltdown", Some(Calamity::ArcaneMeltdown)),
+            ("Off", None),
+            ("Rising Lava Tide", Some(Calamity::LavaTide)),
+        ] {
+            let eff = m.update(UiAction::Select {
+                id: ids::SELECT_LOBBY_SUDDEN_DEATH.id(),
+                option: label.into(),
+            });
+            assert_eq!(
+                asked_config(&eff).map(|c| c.sudden_death.calamity),
+                Some(expected),
+                "option {label}"
+            );
+        }
+
+        // Selecting the unoffered storm via UI action is ignored, and the inner lookup falls back.
+        let eff = m.update(UiAction::Select {
+            id: ids::SELECT_LOBBY_SUDDEN_DEATH.id(),
+            option: "Alchemical Storm".into(),
+        });
+        assert!(eff.is_empty());
+        assert_eq!(
+            sudden_death_calamity("Alchemical Storm", false),
+            Some(Calamity::LavaTide)
+        );
+
+        // Coming-soon tooltip does not mention Alchemical Storm while it is off.
+        let mut meltdown = two_player_lobby();
+        meltdown.started = false;
+        meltdown.config.sudden_death.calamity = Some(Calamity::ArcaneMeltdown);
+        let _ = m.update(UiAction::LobbyChanged(Box::new(meltdown)));
+        let tip = m.view().nodes[&ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("sudden death tooltip");
+        assert!(!tip.summary.contains("Alchemical Storm"));
+
+        // Turning the switch on brings the entry back in step with its calamity.
+        let on_labels: Vec<String> = sudden_death_options(true)
+            .into_iter()
+            .map(|(l, _)| l)
+            .collect();
+        assert_eq!(
+            on_labels,
+            vec![
+                "Rising Lava Tide",
+                "Alchemical Storm",
+                "Ceiling Collapse",
+                "Runic Meltdown",
+                "Off",
+            ]
+        );
+        assert_eq!(
+            sudden_death_calamity("Alchemical Storm", true),
+            Some(Calamity::AlchemicalStorm)
+        );
+        assert_eq!(
+            sudden_death_label(Some(Calamity::AlchemicalStorm), true),
+            "Alchemical Storm"
+        );
+    }
+
+    #[test]
+    fn saved_or_carried_storm_config_falls_back_to_lava_tide() {
+        // Restored lobby state carrying an older storm choice renders as Rising Lava Tide
+        // and emits a fallback SetConfig without surfacing any error.
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        let mut lobby = two_player_lobby();
+        lobby.started = false;
+        lobby.config.sudden_death.calamity = Some(Calamity::AlchemicalStorm);
+        let eff = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        assert_eq!(
+            asked_config(&eff).map(|c| c.sudden_death.calamity),
+            Some(Some(Calamity::LavaTide))
+        );
+        let _ = m.update(UiAction::Click(ids::BTN_LOBBY_TOGGLE_RULES.id()));
+        let v = m.view();
+        assert_eq!(
+            v.nodes[&ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+                .value
+                .as_deref(),
+            Some("Rising Lava Tide")
+        );
+        let summary = v.nodes[&ids::BTN_LOBBY_TOGGLE_RULES.id()]
+            .value
+            .as_deref()
+            .unwrap_or_default();
+        assert!(summary.contains("Lava Tide"), "got: {summary}");
+        assert!(!summary.contains("Storm"), "got: {summary}");
+        assert!(v.nodes.keys().all(|k| !k.as_str().starts_with("err.")));
+
+        // Relay "New Room" carrying `next_setup` from a match with Alchemical Storm falls back.
+        let (mut m2, _) = created("Quick Duel (1v1)");
+        let mut ended = two_player_lobby();
+        ended.config.sudden_death.calamity = Some(Calamity::AlchemicalStorm);
+        ended.config.hp = 77;
+        let _ = m2.update(UiAction::LobbyChanged(Box::new(ended)));
+        let _ = m2.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+            gave_up: false,
+            why: None,
+        })));
+        let _ = m2.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        let mut fresh = two_player_lobby();
+        fresh.started = false;
+        let out = m2.update(UiAction::RoomJoined {
+            lobby: Box::new(fresh),
+            seat: Some(SeatId(0)),
+        });
+        assert_eq!(
+            asked_config(&out).map(|c| (c.hp, c.sudden_death.calamity)),
+            Some((77, Some(Calamity::LavaTide)))
         );
     }
 }

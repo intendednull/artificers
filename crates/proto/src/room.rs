@@ -710,6 +710,12 @@ impl RoomCore {
 
         let max_think = cfg.llm_think_max_s.max(crate::MIN_LLM_THINK_S);
         let llm_think_s = body.llm_think_s.clamp(crate::MIN_LLM_THINK_S, max_think);
+        if matches!(phase, Phase::Lobby) {
+            body.config.sudden_death.calamity = crate::fallback_calamity(
+                body.config.sudden_death.calamity,
+                crate::ALCHEMICAL_STORM_OFFERED,
+            );
+        }
 
         Ok(RoomCore {
             asked: Vec::new(),
@@ -2212,7 +2218,11 @@ impl RoomCore {
                     self.send_claims(to, out);
                 }
             }
-            LobbyOp::SetConfig(config) => self.config = config,
+            LobbyOp::SetConfig(config) => {
+                if !self.apply_config(from, config, crate::ALCHEMICAL_STORM_OFFERED, out) {
+                    return;
+                }
+            }
             LobbyOp::SetLlmThink(s) => {
                 let max = self.cfg.llm_think_max_s.max(crate::MIN_LLM_THINK_S);
                 self.llm_think_s = s.clamp(crate::MIN_LLM_THINK_S, max);
@@ -2250,6 +2260,21 @@ impl RoomCore {
             }
         }
         self.broadcast_lobby(out);
+    }
+
+    fn apply_config(
+        &mut self,
+        from: ConnId,
+        config: sim::MatchConfig,
+        storm_offered: bool,
+        out: &mut Vec<Out>,
+    ) -> bool {
+        if !crate::calamity_offered(config.sudden_death.calamity, storm_offered) {
+            err(out, from, ErrorCode::Malformed);
+            return false;
+        }
+        self.config = config;
+        true
     }
 
     /// Whether a seat's client reported fewer spawn points for the current level than the seats
@@ -4638,6 +4663,63 @@ mod tests {
         assert_eq!(
             h.peers[0].ls.as_ref().unwrap().hash_trail(),
             h.peers[1].ls.as_ref().unwrap().hash_trail()
+        );
+    }
+
+    #[test]
+    fn set_config_refuses_unoffered_storm_across_room_kinds() {
+        let mut storm = sim::MatchConfig::duel();
+        storm.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
+
+        for kind in [RoomKind::Relay, RoomKind::P2pHost, RoomKind::Local] {
+            let mut room = RoomCore::new(RoomConfig::new(RoomCode("Q51TST".into()), kind));
+            let host = ConnId(1);
+            let _ = room.handle(0, host, hello_player("Host"), [1; 16]);
+            assert_eq!(room.lobby().seats.len(), 1);
+            let before = room.lobby().config.clone();
+
+            let out = room.handle(
+                10,
+                host,
+                ClientMsg::Lobby(LobbyOp::SetConfig(storm.clone())),
+                [2; 16],
+            );
+            assert_eq!(
+                out,
+                vec![Out::Send(
+                    host,
+                    ServerMsg::Error {
+                        code: ErrorCode::Malformed,
+                    },
+                )],
+                "{kind:?} must refuse Alchemical Storm while unoffered"
+            );
+            assert_eq!(room.lobby().config, before);
+
+            // Turning the switch on accepts the same config.
+            let mut on_out = Vec::new();
+            assert!(room.apply_config(host, storm.clone(), true, &mut on_out));
+            assert!(on_out.is_empty());
+            assert_eq!(
+                room.lobby().config.sudden_death.calamity,
+                Some(sim::Calamity::AlchemicalStorm)
+            );
+        }
+    }
+
+    #[test]
+    fn imported_lobby_with_unoffered_storm_falls_back_to_lava_tide() {
+        let cfg = RoomConfig::new(RoomCode("Q51TST".into()), RoomKind::Relay);
+        let mut room = RoomCore::new(cfg.clone());
+        let _ = room.handle(0, ConnId(1), hello_player("Host"), [1; 16]);
+        assert_eq!(room.lobby().seats.len(), 1);
+        room.config.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
+
+        let bytes = room.export(100);
+        let imported = RoomCore::import(cfg, &bytes, 200).unwrap();
+        assert_eq!(
+            imported.lobby().config.sudden_death.calamity,
+            Some(sim::Calamity::LavaTide)
         );
     }
 }

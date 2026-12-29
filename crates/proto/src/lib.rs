@@ -111,6 +111,26 @@ pub const MIN_LLM_THINK_S: u16 = 15;
 pub const MAX_SEATS: u8 = 6;
 pub const MAX_SPECTATORS: u8 = 8;
 
+/// Alchemical Storm is finished, not offered yet.
+pub const ALCHEMICAL_STORM_OFFERED: bool = false;
+
+/// Whether a lobby may choose `calamity` when `storm_offered` controls Alchemical Storm.
+pub const fn calamity_offered(calamity: Option<sim::Calamity>, storm_offered: bool) -> bool {
+    storm_offered || !matches!(calamity, Some(sim::Calamity::AlchemicalStorm))
+}
+
+/// Replaces an unoffered calamity with Rising Lava Tide for restored or carried-over lobbies.
+pub const fn fallback_calamity(
+    calamity: Option<sim::Calamity>,
+    storm_offered: bool,
+) -> Option<sim::Calamity> {
+    if calamity_offered(calamity, storm_offered) {
+        calamity
+    } else {
+        Some(sim::Calamity::LavaTide)
+    }
+}
+
 /// Index of a log entry; assigned by the sequencer, dense from 0.
 pub type Seq = u32;
 /// Turn number, from 0.

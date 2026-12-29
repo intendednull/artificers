@@ -576,7 +576,15 @@ impl RoomService for LoopbackRooms {
                     l.seats.remove(usize::from(seat.0));
                 }
             }
-            LobbyOp::SetConfig(c) if admin => l.config = c.clone(),
+            LobbyOp::SetConfig(c) if admin => {
+                if !proto::calamity_offered(
+                    c.sudden_death.calamity,
+                    proto::ALCHEMICAL_STORM_OFFERED,
+                ) {
+                    return vec![UiAction::JoinFailed(proto::ErrorCode::Malformed)];
+                }
+                l.config = c.clone();
+            }
             LobbyOp::SetLlmThink(s) if admin && !l.started => {
                 l.llm_think_s = (*s).clamp(proto::MIN_LLM_THINK_S, 600);
             }
