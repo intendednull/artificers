@@ -44,7 +44,11 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
         PostUpdate,
         (notices::place, roster::clear_health, measure)
             .chain()
-            .after(UiSystems::PostLayout),
+            .after(UiSystems::PostLayout)
+            // Measure only after both the hit order and inherited
+            // visibility reflect newly opened menus and tooltips.
+            .after(UiSystems::Stack)
+            .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
     )
     .add_systems(Last, digits::draw);
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
@@ -3642,8 +3646,8 @@ fn editor_notices_clear_every_ink_and_tool_after_close() {
 #[test]
 fn phone_health_digits_leave_room_for_a_player_and_come_back() {
     use crate::game::{Actors, stand_ins};
-    let size = Vec2::new(667., 375.);
-    for count in [2, 6] {
+    for (count, live) in [(2, false), (6, false), (2, true), (6, true)] {
+        let size = Vec2::new(568., 320.);
         let mut c = core::Core::with_mode(Mode::Real);
         crate::play::tests::quick_duel(&mut c, 0);
         c.manual_clock = true;
@@ -3655,11 +3659,21 @@ fn phone_health_digits_leave_room_for_a_player_and_come_back() {
             w.seat = Some(sim::SeatId(n));
             f.artificers.push(w);
         }
+        if live {
+            f.phase = Some(sim::TurnPhase::Sandbox);
+            f.live = Some(HudLive {
+                lives: 3,
+                ..default()
+            });
+            for w in &mut f.artificers {
+                w.lives = Some(3);
+            }
+        }
         c.shell.model.update(UiAction::HudFacts(Box::new(f)));
         core::with(|slot| *slot = c);
         let mut app = phone(size, default());
         let mut actors = Actors::default();
-        actors.size = (667, 375);
+        actors.size = (568, 320);
         app.insert_resource(crate::camera::CameraRig::for_test(Vec2::ZERO, 1., size))
             .insert_resource(actors);
         for _ in 0..3 {
@@ -3688,9 +3702,22 @@ fn phone_health_digits_leave_room_for_a_player_and_come_back() {
         core::with(|c| {
             let r = c.bounds[&tag];
             assert!(
-                !overlap(r, player) && r.w >= original.w && r.y == original.y,
+                !overlap(r, player)
+                    && r.w >= original.w
+                    && r.y == original.y - if live { 3 } else { 0 },
                 "{tag}: {r:?} over {player:?}"
             );
+            if live {
+                let lives: Vec<_> = c
+                    .bounds
+                    .iter()
+                    .filter(|(k, _)| k.as_str().ends_with(".lives"))
+                    .collect();
+                assert_eq!(lives.len(), usize::from(count));
+                for (_, b) in lives {
+                    assert!(!overlap(*b, r), "{tag}: HP {r:?} covers lives {b:?}");
+                }
+            }
         });
         app.world_mut().resource_mut::<Actors>().artificers.clear();
         for _ in 0..3 {

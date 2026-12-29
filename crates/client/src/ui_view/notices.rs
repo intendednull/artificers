@@ -182,3 +182,23 @@ pub(super) fn place(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::{ProfileEvent, UiAction, ids};
+
+    #[test]
+    fn an_overflowing_replacement_starts_at_its_own_first_line() {
+        let mut reading = Reading::default();
+        let mut shell = ui::shell::HeadlessShell::stub();
+        let say = |text: &str| UiAction::Profile(ProfileEvent::Notice(text.into()));
+        shell.act(say("First notice"));
+        let first = shell.snapshot();
+        assert!(first.nodes.contains_key(&ids::TOAST_PROFILE_NOTICE.id()));
+        assert_eq!(reading.advance(&first, 1.), 0.);
+        assert!(reading.advance(&shell.snapshot(), 0.2) > 0.);
+        shell.act(say("Second notice"));
+        assert_eq!(reading.advance(&shell.snapshot(), 0.1), 0.);
+    }
+}

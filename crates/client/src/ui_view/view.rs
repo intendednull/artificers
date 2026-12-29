@@ -856,7 +856,7 @@ fn editor_notice(snap: &UiSnapshot) -> bool {
         && match snap.open_modals.last() {
             Some(id) => *id == MODAL_ANVIL.id(),
             None => {
-                matches!(snap.active_screen.as_str(), "screen.spellcraft")
+                snap.active_screen.as_str() == "screen.spellcraft"
                     || snap.nodes.contains_key(&BTN_WARDROBE_CANCEL.id())
             }
         }
@@ -5730,6 +5730,10 @@ fn spawn_artificer_row(
 
             if let Some((hp_id, hp_node)) = hp_item {
                 let mut e = stats.spawn(Node {
+                    // An eight-pixel backing can sit over the meter without
+                    // hiding the lives underneath it.
+                    height: if lives_below { Val::Px(8.) } else { Val::Auto },
+                    align_items: AlignItems::Center,
                     padding: UiRect::axes(Val::Px(2.0), Val::Px(0.0)),
                     ..default()
                 });
@@ -6009,6 +6013,11 @@ impl SlimRow {
             });
             if let Some((id, n)) = find(".hp") {
                 let mut e = row.spawn(Node {
+                    height: if self.lives.is_some() {
+                        Val::Px(8.)
+                    } else {
+                        Val::Auto
+                    },
                     overflow: Overflow::visible(),
                     ..fixed(20.0)
                 });
