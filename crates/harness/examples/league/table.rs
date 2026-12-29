@@ -288,6 +288,21 @@ fn play(
             bodies.iter().map(|b| (b.id, b.owner.0)).collect()
         };
         events.clear();
+        if matches!((seed,sim.tick_count()+1),(45011,1672)|(55009,28430)){
+            let mut costs=Vec::new();
+            let mut hashes=std::collections::BTreeSet::new();
+            for _ in 0..61 {
+                let mut copy=sim.clone();
+                let mut emitted=Vec::with_capacity(256);
+                let clock=std::time::Instant::now();
+                copy.tick(input,&mut emitted);
+                costs.push(clock.elapsed().as_nanos() as u64);
+                hashes.insert((copy.state_hash(),emitted.len(),copy.stats().awake_chunks));
+            }
+            assert_eq!(hashes.len(),1);
+            costs.sort_unstable();
+            println!("check {map} {seed} {} {costs:?} {hashes:?}",sim.tick_count()+1);
+        }
         let clock=std::time::Instant::now();
         sim.tick(input, &mut events);
         let elapsed=clock.elapsed().as_nanos() as u64;

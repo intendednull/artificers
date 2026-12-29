@@ -55,6 +55,11 @@ pub(super) fn run(t: &Arc<Tables>, args: &[String]) -> Result<(), String> {
         shake: shake::Shake::parse("3,3").unwrap(),
         ..Options::default()
     };
+    if group=="slow" {
+        if part == 0 {table::run(t,&levels,&entries,(4,1),opts,Some((45,1)),None)?;}
+        if part == 1 {table::run(t,&levels,&entries,(5,1),opts,Some((36,1)),None)?;}
+        return Ok(());
+    }
     for (i, (map, seed, seats)) in schedule(entries.len(), levels.len(), 4, 1)
         .into_iter()
         .enumerate()
