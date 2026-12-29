@@ -771,6 +771,9 @@ pub(super) fn console(
                                 Status::Practice.sentence(&name)
                             )
                         }
+                        None if ctx.party.state.is_none() => {
+                            "Quick Duel vs Easy Bot. Choose Live Trial under Play Style.".into()
+                        }
                         None => "Practice is real time. Enter or leave whenever you like.".into(),
                     }),
                     t.body_font_px(if compact { 12. } else { 15. }),

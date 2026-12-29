@@ -12,6 +12,10 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Item Anvil.** At 640×360 with 59 px side cutouts and 16 px below, open Paint icon, clear the picture and pick the last colour.
+Draw down the left edge. The canvas should stay in place as the count reaches 16. Undo once and check that the stroke disappears.
+Try the seventh custom ink, the last template and Apply to draft. Repeat at 568×320 and 667×375.
+
 **Runic Anvil on short phones.** Open Swift and drag one rune past another. The targets must stay put until release,
 then Swift should close and the moved rune should be selected. Check Paint icon before and after, rename a book
 without leaving the field, and read the price and wait on both cards in Try combos. Repeat with side cutouts.
@@ -20,6 +24,10 @@ without leaving the field, and read the price and wait on both cards in Try comb
 points in the scores. Check the log heading against the sum across players, including any indirect
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
+
+**First visit.** A swipe from (84, 280) to (34, 260) on a 667×375 phone opened the Wardrobe.
+Check that a tap still opens it and the swipe stays in the Lab. In Quick Duel the solo player
+should see Mark Ready before Start Match. In Live Trial the opening spells used to say FIRST TURN.
 
 **Score panel.** Recheck the upper left spawn on The Powder Mill on desktop and phone.
 The active row used to tint the player behind it even after the panel faded. Keep the
