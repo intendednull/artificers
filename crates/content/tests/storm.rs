@@ -60,3 +60,69 @@ fn storm_inside_a_sealed_arena_replays_and_ends_even_with_idle_seats() {
         assert!(sim.turn().outcome.is_some());
     }
 }
+
+#[test]
+fn storm_waits_for_every_seat_and_aiming_does_not_charge_a_strike() {
+    use sim::{Act, Needs, SeatId, TurnPhase};
+    let tables =
+        Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap());
+    let mut init = MatchInit::duel(77, &tables);
+    init.config.hp = 50000;
+    init.config.sudden_death.calamity = Some(Calamity::AlchemicalStorm);
+    init.config.sudden_death.start_round = 3;
+    let mut sim = Sim::new(tables, &init).unwrap();
+    let mut seen = [0u8; 6];
+    let mut events = vec![];
+    for _ in 0..16000 {
+        let t = sim.turn();
+        if t.round >= 6 {
+            break;
+        }
+        let aim = t.phase == TurnPhase::Action;
+        if aim && let Needs::Input(SeatId(s)) = sim.needs() {
+            seen[usize::from(t.round)] |= 1 << s;
+            let expect = match t.round {
+                1 => None,
+                2 => Some(0),
+                r => Some(Sim::STORM_WARNING + (r - 3) * Sim::STORM_BAND),
+            };
+            assert_eq!(sim.storm_ticks(), expect);
+            if t.ticks_in_phase == 0 {
+                for _ in 0..150 {
+                    events.clear();
+                    sim.tick(TickInput::default(), &mut events);
+                    assert_eq!(sim.storm_ticks(), expect);
+                    assert!(sim.stats().storm_cue.is_none());
+                    assert!(!events.iter().any(|e| matches!(
+                        e,
+                        sim::SimEvent::Damage {
+                            cause: sim::DamageCause::Storm,
+                            ..
+                        }
+                    )));
+                }
+            }
+        }
+        events.clear();
+        sim.tick(
+            TickInput {
+                act: aim.then_some(Act::EndTurn),
+                ..Default::default()
+            },
+            &mut events,
+        );
+    }
+    assert_eq!(seen, [0, 3, 3, 3, 3, 3]);
+}
+
+#[test]
+fn storm_content_rejects_an_unbounded_or_missing_rule() {
+    let mut set = content::load(&content::builtin::files()).unwrap();
+    let Some(content::schema::CalamityDef::AlchemicalStorm { rain_period, .. }) =
+        set.calamities.last_mut()
+    else {
+        panic!("weather missing")
+    };
+    *rain_period = 0;
+    assert!(content::compile(&set).is_err());
+}
