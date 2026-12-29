@@ -124,6 +124,9 @@ fn hud_app(size: Vec2, safe: SafeAreaInsets) -> App {
     .init_resource::<crate::anvil::AnvilTextures>()
     .init_resource::<Synced>()
     .insert_resource(safe)
+    .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(20),
+    ))
     .init_resource::<crate::pointer::Pointer>()
     .add_systems(Startup, (setup, (joystick::setup, tooltip::setup)).chain())
     .add_systems(
@@ -517,11 +520,8 @@ fn hud_in_place_updates_preserve_tooltip_focus_hover_and_press() {
         spell0_rect.y as f32 + spell0_rect.h as f32 * 0.5,
     );
     set_cursor(&mut app, spell0_center);
-    // Advance hover delay past DESKTOP_HOVER_DELAY_MS.
-    for _ in 0..10 {
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(20));
+    // Advance hover delay past DESKTOP_HOVER_DELAY_MS (20 ms per frame via ManualDuration).
+    for _ in 0..6 {
         app.update();
     }
     assert!(tooltip_visible(app.world()), "spell 0 tooltip should open");
@@ -589,9 +589,6 @@ fn hud_in_place_updates_preserve_tooltip_focus_hover_and_press() {
         ),
     );
     for _ in 0..5 {
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(20));
         app.update();
     }
     assert!(tooltip_visible(app.world()), "stain tooltip should open");
