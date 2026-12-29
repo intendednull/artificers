@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         play: ${{ fromJSON(needs.targets.outputs.plays) }}
     steps:
@@ -84,10 +84,10 @@ jobs:
             if [[ "$STORY" == archive ]]; then
               mkdir -p archives
               cp earlier/films-old*/*.artreplay archives/
-            elif [[ "$STORY" == oldpage || "$STORY" == latest ]]; then
+            elif [[ "$STORY" == stale || "$STORY" == oldpage || "$STORY" == latest ]]; then
               mv out/dist candidate-dist
               mv earlier/dist out/dist
-              STORY=oldpage
+              if [[ "$STORY" == latest ]]; then STORY=oldpage; fi
             fi
             nix develop .#browser --command scripts/first-player/run.sh films "$STORY" | tee play.txt
           fi

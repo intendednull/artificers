@@ -179,4 +179,13 @@ def weather_match(mode,arena='Gallows Bridges',storm=True):
         else:tell(p.name,'replay unavailable',buttons=post(p).get('btn.post.watch_replay'))
     if over(host) and not os.getenv('QUICK'):
         parallel(lambda:replay_three(host),lambda:again(ada),lambda:again(nina))
+    if os.getenv('QUICK'):
+        time.sleep(12)
+        for p in pages:
+            h,u,full=p.look()
+            if 'readout.post.winner' not in u:
+                trace(p,'after')
+                p.shot('after')
+                tell(p.name,'after end',screen=h['screen'],events=[x[:150] for x in full.splitlines() if 'toast ' in x or 'screen:' in x or 'modal+' in x or 'modal-' in x][-20:])
+                p.problem('lost summary after match')
     done(*pages)
