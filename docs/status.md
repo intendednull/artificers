@@ -877,6 +877,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The copy notice covers Mirror in the phone Item Anvil.** Export an icon, tap Copy and close the window straight away.
+  At 568×320 “Share code copied” hides the lower half of Mirror and parts of the first two inks in the bottom row.
+  At 667×375 it still covers Mirror. A tap through the notice works, but the new on/off label stays hidden until it fades.
+  Keep the confirmation clear of the tools. Reproduced at normal speed on `20b991e6` in [the first-visit walk](https://github.com/intendednull/artificers/actions/runs/52450385475).
 - **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Crown Hunt replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
 - **A second long notice can start partway down on a phone** (2026-12-28). When two groups of notices need to scroll and the second replaces the first without a frame between them, the second inherits the first group's scroll position. Restart it when the messages change in `ui_view/notices.rs`.
 - **Long notices can cover the spell dock on desktop** (2026-12-28). At 1280×720, a notice of two or three lines can lie across spells three through six. The new placement below the turn banner applies only to phones.
