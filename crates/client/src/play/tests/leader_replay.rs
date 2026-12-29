@@ -32,6 +32,16 @@ fn play(
     map: &str,
     seed: u64,
     books: [usize; 3],
+    players: impl FnMut(&Sim, &MatchInfo) -> Vec<TickInput>,
+) -> Played {
+    play_with(map, seed, books, false, players)
+}
+
+fn play_with(
+    map: &str,
+    seed: u64,
+    books: [usize; 3],
+    storm: bool,
     mut players: impl FnMut(&Sim, &MatchInfo) -> Vec<TickInput>,
 ) -> Played {
     let tables = real_catalog().tables.clone();
@@ -48,6 +58,10 @@ fn play(
     config.mode = MatchMode::Live;
     config.live_rules = sim::LiveRules::Leader;
     config.hp = HP;
+    if storm {
+        config.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
+        config.hp = 400;
+    }
     let (start, blobs) = content::local_start(seed, config, level, &seats).unwrap();
     let init = content::resolve(&start, &blobs, &tables).unwrap();
     let recorded = crate::replay::RecordedStart {
@@ -381,5 +395,21 @@ fn a_leader_trial_of_bots_is_the_same_in_a_saved_replay() {
     let played = play("gallows_bridges", 1, [0, 1, 2], |sim, info| {
         bots.iter_mut().map(|b| b.input(sim, info)).collect()
     });
+    assert_the_file_tells_the_same(played);
+}
+
+#[test]
+fn crown_hunt_storm_replays_weather_damage_without_crediting_a_bystander() {
+    let played = play_with("gallows_bridges", 11, [0, 1, 2], true, |_, _| {
+        vec![TickInput::default(); 3]
+    });
+    let room = played.ls.sim();
+    assert!(room.score.storm_damage > 0 && room.score.storm_kos > 0);
+    assert!(
+        room.casts
+            .snapshot(room.world.tables())
+            .iter()
+            .any(|c| c.caster == "the Storm" && c.knockouts > 0)
+    );
     assert_the_file_tells_the_same(played);
 }

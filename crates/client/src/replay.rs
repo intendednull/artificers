@@ -416,6 +416,10 @@ struct PendingCast {
     crushed_self: u32,
 }
 
+// Environmental rows exist only in the derived presentation log. Never
+// serialise them as a player's spell in the replay header.
+const STORM: SeatId = SeatId(u8::MAX);
+
 /// Pure, bounded Cast Log extractor driven directly by [`SimEvent`]s (§2).
 #[derive(Clone, Debug, Default)]
 pub struct CastLogRecorder {
@@ -428,6 +432,7 @@ pub struct CastLogRecorder {
     turn_explosions: u16,
     // A tide knockout is environmental even when a cast is in flight.
     tide_hits: u16,
+    storm_fatal: u16,
     /// The newest cast. Further damage and knockouts of its caster are added to it.
     pending: Option<PendingCast>,
     /// Live Trials: the newest cast of every other player. They all play at once, so a cast by one
@@ -456,6 +461,7 @@ impl CastLogRecorder {
             current_turn: 0,
             turn_explosions: 0,
             tide_hits: 0,
+            storm_fatal: 0,
             pending: None,
             others: Vec::new(),
             credit: crate::play::credit::LiveCredit::default(),
@@ -509,7 +515,7 @@ impl CastLogRecorder {
 
     fn tell_steals_until(&self, now: u32, log: &mut [CastLogEntry], names: &[String]) {
         if let Some(story) = &self.story {
-            for e in log {
+            for e in log.iter_mut().filter(|e| e.seat != STORM) {
                 e.stolen_from = story.stolen(e.seat, e.tick, now, names);
             }
         }
@@ -599,6 +605,52 @@ impl CastLogRecorder {
                     if let Some(hp) = self.hp.get_mut(i) {
                         *hp = left.saturating_sub(amount);
                     }
+                    if cause == sim::DamageCause::Storm && left > 0 {
+                        let fatal = amount >= left;
+                        if fatal && !live {
+                            self.storm_fatal |= bit
+                        }
+                        // One line per victim and tick even when a falling ember
+                        // hits the same player as the blast.
+                        let entries = Arc::make_mut(&mut self.entries);
+                        let slot = artificer.0;
+                        let dmg = u32::from(amount.min(left));
+                        if let Some(e) = entries
+                            .iter_mut()
+                            .rev()
+                            .take_while(|e| e.tick == tick)
+                            .find(|e| e.seat == STORM && e.slot == slot)
+                        {
+                            e.damage = e.damage.saturating_add(dmg);
+                            e.knockouts += u8::from(fatal);
+                        } else {
+                            let target = artificer_seat(sim, artificer).map_or(slot, |s| s.0);
+                            file_cast(
+                                entries,
+                                CastLogEntry {
+                                    tick,
+                                    round: self.current_round,
+                                    turn: self.current_turn,
+                                    seat: STORM,
+                                    slot,
+                                    caster: "the Storm".into(),
+                                    spell_name: format!("hit P{}", target.saturating_add(1)),
+                                    rune_chain: String::new(),
+                                    damage: dmg,
+                                    self_damage: 0,
+                                    crushed_self: 0,
+                                    indirect: None,
+                                    chain: 0,
+                                    knockouts: u8::from(fatal),
+                                    is_ultimate: false,
+                                    is_local: false,
+                                    is_archived: false,
+                                    stolen_from: Vec::new(),
+                                },
+                            );
+                        }
+                        continue;
+                    }
                     if !live && cause == sim::DamageCause::Crush && by.is_none() {
                         if left > 0 {
                             self.count_crush(sim, artificer, amount.min(left), amount >= left);
@@ -631,7 +683,8 @@ impl CastLogRecorder {
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    let burned = self.tide_hits & bit != 0;
+                    let burned = (self.tide_hits | self.storm_fatal) & bit != 0;
+                    self.storm_fatal &= !bit;
                     self.tide_hits &= !bit;
                     if let Some(caster) = self.last_cast.take(artificer) {
                         if let Some((seat, Some(line))) = caster
@@ -661,7 +714,7 @@ impl CastLogRecorder {
                 _ => {}
             }
         }
-        if !live {
+        if !live || sim.storm_props().is_some() {
             self.hp.clear();
             for a in sim.artificers() {
                 let i = usize::from(a.id.0);
@@ -942,7 +995,7 @@ pub fn build_replay_file(
 
     let cast_highlights: Vec<CastLogHighlight> = cast_log
         .iter()
-        .filter(|c| c.is_highlight())
+        .filter(|c| c.seat != STORM && c.is_highlight())
         .take(net::replay::MAX_SUMMARY_CAST_HIGHLIGHTS)
         .map(|c| CastLogHighlight {
             tick: c.tick.min(MAX_REPLAY_TICKS),

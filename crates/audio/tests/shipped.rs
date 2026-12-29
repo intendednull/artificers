@@ -150,6 +150,33 @@ fn shipped_director_runs_a_turn_within_caps() {
 }
 
 #[test]
+fn storm_bands_have_distinct_shipped_cues() {
+    use sim::StormCue::*;
+    for (cue, name) in [
+        (Acid, "quench"),
+        (Oil, "flask"),
+        (Embers, "gas_flash"),
+        (Highest, "foundry_bell"),
+        (Lightning, "cloud_discharge"),
+    ] {
+        let (_, mut d) = shipped();
+        let mut b = NullBackend::default();
+        let mut stats = TickStats::default();
+        stats.storm_cue = Some(cue);
+        d.sim_tick(&stats, &[]);
+        d.frame(View {
+            x: 256,
+            y: 144,
+            width: 512,
+            height: 288,
+            underground: false,
+        });
+        d.drain(&mut b);
+        assert_eq!(b.count(name), 1, "{cue:?}");
+    }
+}
+
+#[test]
 fn swift_cast_triggers_dedicated_swift_cast_patch() {
     let (_, mut d) = shipped();
     let mut b = NullBackend::default();

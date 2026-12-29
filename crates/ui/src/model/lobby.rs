@@ -282,7 +282,7 @@ pub enum RoomKind {
 fn rules_summary(c: &sim::MatchConfig) -> String {
     if c.mode == sim::MatchMode::Live {
         let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
-            "Storm after 1½–2½ min"
+            "Storm after 50–65s"
         } else if c.sudden_death.calamity.is_some() {
             "Lava Tide after 1½–2½ min"
         } else {
@@ -1655,8 +1655,12 @@ impl UiModel {
                     "Rising Lava Tide · Active".to_owned(),
                 ),
                 Some(Calamity::AlchemicalStorm) => (
-                    "Acid rain, oil with lightning, then ember meteors. Dodge the marked columns. After two passes the highest player burns and life steals stop. Unlimited turns become 30s.",
-                    "Alchemical Storm · Prototype".to_owned(),
+                    if live {
+                        "After 50 / 58 / 65 seconds on Small / Medium / Large maps, dodge acid, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover."
+                    } else {
+                        "A round each of acid, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover. Unlimited turns become 30s."
+                    },
+                    "Alchemical Storm · Active".to_owned(),
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
                 Some(_) => (

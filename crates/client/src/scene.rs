@@ -147,7 +147,7 @@ pub struct MatchView {
     triggers: Vec<crate::phenomena::Signal>,
     pub turn: Option<TurnView>,
     pub full_tide: bool,
-    storm: Option<(u16, u16, u16)>,
+    storm: Option<StormFrame>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
     /// Active coarse-grid gas fluid snapshot, if any (`None` when idle).
@@ -405,7 +405,14 @@ impl WorldSource {
             Self::Sim { sim, .. } => storm_frame(sim),
             _ => None,
         };
-        let Some((age, lane, floor)) = frame else {
+        let Some(StormFrame {
+            age,
+            lane,
+            floor,
+            radius,
+            turns,
+        }) = frame
+        else {
             return;
         };
         let (w, h) = self.size();
@@ -414,7 +421,14 @@ impl WorldSource {
             let x = i32::from(lane);
             let y = i32::from(floor);
             if y > 0 {
-                let head = i32::from(age % 60) * y / 60;
+                let head = if turns {
+                    i32::from((age - Sim::STORM_HEAT).min(90)) * y / 90
+                } else {
+                    i32::from(age % 60) * y / 60
+                };
+                if !turns || age <= Sim::STORM_HEAT + 90 {
+                    warning_edges(rect, x, y, 12, true);
+                }
                 rect(x - 2, 0, 5, y, [255, 73, 20, 90]);
                 rect(x - 4, head - 11, 9, 12, [255, 114, 21, 220]);
                 rect(x - 2, head - 4, 5, 7, [255, 238, 161, 255]);
@@ -457,13 +471,14 @@ impl WorldSource {
         if phase == 0 {
             return;
         }
+        if turns && elapsed % Sim::STORM_BAND >= 210 {
+            return;
+        }
         let x = i32::from(lane);
         let h = i32::from(floor);
         let beat = i32::from(elapsed % 105);
         if beat <= 90 {
-            for y in (0..h).step_by(12) {
-                rect(x - 1, y, 2, 6, [r, g, b, 172]);
-            }
+            warning_edges(rect, x, h, i32::from(radius), phase == 2);
             let y = if phase == 2 {
                 beat * beat * h / 8100
             } else {
@@ -805,34 +820,94 @@ fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
     }
 }
 
-fn storm_frame(sim: &Sim) -> Option<(u16, u16, u16)> {
-    sim.storm_ticks().map(|age| {
-        if age >= Sim::STORM_HEAT {
-            return sim
-                .storm_target()
-                .map_or((age, 0, 0), |p| (age, p.x.max(0) as u16, p.y.max(0) as u16));
-        }
-        let x = sim.storm_lane(age.saturating_sub(Sim::STORM_WARNING) / 105);
-        (age, x, sim.storm_surface(x))
-    })
+#[derive(Clone, Copy, Debug)]
+struct StormFrame {
+    age: u16,
+    lane: u16,
+    floor: u16,
+    radius: u16,
+    turns: bool,
 }
 
-pub(crate) fn forecast(age: u16) -> Option<&'static str> {
-    if age < Sim::STORM_WARNING {
-        return Some("Storm · Acid rain next");
+// Alternating light and dark brackets survive both bright liquid and dark rock.
+// Parallel rails denote lightning. A blunt nose and a ground line mark a meteor.
+fn warning_edges(rect: &mut crate::spell_fx::Rect<'_>, x: i32, h: i32, r: i32, meteor: bool) {
+    let shadow = [20, 12, 27, 218];
+    let light = [255, 243, 186, 235];
+    rect(x - r, 0, 2 * r, h, [255, 225, 153, 26]);
+    for y in (0..h).step_by(22) {
+        for edge in [x - r, x + r] {
+            rect(edge - 2, y, 5, 14, shadow);
+            rect(edge - 1, y + 1, 3, 11, light);
+        }
+        if !meteor {
+            rect(x - 1, y, 2, 10, light);
+        }
     }
+    if meteor {
+        rect(x - r - 1, h - 4, 2 * r + 2, 6, shadow);
+        rect(x - r, h - 3, 2 * r, 3, light);
+    }
+    for i in 0..4 {
+        rect(x - 10 + 2 * i, h - 13 + 2 * i, 20 - 4 * i, 3, shadow);
+        rect(x - 8 + 2 * i, h - 13 + 2 * i, 16 - 4 * i, 2, light);
+    }
+}
+
+fn storm_frame(sim: &Sim) -> Option<StormFrame> {
+    let age = sim.storm_ticks()?;
+    let props = sim.storm_props()?;
+    let turns = sim.turn().phase != sim::TurnPhase::Sandbox;
+    let elapsed = age.saturating_sub(Sim::STORM_WARNING);
+    let lane = sim.storm_lane(elapsed / 105);
+    let mut f = StormFrame {
+        age,
+        lane,
+        floor: 0,
+        radius: props.bolt_radius,
+        turns,
+    };
     if age >= Sim::STORM_HEAT {
-        return (age < Sim::STORM_HEAT + 120).then_some("Storm · Highest burns!");
+        if let Some(p) = sim.storm_target() {
+            f.lane = p.x.max(0) as u16;
+            f.floor = p.y.max(0) as u16;
+        }
+    } else if elapsed / Sim::STORM_BAND % 3 != 0 {
+        f.floor = sim.storm_surface(lane);
+        if elapsed / Sim::STORM_BAND % 3 == 2
+            && let Some(b) = sim.tables().blasts.get(usize::from(props.meteor))
+        {
+            f.radius = b.radius.saturating_mul(13) / 10;
+        }
     }
-    let t = age - Sim::STORM_WARNING;
-    if t % Sim::STORM_BAND < Sim::STORM_BAND - 120 {
+    Some(f)
+}
+
+pub(crate) fn forecast(sim: &Sim) -> Option<&'static str> {
+    let age = sim.storm_ticks()?;
+    let t = sim.turn();
+    let turns = t.phase != sim::TurnPhase::Sandbox;
+    if turns
+        && !sim.storm_turn_intro()
+        && !(t.phase == sim::TurnPhase::Action && t.ticks_in_phase < 80)
+    {
         return None;
     }
-    Some(match t / Sim::STORM_BAND {
-        0 | 3 => "Storm · Oil + lightning next",
-        1 | 4 => "Storm · Ember meteors next",
-        2 => "Storm · Acid rain returns",
-        _ => "Storm · Highest burns next",
+    if age < Sim::STORM_WARNING {
+        return Some("Next: acid rain");
+    }
+    if age >= Sim::STORM_HEAT {
+        return (turns || age < Sim::STORM_HEAT + 180).then_some("The sky picks the highest");
+    }
+    let elapsed = age - Sim::STORM_WARNING;
+    if !turns && elapsed % Sim::STORM_BAND < Sim::STORM_BAND - 150 {
+        return None;
+    }
+    Some(match elapsed / Sim::STORM_BAND {
+        0 | 3 => "Next: oil and lightning",
+        1 | 4 => "Next: ember meteors",
+        2 => "Next: acid rain",
+        _ => "The sky picks the highest",
     })
 }
 
