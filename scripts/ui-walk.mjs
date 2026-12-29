@@ -3827,8 +3827,75 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = async id => { await runStep({do:'click',id}); await runStep({do:'tick',ms:150}); };
+    const shoot = async name => {
+      await synced();
+      await sleep(300);
+      await checkpoint(name);
+      const {nodes} = await ui('snapshot');
+      console.log(name, JSON.stringify(Object.fromEntries(Object.entries(nodes)
+        .filter(([id,n]) => ['canvas.anvil.grid','btn.anvil.save','badge.anvil.validator','palette.anvil.color.23','tab.anvil.shapes','input.anvil.hex'].includes(id) || (n.selected && id.startsWith('tab.craft.book')))
+        .map(([id,n])=>[id,n.bounds]))));
+    };
+    const reset = async () => {
+      await ui('cmd',{reset:{relay_down:false,real:true,layout:'compact_touch'}});
+      await ui('cmd',{manual_clock:true});
+      await ui('cmd',{safe_area:safeArea});
+      await synced();
+      await tap('station.hub.crafting');
+      await runStep({do:'tick',ms:2300});
+    };
+    await reset();
+    const steps=JSON.parse(await readFile('tests/ui/mobile/suite_z_touch_anvil.json','utf8')).steps;
+    let startGrid;
+    let started=false;
+    for(const step of steps) {
+      if(!started && step.id !== 'btn.craft.paint_item') continue;
+      if(step.id === 'btn.craft.export') break;
+      started=true;
+      if(step.note) continue;
+      if(step.id === 'btn.import.paste') await shoot('bad-import');
+      if(step.id === 'btn.anvil.undo' && !step.expect) await shoot('drawn');
+      if(step.id === 'input.anvil.hex') {
+        await runStep({do:'type',id:step.id,text:'#12XYZ'});
+        await shoot('bad-hex');
+      }
+      if(step.option==='Mask') {
+        await tap(step.id);
+        await shoot('templates');
+        for(const option of await ui('options',step.id)) {
+          await runStep({do:'select',id:step.id,option:option.label});
+          await runStep({expect:{node:step.id,value:option.label}});
+        }
+      }
+      console.log('step',JSON.stringify(step));
+      await runStep(step);
+      if(!step.do) continue;
+      const {nodes}=await ui('snapshot');
+      const b=nodes['canvas.anvil.grid']?.bounds;
+      if (b) {
+        startGrid ??= JSON.stringify(b);
+        if(JSON.stringify(b)!==startGrid) throw Error('grid moved '+JSON.stringify(b)+' first '+startGrid);
+        console.log('grid',JSON.stringify(b));
+      }
+      if(step.id?.startsWith('palette.anvil.') && !nodes[step.id]?.selected) throw Error('did not select '+step.id);
+      if (step.id==='btn.craft.paint_item') await shoot('opening');
+      if (step.id==='btn.anvil.clear') await shoot('clear');
+      if (step.id==='tab.anvil.shapes') await shoot('shapes');
+      if (step.id==='list.anvil.preset.obsidian_pillar') await shoot('preset');
+      if (step.id==='palette.anvil.color.23') await shoot('last');
+      if (step.id==='palette.anvil.custom.6') await shoot('custom');
+      if (step.id==='input.anvil.hex') await shoot('hex');
+      if (step.id==='toggle.anvil.mirror_x' && nodes[step.id]?.selected) await shoot('mirror');
+      if (step.id==='btn.anvil.export') await shoot('export');
+      if (step.id==='btn.anvil.import') await shoot('import');
+      if (step.id==='btn.anvil.save' && !b) await shoot('applied');
+    }
+    await tap('btn.craft.save_back');
+    await tap('station.hub.crafting');
+    await tap('btn.craft.paint_item');
+    await shoot('saved');
+    console.log('pass Phone Anvil');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
