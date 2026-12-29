@@ -484,6 +484,7 @@ pub enum CalamityDef {
         current: Name,
         meteor: String,
         live_seconds: [u16; 3],
+        crown_seconds: [u16; 3],
         rain_period: u16,
         bolt_radius: u16,
         bolt_damage: u16,

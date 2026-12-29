@@ -524,6 +524,7 @@ pub struct StormProps {
     pub current: MatId,
     pub meteor: u8,
     pub live_seconds: [u16; 3],
+    pub crown_seconds: [u16; 3],
     pub rain_period: u16,
     pub bolt_radius: u16,
     pub bolt_damage: u16,

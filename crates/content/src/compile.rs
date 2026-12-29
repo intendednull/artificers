@@ -1009,6 +1009,7 @@ impl Ctx {
                     current,
                     meteor,
                     live_seconds,
+                    crown_seconds,
                     rain_period,
                     bolt_radius,
                     bolt_damage,
@@ -1016,7 +1017,10 @@ impl Ctx {
                     lethal_hits,
                 } => {
                     let item = "AlchemicalStorm";
-                    if live_seconds.iter().any(|s| !(10..=180).contains(s))
+                    if live_seconds
+                        .iter()
+                        .chain(crown_seconds)
+                        .any(|s| !(10..=180).contains(s))
                         || !(6..=60).contains(rain_period)
                         || !(1..=48).contains(bolt_radius)
                         || !(1..=500).contains(bolt_damage)
@@ -1049,6 +1053,7 @@ impl Ctx {
                             current,
                             meteor,
                             live_seconds: *live_seconds,
+                            crown_seconds: *crown_seconds,
                             rain_period: *rain_period,
                             bolt_radius: *bolt_radius,
                             bolt_damage: *bolt_damage,

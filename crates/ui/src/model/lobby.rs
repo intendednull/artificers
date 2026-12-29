@@ -282,7 +282,11 @@ pub enum RoomKind {
 fn rules_summary(c: &sim::MatchConfig) -> String {
     if c.mode == sim::MatchMode::Live {
         let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
-            "Storm after 50–65s"
+            if c.live_rules == sim::LiveRules::Leader {
+                "Storm after 42–60s"
+            } else {
+                "Storm after 60–80s"
+            }
         } else if c.sudden_death.calamity.is_some() {
             "Lava Tide after 1½–2½ min"
         } else {
@@ -1656,7 +1660,7 @@ impl UiModel {
                 ),
                 Some(Calamity::AlchemicalStorm) => (
                     if live {
-                        "After 50 / 58 / 65 seconds on Small / Medium / Large maps, dodge acid, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover."
+                        "Dodge acid rain, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover."
                     } else {
                         "A round each of acid, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover. Unlimited turns become 30s."
                     },
