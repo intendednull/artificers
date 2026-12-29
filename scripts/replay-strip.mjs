@@ -30,6 +30,7 @@ export async function filmReplay({file, from = 0, to = Infinity, every = 6, ui, 
   await wait((s) => s.active_screen === 'screen.replay', 'the replay did not open');
   // "0:03 / 0:25" style text; the slider takes steps of 10%.
   log(`opened: ${await status()}`);
+  await click("btn.replay.restart"); await synced();
   const total = Number(process.env.STRIP_TOTAL ?? 0);
   let tick = 0;
   if (from > 0) {

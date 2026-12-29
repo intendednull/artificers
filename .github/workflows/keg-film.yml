@@ -1,0 +1,145 @@
+name: Five throws
+# One-day comparison of two simulation builds, with the same spells and inputs.
+on:
+  push:
+    branches: [wip/keg-film]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  ARTIFICERS_NO_AUDIO: '1'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+jobs:
+  shoot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: Before, rev: 45c87c8ac92c073eb243220230c7c5e7841acd24}
+          - {side: After, rev: f4fe9cee1f070d9424deefe275ad78dde9dbd1f5}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+          path: engine
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - name: Record fifteen throws and check the final hash of each
+        run: |
+          cp crates/harness/examples/keg_film.rs engine/crates/harness/examples/
+          cd engine
+          mkdir -p out/takes
+          nix develop --command rustc --version | tee out/compiler.txt
+          nix develop --command cargo run --release -p harness --example keg_film -- out/takes
+      - name: Check simulation and test source
+        if: matrix.side == 'After'
+        working-directory: engine
+        run: |
+          nix develop .#headless --command cargo clippy -p sim --all-targets -- -D warnings
+          nix develop .#headless --command cargo clippy -p harness --test keg_launches -- -D warnings
+      - name: Build viewer
+        if: always()
+        working-directory: engine
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: viewer-${{ matrix.side }}
+          path: engine/out
+          retention-days: 1
+  record:
+    needs: shoot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [Before, After]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: viewer-${{ matrix.side }}
+          path: in
+      - name: Film in the replay viewer
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 2
+          mkdir -p film shots
+          cp in/takes/*.json in/compiler.txt film
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          for file in in/takes/*.artreplay; do
+            tag=$(basename "$file" .artreplay)
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist in/dist --replay-strip "$file" --size 1280x720 --strip-every 3 --strip-to 231 --shots "shots/$tag" | tee "film/$tag.log"
+            dir=$(dirname "$(find "shots/$tag" -name f-0000.png | head -1)")
+            "$ff" -v error -y -framerate 10 -i "$dir/f-%04d.png" -vf 'trim=start_frame=24,crop=1280:610:0:66,scale=896:428:flags=neighbor,setsar=1' -an -pix_fmt yuv420p -crf 14 "film/$tag.mp4"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: footage-${{ matrix.side }}
+          path: film
+          retention-days: 1
+  pair:
+    needs: record
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: footage-*
+      - name: Pair before and after at the same times
+        run: |
+          set -euo pipefail
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          font=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dejavu_fonts | head -1)
+          face=$(find "$font" -iname DejaVuSans-Bold.ttf | head -1)
+          mkdir -p results
+          cp -r footage-Before/*.json results
+          cp footage-Before/compiler.txt results
+          for map in 0 1 2; do
+            name=('Gallows Bridges' 'The Powder Mill' 'Volcanic Forge')
+            list="$map-list"
+            for n in 0 1 2 3 4; do
+              t="$map-$n"
+              tick=$(node -e 'let a=require("./footage-Before/"+process.argv[1]+".json"),b=require("./footage-After/"+process.argv[1]+".json"); for (let k of ["at","aim","spawns","trial"]) require("node:assert/strict").deepEqual(a[k],b[k]); console.log(Math.floor(a.at/3)-24)' "$t")
+              cp "footage-After/$t.json" "results/$t-new.json"
+              "$ff" -v error -i "footage-Before/$t.mp4" -i "footage-After/$t.mp4" -filter_complex "[0:v][1:v]hstack,pad=iw:ih+52:0:52:color=0x161627,drawtext=fontfile=$face:text='Before    /    ${name[$map]}    /    $((n+1))':fontsize=22:fontcolor=0xffbd74:x=28:y=14,drawtext=fontfile=$face:text='After    /    ${name[$map]}    /    $((n+1))':fontsize=22:fontcolor=0x96efdc:x=925:y=14,drawbox=x=894:y=0:w=4:h=ih:color=0x161627:t=fill" -an -pix_fmt yuv420p -crf 16 "$t.mp4"
+              echo "file '$t.mp4'" >>"$list"
+              "$ff" -v error -i "$t.mp4" -vf "select='eq(n,$tick)+eq(n,$((tick+3)))+eq(n,$((tick+9)))+eq(n,$((tick+17)))+eq(n,$((tick+25)))',scale=1280:-2,tile=1x5" -frames:v 1 "results/$t.png"
+            done
+            "$ff" -v error -f concat -safe 0 -i "$list" -c copy -movflags +faststart "results/$map.mp4"
+            "$ff" -v error -i "results/$map.mp4" -vf "select='eq(mod(n,54),22)',scale=1280:-2,tile=1x5" -frames:v 1 "results/$map-five.png"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: flights
+          path: results
+          retention-days: 1
