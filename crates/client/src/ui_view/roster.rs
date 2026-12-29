@@ -90,6 +90,74 @@ fn highlight(alpha: f32, fill: &mut BackgroundColor, border: &mut BorderColor) {
     border.right.set_alpha(GLOW * strength);
 }
 
+/// In a phone row the health bar and the number give the same information.
+/// If a player passes behind the number, put it in the bar's space until
+/// they clear it. Lives keep their own line. Never move the tap targets.
+#[derive(Component)]
+pub(super) struct Health {
+    pub shift: f32,
+    pub lives_below: bool,
+    pub moved: bool,
+}
+
+pub(super) fn clear_health(
+    rig: Option<Res<CameraRig>>,
+    actors: Option<Res<Actors>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut labels: Query<(
+        &mut Health,
+        &ComputedNode,
+        &mut UiGlobalTransform,
+        &mut BackgroundColor,
+        &Children,
+    )>,
+    mut ink: Query<(&mut UiGlobalTransform, &mut TextColor), Without<Health>>,
+) {
+    let (Some(rig), Some(actors)) = (rig, actors) else {
+        return;
+    };
+    let scale = window.scale_factor();
+    for (mut health, node, mut xf, mut bg, children) in &mut labels {
+        let rect = super::rect_of(node, &xf);
+        let here = Rect::from_corners(rect.min / scale, rect.max / scale);
+        let covered = |r| {
+            actors
+                .artificers
+                .iter()
+                .filter(|a| a.alive)
+                .any(|a| behind(r, &rig, actors.size, a.pos, ARTIFICER))
+        };
+        let was_moved = health.moved;
+        let moved = covered(here.inflate(if was_moved { 5. } else { 0. }));
+        if !moved && !was_moved {
+            continue;
+        }
+        health.moved = moved;
+        let delta = Vec2::new(-health.shift, if health.lives_below { -3. } else { 0. });
+        let alternate = Rect::from_center_size(here.center() + delta, here.size());
+        let over_bar = moved && !covered(alternate);
+        // When both places are occupied, let the player show through.
+        let alpha = if moved && !over_bar { 0.25 } else { 1. };
+        bg.0.set_alpha(if over_bar { 1. } else { 0. });
+        let translate = |xf: &mut UiGlobalTransform| {
+            let mut tr = xf.affine();
+            tr.translation += (delta * scale).round();
+            *xf = tr.into();
+        };
+        if over_bar {
+            translate(&mut xf);
+        }
+        for e in children {
+            if let Ok((mut t, mut color)) = ink.get_mut(*e) {
+                if over_bar {
+                    translate(&mut t);
+                }
+                color.0.set_alpha(alpha);
+            }
+        }
+    }
+}
+
 pub fn see_through(
     time: Res<Time<Real>>,
     rig: Option<Res<CameraRig>>,

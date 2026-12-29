@@ -398,15 +398,20 @@ fn phone(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, pa
                         format!("Item Anvil · Spell {slot} · Private in matches")
                     }
                 };
-                row.spawn((
-                    Text::new(note),
-                    TextLayout::no_wrap(),
-                    t.body_font_px(if pane.width < 540. { 11. } else { 12. }),
-                    TextColor(t.brass_bright),
-                ));
                 row.spawn(Node {
                     flex_grow: 1.,
+                    height: Val::Percent(100.),
+                    align_items: AlignItems::Center,
                     ..default()
+                })
+                .with_children(|caption| {
+                    caption.spawn((
+                        Text::new(note),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(if pane.width < 540. { 11. } else { 12. }),
+                        TextColor(t.brass_bright),
+                    ));
+                    caption_notices(caption, t, snap);
                 });
                 validator(row, ctx, snap, true);
             });
@@ -557,6 +562,7 @@ pub(super) fn render(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &Ui
                     t.body_font_px(12.),
                     TextColor(t.ash),
                 ));
+                caption_notices(row, t, snap);
             });
             page.spawn(Node {
                 column_gap: Val::Px(8.),

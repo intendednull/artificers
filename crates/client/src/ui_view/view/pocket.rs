@@ -347,6 +347,10 @@ pub(super) fn editor(
 ) {
     let size = ctx.usable_viewport();
     let t = ctx.theme;
+    // Fit five rows of inks and the caption independently of whether
+    // a notice is up. Never move the grid under a finger mid-stroke.
+    let short = size.y < 314.;
+    let gap = if short { 2. } else { 4. };
     let left = (size.x * 0.19).clamp(114., 168.);
     let right = (size.x * 0.38).clamp(286., 352.);
     let available = (size.y - 79.).max(218.);
@@ -371,9 +375,9 @@ pub(super) fn editor(
         .spawn(Node {
             width: Val::Percent(100.),
             height: Val::Percent(100.),
-            padding: UiRect::all(Val::Px(5.)),
+            padding: UiRect::all(Val::Px(if short { 2. } else { 5. })),
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(4.),
+            row_gap: Val::Px(gap),
             ..default()
         })
         .with_children(|page| {
@@ -414,7 +418,7 @@ pub(super) fn editor(
                 let column = Node {
                     flex_direction: FlexDirection::Column,
                     flex_shrink: 0.,
-                    row_gap: Val::Px(4.),
+                    row_gap: Val::Px(gap),
                     align_items: AlignItems::Center,
                     ..default()
                 };
@@ -431,16 +435,27 @@ pub(super) fn editor(
                 })
                 .with_children(|p| paint_grid(p, ctx, snap, layer, dims * zoom));
                 // All three shelves keep their tabs in one place. Five rows
-                // of 44 px controls plus the four 4 px gaps.
+                // of 44 px controls plus the gaps between them.
                 mid.spawn(Node {
                     width: Val::Px(right),
-                    height: Val::Px(236.),
+                    height: Val::Px(5. * 44. + 4. * gap),
                     align_items: AlignItems::Stretch,
                     ..column
                 })
                 .with_children(|p| controls(p, ctx, snap, layer));
             });
-            footer(page, t, snap, layer);
+            page.spawn(Node {
+                height: Val::Px(16.),
+                flex_shrink: 0.,
+                flex_direction: FlexDirection::Column,
+                ..default()
+            })
+            .with_children(|row| {
+                footer(row, t, snap, layer);
+                if layer.is_some() {
+                    caption_notices(row, t, snap);
+                }
+            });
         });
 }
 
@@ -529,12 +544,12 @@ fn paint_grid(
 fn footer(page: &mut ChildSpawnerCommands, t: &Theme, snap: &UiSnapshot, layer: Option<Layer>) {
     let warning = ERR_WARDROBE_TOO_TRANSPARENT.id();
     let err = snap.nodes.get(&warning);
-    let message = err.and_then(|n| n.error_text.as_deref()).unwrap_or(
-        "Room players and replays see your saved art. Your epitaph stays private unless exported.",
-    );
+    let message = err
+        .and_then(|n| n.error_text.as_deref())
+        .unwrap_or("Room players and replays see your art. Epitaph private unless exported.");
     let mut notice = page.spawn((
         Text::new(message),
-        t.body_font_px(12.5),
+        t.body_font_px(11.),
         TextColor(if err.is_some() { t.amber } else { t.ash }),
         TextLayout::justify(Justify::Center),
         Node {
