@@ -10,6 +10,7 @@ mod explain;
 mod film;
 mod live;
 mod measure;
+mod kegs;
 mod reach;
 mod shake;
 mod table;
@@ -273,7 +274,7 @@ fn lasting_report(t: &Tables, rail: &[sim::ModuleRef]) -> Value {
                 "Gunpowder" => "gunpowder_cell",
                 _ => "gas_flash",
             };
-            let mut row = json!({
+            let mut row = json!({"slow":slow,"reaction_hits":shots,"pieces":falls_of_pieces,
                 "from": h.name,
                 "on_ignition": true,
             });
@@ -462,6 +463,9 @@ fn duel(
         .iter()
         .any(|p| p.pilot == "guided-3")
         .then(|| turns::Log::new(options.times));
+    let mut slow=(0u64,0u32,0usize);
+    let mut shots=0u32;
+    let mut falls_of_pieces=0u32;
     let winner = loop {
         assert!(sim.tick_count() < 100_000, "stalled duel {seed} {map}");
         let input = match sim.needs() {
@@ -532,7 +536,15 @@ fn duel(
                 input,
             });
         }
+        let clock=std::time::Instant::now();
         sim.tick(input, &mut events);
+        let elapsed=clock.elapsed().as_nanos() as u64;
+        if elapsed>slow.0 {slow=(elapsed,sim.tick_count(),events.len());}
+        for event in &events {
+            if matches!(event,sim::SimEvent::Damage{ticked:true,kind:sim::DamageKind::Blast,..}){shots+=1;}
+            if matches!(event,sim::SimEvent::SupportLost{..}){falls_of_pieces+=1;}
+        }
+
         if let Some(book) = &mut ledger {
             let cast = cast_log.last().is_some_and(|c| c[0] == turn + 1);
             for (v, what, amount) in book.saw(&sim, &events) {
@@ -661,6 +673,7 @@ fn main() -> Result<(), String> {
     let input = args
         .get(1)
         .ok_or("use --catalog, --check FILE, --range RECIPES, --range-walk RECIPES [SAMPLES] or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+    if input == "--kegs" {return kegs::run(&t,&args[2..]);}
     if input == "--range-walk" {
         let file = args.get(2).ok_or("expected a file of recipes")?;
         let n = args

@@ -216,6 +216,9 @@ fn play(
     let mut denied = 0;
     let (mut asked, mut events) = (None, Vec::new());
 
+    let mut slow=(0u64,0u32,0usize);
+    let mut shots=0u32;
+    let mut falls_of_pieces=0u32;
     let winner = loop {
         assert!(sim.tick_count() < 400_000, "stalled table {seed} {map}");
         let turn = sim.turn().turn;
@@ -285,7 +288,15 @@ fn play(
             bodies.iter().map(|b| (b.id, b.owner.0)).collect()
         };
         events.clear();
+        let clock=std::time::Instant::now();
         sim.tick(input, &mut events);
+        let elapsed=clock.elapsed().as_nanos() as u64;
+        if elapsed>slow.0 {slow=(elapsed,sim.tick_count(),events.len());}
+        for event in &events {
+            if matches!(event,sim::SimEvent::Damage{ticked:true,kind:sim::DamageKind::Blast,..}){shots+=1;}
+            if matches!(event,sim::SimEvent::SupportLost{..}){falls_of_pieces+=1;}
+        }
+
 
         for ev in &events {
             match *ev {
@@ -410,7 +421,7 @@ fn play(
     healths.push((u32::MAX, health(&sim)));
 
     let result = score(fell);
-    let mut row = json!({"table": SEATS, "map": map, "gravity_pct": level.meta.gravity_pct,
+    let mut row = json!({"slow":slow,"reaction_hits":shots,"pieces":falls_of_pieces,"table": SEATS, "map": map, "gravity_pct": level.meta.gravity_pct,
         "wind": level.meta.wind_profile, "seed": seed, "seats": players.map(|p| &p.book.name),
         "pilots": players.map(|p| p.pilot), "order": order, "winner": winner,
         "score": result.map(|(twice, _)| f64::from(twice) / 2.0), "places": result.map(|(_, place)| place),
