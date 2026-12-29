@@ -33,7 +33,12 @@ impl Sim {
         } else {
             2
         };
-        u32::from(p.live_seconds[tier]) * crate::TICKS_PER_SECOND
+        let times = if self.state.config.live_rules == crate::LiveRules::Leader {
+            p.crown_seconds
+        } else {
+            p.live_seconds
+        };
+        u32::from(times[tier]) * crate::TICKS_PER_SECOND
     }
 
     pub(super) fn warn_turn_storm(&mut self, out: &mut Vec<SimEvent>) {
