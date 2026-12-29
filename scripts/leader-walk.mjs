@@ -10,7 +10,7 @@ const TAKEN = 2; // lives to film
 
 export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
   const shot = async (name) => {
-    if (!shotDir) return;
+    if (!shotDir || /^(taken|crown)/.test(name)) return;
     await synced();
     const {data} = await send('Page.captureScreenshot', {format: 'png'});
     await mkdir(shotDir, {recursive: true});
@@ -78,6 +78,40 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
     }
     before = lives;
   }
-  assert(crown && taken > 0, `crown ${crown}, ${taken} lives taken`);
+  // Pictures only: the end of this real trial, and of its replay.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const over = async () => (await ui('snapshot')).open_modals.at(-1) === 'modal.post_match';
+  for (let ms = 0; ms < 600_000 && !(await over()); ms += 100) await ui('cmd', {advance: 100});
+  assert(await over(), 'the trial never ended');
+  const end = await ui('snapshot');
+  const panel = end.nodes['panel.post.cast_log'];
+  const scores = end.nodes['list.post.stats'].value;
+  const total = Array.from(scores.matchAll(/\((\d+) indirect\)/g)).reduce((n, m) => n + Number(m[1]), 0);
+  log('LOG ' + panel.label);
+  log('TOTAL ' + total);
+  log('ROWS ' + end.nodes['list.post.stats']?.value);
+  for (const l of (end.nodes['panel.post.cast_log']?.value ?? '').split('\n')) if (/ KO/.test(l)) log('CAST ' + l);
+  await sleep(600); await shot('end');
+  await runStep({do: 'click', id: 'btn.post.watch_replay'});
+  await sleep(1500);
+  await runStep({do: 'select', id: 'slider.replay.timeline', option: '100%'});
+  const bar = async () => (await ui('snapshot')).nodes['readout.replay.status'];
+  for (let i = 0; i < 1200 && !/Verified|Finished|Incomplete|Different/.test((await bar()).value); i++) { await ui('cmd', {advance: 100}); await sleep(50); }
+  log('REPLAY ' + JSON.stringify(await bar()));
+  await sleep(600); await shot('replay-end');
+  await runStep({do: 'click', id: 'btn.replay.toggle_log'});
+  await sleep(600); await shot('replay-end-log');
+  const replay = (await ui('snapshot')).nodes['panel.replay.cast_log'];
+  log('PLAYED ' + replay.label);
+  assert(total > 0);
+  for (const p of [panel, replay]) assert(p.label.includes(total + ' indirect in scores'));
+  await runStep({do: 'select', id: 'slider.replay.timeline', option: '50%'});
+  for (let i = 0; i < 500; i++) {
+    await ui('cmd', {advance: 50});
+    if (!/Seeking|Jumping/.test((await bar()).value)) break;
+    await sleep(50);
+  }
+  await sleep(600); await shot('replay-back');
+  log('BACK ' + (await ui('snapshot')).nodes['panel.replay.cast_log'].label);
   return taken;
 }
