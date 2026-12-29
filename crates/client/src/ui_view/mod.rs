@@ -1348,6 +1348,7 @@ fn measure(
             .iter()
             .find(|(_, node, _, vis)| vis.get() && node.size.x > 0.)
             .map(|(station, node, xf, _)| (station.0, to_qa_rect(logical(rect_of(node, xf)))));
+        c.solo_fights.clear();
         c.arena_controls.clear();
         c.arena_thumbs.clear();
         for (index, node, xf) in &thumbs {
@@ -1394,6 +1395,10 @@ fn measure(
                 continue;
             }
             match hit {
+                Hit::Solo { live } => {
+                    c.solo_fights
+                        .insert(if *live { "live" } else { "duel" }, to_qa_rect(r));
+                }
                 Hit::ArenaPage { label, .. } => {
                     c.arena_controls.insert(label, to_qa_rect(r));
                 }
