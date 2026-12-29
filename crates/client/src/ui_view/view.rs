@@ -200,7 +200,7 @@ pub(crate) fn hud_timer_low(hud: &ui::HudFacts, match_over: bool) -> bool {
 pub(crate) fn is_coming_soon_calamity(raw: &str) -> bool {
     matches!(
         raw,
-        "Alchemical Storm" | "Ceiling Collapse" | "Runic Meltdown" | "Arcane Meltdown"
+        "Ceiling Collapse" | "Runic Meltdown" | "Arcane Meltdown"
     )
 }
 
@@ -8865,6 +8865,7 @@ fn readout<'a>(
     let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
     let is_sudden_death_callout = callout
         && (event.to_ascii_lowercase().contains("sudden death")
+            || event.starts_with("Storm ·")
             || event == crate::play::FINAL_TIDE_ALERT);
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
@@ -9893,7 +9894,7 @@ mod tests {
         assert_eq!(value_text(&id, &node("Off")), "Off");
         assert_eq!(
             value_text(&id, &node("Alchemical Storm")),
-            "Alchemical Storm (Coming Soon)"
+            "Alchemical Storm"
         );
         assert_eq!(
             value_text(&id, &node("Ceiling Collapse")),

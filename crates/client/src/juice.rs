@@ -3391,6 +3391,7 @@ fn simulate(
         batches.parts.push_rgba(centre, size, colour);
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
+    source.draw_storm(fx.reduced_flash, &mut rect);
     source.draw_travel(fx.reduced_flash, &mut rect);
     batches.parts.commit(meshes);
     batches.tips.clear();

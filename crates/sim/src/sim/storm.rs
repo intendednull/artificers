@@ -33,6 +33,37 @@ impl Sim {
         (width / 4) * (beat % 4) + offset
     }
 
+    // Some arenas have a continuous stone or bedrock ceiling. Find the underside
+    // of that ceiling only. Shelves further down still catch the weather.
+    fn sky(&self, x: u16) -> u16 {
+        let limit = self.state.h.min(96);
+        (0..limit)
+            .find(|&y| self.info(self.state.cells[self.idx(x, y)].mat).phase != Phase::Solid)
+            .unwrap_or(limit)
+    }
+
+    /// Reach the first surface, ignoring isolated droplets crossing the lane.
+    pub fn storm_surface(&self, x: u16) -> u16 {
+        let (w, h) = self.size();
+        if x >= w || h == 0 {
+            return 0;
+        }
+        let mut wet = 0;
+        for y in self.sky(x)..h {
+            match self.info(self.state.cells[self.idx(x, y)].mat).phase {
+                Phase::Solid => return y,
+                Phase::Liquid => {
+                    wet += 1;
+                    if wet == 8 {
+                        return y - 7;
+                    }
+                }
+                _ => wet = 0,
+            }
+        }
+        h - 1
+    }
+
     pub(super) fn step_storm(&mut self, out: &mut Vec<SimEvent>) {
         let Some(age) = self.storm_ticks() else {
             return;
@@ -85,7 +116,8 @@ impl Sim {
                     if x >= width {
                         break;
                     }
-                    for y in 0..height.min(5) {
+                    let sky = self.sky(x);
+                    for y in sky..height.min(sky + 5) {
                         if self.state.cells[self.idx(x, y)].mat != MatId::AIR {
                             break;
                         }
@@ -98,18 +130,14 @@ impl Sim {
             return;
         }
         let x = self.storm_lane(elapsed / 105);
-        let mut floor = height - 1;
-        for y in 0..height {
-            let mat = self.state.cells[self.idx(x, y)].mat;
-            if matches!(self.info(mat).phase, Phase::Solid | Phase::Liquid) {
-                floor = y;
-                break;
-            }
-            if phase == 1 && mat == MatId::AIR {
-                self.paint_cell(x, y, CURRENT)
-            }
-        }
+        let floor = self.storm_surface(x);
         if phase == 1 {
+            let sky = self.sky(x);
+            for y in sky..floor {
+                if self.state.cells[self.idx(x, y)].mat == MatId::AIR {
+                    self.paint_cell(x, y, CURRENT)
+                }
+            }
             for a in &mut self.state.artificers {
                 let p = a.centre();
                 if a.standing() && p.x.abs_diff(i32::from(x)) <= 14 && p.y <= i32::from(floor) + 6 {
@@ -125,7 +153,7 @@ impl Sim {
                 }
             }
             // A bolt sets the neighbouring fuel alight without erasing the struck pool.
-            if floor > 0 {
+            if floor > sky {
                 self.paint_cell(x, floor - 1, FIRE)
             }
         } else if self.tables.blasts.get(usize::from(METEOR)).is_some() {

@@ -147,6 +147,7 @@ pub struct MatchView {
     triggers: Vec<crate::phenomena::Signal>,
     pub turn: Option<TurnView>,
     pub full_tide: bool,
+    storm: Option<(u16, u16, u16)>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
     /// Active coarse-grid gas fluid snapshot, if any (`None` when idle).
@@ -214,6 +215,7 @@ impl MatchView {
         self.triggers.extend(crate::phenomena::pending(sim));
         self.turn = Some(sim.turn());
         self.full_tide = sim.full_lava_tide();
+        self.storm = storm_frame(sim);
         self.gas = sim.gas_snapshot();
     }
 
@@ -284,6 +286,7 @@ impl MatchView {
         self.triggers.extend(crate::phenomena::pending(sim));
         self.turn = Some(sim.turn());
         self.full_tide = sim.full_lava_tide();
+        self.storm = storm_frame(sim);
         // Skip cloning the ~37 KB GasSnapshot when the sim tick hasn't advanced.
         if replaced
             || !self
@@ -393,6 +396,87 @@ impl WorldSource {
                 .ok()
                 .map(|i| m.adornments[i]),
             Self::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn draw_storm(&self, quiet: bool, rect: &mut crate::spell_fx::Rect<'_>) {
+        let frame = match self {
+            Self::Match(m) => m.storm,
+            Self::Sim { sim, .. } => storm_frame(sim),
+            _ => None,
+        };
+        let Some((age, lane, floor)) = frame else {
+            return;
+        };
+        let (w, h) = self.size();
+        let (w, h) = (i32::from(w), i32::from(h));
+        if age >= Sim::STORM_HEAT {
+            for i in 0..6 {
+                let color = [255, 73, 20, 104 - 16 * i as u8];
+                rect(0, i * 3, w, 3, color);
+                rect(0, h - 3 - i * 3, w, 3, color);
+            }
+            return;
+        }
+        let elapsed = age.saturating_sub(Sim::STORM_WARNING);
+        let phase = elapsed / Sim::STORM_BAND % 3;
+        let [r, g, b] = match phase {
+            0 => [173, 255, 65],
+            1 => [125, 208, 255],
+            _ => [255, 108, 37],
+        };
+        let t = i32::from(age);
+        // A broken cloud edge and sparse streaks, all in the existing effects batch.
+        for i in 0..32 {
+            let x = i * w / 32;
+            let depth = 4 + (i * 73 + i * i * 11) % 14;
+            rect(x, 0, w / 32 + 1, depth, [r, g, b, 60]);
+            rect(x, depth, w / 32, 1, [r, g, b, 180]);
+            if age > Sim::STORM_WARNING {
+                let y = (i * 41 + t * 3) % (h / 3).max(1);
+                rect(
+                    x + (i * 137) % (w / 32).max(1),
+                    y,
+                    1,
+                    5 + i % 6,
+                    [r, g, b, 174],
+                );
+            }
+        }
+        if phase == 0 {
+            return;
+        }
+        let x = i32::from(lane);
+        let h = i32::from(floor);
+        let beat = i32::from(elapsed % 105);
+        if beat <= 90 {
+            for y in (0..h).step_by(12) {
+                rect(x - 1, y, 2, 6, [r, g, b, 172]);
+            }
+            let y = if phase == 2 {
+                beat * beat * h / 8100
+            } else {
+                14
+            };
+            for i in 0..7 {
+                rect(x - 7 + i, y + i, 15 - i * 2, 1, [r, g, b, 255]);
+            }
+            if phase == 2 {
+                rect(x - 3, y - 16, 7, 17, [255, 112, 23, 168]);
+                rect(x - 2, y - 4, 5, 7, [255, 239, 151, 255]);
+            }
+        } else if phase == 1 {
+            for i in 0..32 {
+                let k = (i * 53 + i * i * 13) % 11 - 5;
+                rect(x + k - 5, i * h / 32, 11, h / 32 + 1, [r, g, b, 85]);
+                rect(
+                    x + k - 1,
+                    i * h / 32,
+                    3,
+                    h / 32 + 1,
+                    [210, 244, 255, if quiet { 125 } else { 240 }],
+                );
+            }
         }
     }
 
@@ -708,6 +792,32 @@ fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
         cells,
         spawns,
     }
+}
+
+fn storm_frame(sim: &Sim) -> Option<(u16, u16, u16)> {
+    sim.storm_ticks().map(|age| {
+        let x = sim.storm_lane(age.saturating_sub(Sim::STORM_WARNING) / 105);
+        (age, x, sim.storm_surface(x))
+    })
+}
+
+pub(crate) fn forecast(age: u16) -> Option<&'static str> {
+    if age < Sim::STORM_WARNING {
+        return Some("Storm · Acid rain next");
+    }
+    if age >= Sim::STORM_HEAT {
+        return (age < Sim::STORM_HEAT + 120).then_some("Storm · Everyone burns!");
+    }
+    let t = age - Sim::STORM_WARNING;
+    if t % Sim::STORM_BAND < Sim::STORM_BAND - 120 {
+        return None;
+    }
+    Some(match t / Sim::STORM_BAND {
+        0 | 3 => "Storm · Oil + lightning next",
+        1 | 4 => "Storm · Ember meteors next",
+        2 => "Storm · Acid rain returns",
+        _ => "Storm · Final heat next",
+    })
 }
 
 #[cfg(test)]

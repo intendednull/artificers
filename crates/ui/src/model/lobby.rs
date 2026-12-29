@@ -281,7 +281,9 @@ pub enum RoomKind {
 /// Compact 1-line summary of the collapsible `Match Rules` drawer (U2).
 fn rules_summary(c: &sim::MatchConfig) -> String {
     if c.mode == sim::MatchMode::Live {
-        let sd = if c.sudden_death.calamity.is_some() {
+        let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+            "Storm after 1½–2½ min"
+        } else if c.sudden_death.calamity.is_some() {
             "Lava Tide after 1½–2½ min"
         } else {
             "Sudden Death Off"
@@ -415,6 +417,13 @@ impl UiModel {
             ],
             "select.create.mode" => s(MODES),
             "select.lobby.play_style" => s(PLAY_STYLES),
+            "select.lobby.turn_timer"
+                if self.room.as_ref().is_some_and(|r| {
+                    r.lobby.config.sudden_death.calamity == Some(Calamity::AlchemicalStorm)
+                }) =>
+            {
+                s(&TURN_TIMERS[..3])
+            }
             "select.lobby.turn_timer" => s(TURN_TIMERS),
             "select.lobby.retreat_timer" => s(RETREAT_TIMERS),
             "select.lobby.llm_think" => s(LLM_THINKS),
@@ -589,6 +598,11 @@ impl UiModel {
                 return out;
             }
             _ => return Vec::new(),
+        }
+        if config.sudden_death.calamity == Some(Calamity::AlchemicalStorm)
+            && config.phase_ticks.action.is_none()
+        {
+            config.phase_ticks.action = Some(1800);
         }
         vec![UiEffect::Lobby(LobbyOp::SetConfig(config))]
     }
@@ -1636,9 +1650,13 @@ impl UiModel {
                     if live {
                         "Lava rises after 90 / 120 / 150 seconds on Small / Medium / Large maps. At the ceiling everyone burns twice a second, even through a shield. Last team alive wins."
                     } else {
-                        "Rising Lava Tide floods the arena from below after the chosen round. At the ceiling everyone burns twice a second. Other calamities are Coming Soon."
+                        "Rising Lava Tide floods the arena from below after the chosen round. At the ceiling everyone burns twice a second. Collapse and Meltdown are Coming Soon."
                     },
                     "Rising Lava Tide · Active".to_owned(),
+                ),
+                Some(Calamity::AlchemicalStorm) => (
+                    "Acid rain, oil with lightning, then ember meteors. Dodge the marked columns. After two passes everyone burns. Unlimited turns become 30s.",
+                    "Alchemical Storm · Prototype".to_owned(),
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
                 Some(_) => (

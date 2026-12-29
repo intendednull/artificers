@@ -1104,6 +1104,7 @@ fn tick_callout(
     } else if flags.sudden_death_began {
         Some(match calamity {
             Some(sim::Calamity::LavaTide) => ("SUDDEN DEATH — LAVA TIDE RISING!", 3_000),
+            Some(sim::Calamity::AlchemicalStorm) => ("Storm · Acid rain in 3s", 2_800),
             _ => ("SUDDEN DEATH!", 3_000),
         })
     } else {
@@ -3156,7 +3157,10 @@ impl Net {
             callout: if catching_up {
                 None
             } else {
-                self.callout.clone()
+                sim.storm_ticks()
+                    .and_then(crate::scene::forecast)
+                    .map(str::to_owned)
+                    .or_else(|| self.callout.clone())
             },
             catching_up,
             live,

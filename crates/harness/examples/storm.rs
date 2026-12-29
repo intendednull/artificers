@@ -75,6 +75,7 @@ fn main() {
             let mut damage = [0u64; 8];
             let mut kos = [0u32; 8];
             let mut ticks = [0u32; 8];
+            let mut samples: [Vec<u64>; 8] = Default::default();
             let mut peak = [0u64; 8];
             let mut slow = [0u32; 8];
             while sim.tick_count() < 60000 && !matches!(sim.needs(), Needs::Finished(_)) {
@@ -99,6 +100,7 @@ fn main() {
                     sim.tick(input, &mut events)
                 }
                 let us = begin.elapsed().as_micros() as u64;
+                samples[p].push(us);
                 if us > peak[p] {
                     peak[p] = us;
                     slow[p] = sim.tick_count()
@@ -117,9 +119,13 @@ fn main() {
                 Needs::Finished(Outcome::Draw) => -1,
                 _ => -2,
             };
+            let p99 = samples.map(|mut v| {
+                v.sort_unstable();
+                v.get(v.len() * 99 / 100).copied().unwrap_or_default()
+            });
             println!(
                 "{}",
-                json!({"seed":seed,"live":live,"storm":storm,"map":map,"w":level.w,"n":n,"hp":cfg.hp,"winner":winner,"ticks":ticks,"damage":damage,"kos":kos,"peak_us":peak,"at":slow,"round":sim.turn().round})
+                json!({"seed":seed,"live":live,"storm":storm,"map":map,"w":level.w,"n":n,"hp":cfg.hp,"winner":winner,"ticks":ticks,"damage":damage,"kos":kos,"p99_us":p99,"peak_us":peak,"at":slow,"round":sim.turn().round})
             );
         }
     }
