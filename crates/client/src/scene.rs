@@ -411,6 +411,17 @@ impl WorldSource {
         let (w, h) = self.size();
         let (w, h) = (i32::from(w), i32::from(h));
         if age >= Sim::STORM_HEAT {
+            let x = i32::from(lane);
+            let y = i32::from(floor);
+            if y > 0 {
+                let head = i32::from(age % 60) * y / 60;
+                rect(x - 2, 0, 5, y, [255, 73, 20, 90]);
+                rect(x - 4, head - 11, 9, 12, [255, 114, 21, 220]);
+                rect(x - 2, head - 4, 5, 7, [255, 238, 161, 255]);
+                for i in 0..5 {
+                    rect(x - 5 + i, y - 19 + i, 11 - 2 * i, 1, [255, 212, 102, 255]);
+                }
+            }
             for i in 0..6 {
                 let color = [255, 73, 20, 104 - 16 * i as u8];
                 rect(0, i * 3, w, 3, color);
@@ -796,6 +807,11 @@ fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
 
 fn storm_frame(sim: &Sim) -> Option<(u16, u16, u16)> {
     sim.storm_ticks().map(|age| {
+        if age >= Sim::STORM_HEAT {
+            return sim
+                .storm_target()
+                .map_or((age, 0, 0), |p| (age, p.x.max(0) as u16, p.y.max(0) as u16));
+        }
         let x = sim.storm_lane(age.saturating_sub(Sim::STORM_WARNING) / 105);
         (age, x, sim.storm_surface(x))
     })
@@ -806,7 +822,7 @@ pub(crate) fn forecast(age: u16) -> Option<&'static str> {
         return Some("Storm · Acid rain next");
     }
     if age >= Sim::STORM_HEAT {
-        return (age < Sim::STORM_HEAT + 120).then_some("Storm · Everyone burns!");
+        return (age < Sim::STORM_HEAT + 120).then_some("Storm · Highest burns!");
     }
     let t = age - Sim::STORM_WARNING;
     if t % Sim::STORM_BAND < Sim::STORM_BAND - 120 {
@@ -816,7 +832,7 @@ pub(crate) fn forecast(age: u16) -> Option<&'static str> {
         0 | 3 => "Storm · Oil + lightning next",
         1 | 4 => "Storm · Ember meteors next",
         2 => "Storm · Acid rain returns",
-        _ => "Storm · Final heat next",
+        _ => "Storm · Highest burns next",
     })
 }
 

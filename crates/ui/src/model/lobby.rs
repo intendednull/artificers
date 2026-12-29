@@ -1655,7 +1655,7 @@ impl UiModel {
                     "Rising Lava Tide · Active".to_owned(),
                 ),
                 Some(Calamity::AlchemicalStorm) => (
-                    "Acid rain, oil with lightning, then ember meteors. Dodge the marked columns. After two passes everyone burns. Unlimited turns become 30s.",
+                    "Acid rain, oil with lightning, then ember meteors. Dodge the marked columns. After two passes the highest player burns and life steals stop. Unlimited turns become 30s.",
                     "Alchemical Storm · Prototype".to_owned(),
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),

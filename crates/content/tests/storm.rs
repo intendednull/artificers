@@ -46,5 +46,8 @@ fn storm_inside_a_sealed_arena_replays_and_ends_even_with_idle_seats() {
         }
         assert!(sim.storm_ticks().is_some_and(|age| age >= Sim::STORM_HEAT));
         assert!(sim.turn().outcome.is_some());
+        if mode == MatchMode::Duel {
+            assert!(matches!(sim.turn().outcome, Some(sim::Outcome::Win(_))));
+        }
     }
 }
