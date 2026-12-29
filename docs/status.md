@@ -16,6 +16,15 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - The cast log groups the Storm’s hits. Players keep their awards. Phones get the same rain with half the texture data per cell.
 - The arenas are unchanged. The new simulation needs a matching game version in every seat. See [the weather rules](creative-design.md#alchemical-storm) and [the keg tests](playtest/keg-launches.md).
 
+**The sixth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **A missed shot shows where it stopped.** An × marks the spot, with a short line such as “Stopped by Metal”. The advice no longer says to aim straight at a rival who is behind stone or below the platform. A spell that fades out or leaves the map gets no mark.
+- **Solo fights start from the portal with one tap:** Quick Duel (“Take turns”) and Live Trial (“In real time”), both against Easy Bot. Match Setup still opens the lobby.
+- **On touch screens, an outline suggests a landing spot** when you come back in a Live match. A tap on any other valid spot still wins.
+- **Notices stay clear of the controls:** on phones in the item painter, Runic Anvil and Wardrobe, on a desktop above the spells. On phones, a health number in the score panel moves clear of a player standing behind it.
+- **Checks:** the full release checks passed on `028b6bd5` (run 52456842936), all eleven browser suites included. Built by GPT-6.3 Astra, reviewed by Gemini 4 Neon. The play-through (run 52458990529) found nothing to stop it. One small thing remains: on a desktop, a profile notice can cover rune cards at the Runic Anvil.
+  Not tested: real phones and other browsers than Chromium.
+
 **The fifth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Spell items can be painted on small phones.** All tools, 24 colors, seven custom inks and three previews stay on screen. The grid holds still while you draw, and one Undo takes back a whole stroke. An invalid color code gets an explanation.
