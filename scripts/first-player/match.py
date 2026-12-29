@@ -1,9 +1,11 @@
 from journey import *
 def match(mode,arena,bots,turns=False):
-    host,nina,ada=Player('host'),Player('nina',True),Player('ada',True)
+    desk=arena=='The Powder Mill'
+    host,nina,ada=Player('host'),Player('nina',True),Player('theo') if desk else Player('ada',True)
     pages=(host,nina,ada);init(*pages)
-    party(host,((nina,'NinaMoonlight123',(667,375)),(ada,'Ada',(640,360))))
-    sizes(ada,small);sizes(nina,medium);ada.click('station.hub.crafting')
+    party(host,((nina,'NinaMoonlight123',(667,375)),(ada,'Ada',None if desk else (640,360))))
+    if not desk:sizes(ada,small)
+    sizes(nina,medium);ada.click('station.hub.crafting')
     lobby(host,(host,nina))
     choose(host,'select.lobby.map',arena)
     if turns: choose(host,'select.lobby.turn_timer','15s')
@@ -16,7 +18,7 @@ def match(mode,arena,bots,turns=False):
     def camera():
         for i in range(70):
             if over(ada) or time.time()-begun>480:break
-            ada.send(op='film',name=f'watch-{i:02d}',ms=7000,every=230,timeout_ms=45000)
+            ada.send(op='film',name=f'watch-{i:02d}',ms=7000,every=360 if desk else 230,timeout_ms=45000)
     def guest():
         time.sleep(6);save(nina,'before')
         if not over(nina):
@@ -53,6 +55,8 @@ def match(mode,arena,bots,turns=False):
             p.click('btn.post.watch_replay')
             replay(p,'own-replay',True)
     if over(host):
-        if mode==MODE:run_parallel(lambda:replay_three(host),lambda:watch_again(ada),lambda:watch_again(nina))
+        if desk:
+            run_parallel(lambda:watch_again(host),lambda:replay_three(ada),lambda:replay_three(nina))
+        elif mode==MODE:run_parallel(lambda:replay_three(host),lambda:watch_again(ada),lambda:watch_again(nina))
         else:host.click('btn.post.watch_replay');replay(host,'immediate')
     done(*pages)

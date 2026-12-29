@@ -11,7 +11,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: after48-walk-dialogs
+  group: after48-walk-mill
   cancel-in-progress: true
 
 jobs:

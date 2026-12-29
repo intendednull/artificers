@@ -50,6 +50,7 @@ def replay(p,tag,seek=False):
         if '4' in v and '0.' not in v: break
         p.click('btn.replay.speed')
     p.shot(tag+'-starts')
+    if tag=="immediate" and p.touch:seek=True
     if seek:
         p.send(op='wait',ms=4000)
         b=p.nodes().get('slider.replay.timeline',{}).get('bounds','')
