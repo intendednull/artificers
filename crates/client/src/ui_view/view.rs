@@ -1073,6 +1073,10 @@ pub fn build(
                             || !snap
                                 .nodes
                                 .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id()));
+                    let in_desktop_forge = !compact
+                        && snap.active_screen.as_str() == "screen.spellcraft"
+                        && snap.open_modals.is_empty()
+                        && !snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
                     if in_match {
                         tr.top = Val::Px(44.);
                         tr.bottom = Val::Auto;
@@ -1082,6 +1086,15 @@ pub fn build(
                             tr.right = Val::Px(6.);
                             tr.width = Val::Auto;
                         }
+                    } else if in_desktop_forge {
+                        // Fit the notice into the right-hand testbox column so `notices::place`
+                        // places it in the free area below the test cavern and prices, never over
+                        // rune cards.
+                        tr.left = Val::Percent(74.5);
+                        tr.width = Val::Percent(24.0);
+                        tr.top = Val::Px(0.);
+                        tr.bottom = Val::Auto;
+                        tr.align_items = AlignItems::Stretch;
                     }
                     let mut group = frame.spawn((tr, ZIndex(50)));
                     if in_match {
@@ -1089,6 +1102,8 @@ pub fn build(
                             watching: compact
                                 && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
                         });
+                    } else if in_desktop_forge {
+                        group.insert(super::notices::Stack::Forge);
                     }
                     group.with_children(|r| {
                         for (id, n) in toasts {
@@ -1354,7 +1369,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
-            if live && is_match && r.name != "world" {
+            if live && (is_match && r.name != "world" || !compact && is_forge) {
                 e.insert(super::notices::Region(r.name));
             }
             if r.name == "party_follow" {

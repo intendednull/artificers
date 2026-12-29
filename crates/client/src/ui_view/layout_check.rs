@@ -5414,3 +5414,86 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
     assert!(texts2.is_empty());
     core::with(|c| *c = core::Core::new());
 }
+
+#[test]
+fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
+    let longest = [
+        ui::codex::FULL,
+        "This room book is not in your library. Back keeps it equipped.",
+        "Seven inks per book. Use a palette color or export this icon.",
+        "Session only · Back up in Settings / Profile",
+    ];
+    let mut errors = BTreeSet::new();
+    for size in [Vec2::new(1280., 720.), Vec2::new(1920., 1080.)] {
+        for &msg in &longest {
+            let mut c = core::Core::with_mode(Mode::Real);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::Desktop);
+            c.shell.model.set_layout(LayoutMode::Desktop);
+            c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            c.act(UiAction::Profile(ui::ProfileEvent::Notice(msg.into())));
+            core::with(|slot| *slot = c);
+            let mut app = phone(size, SafeAreaInsets::default());
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let id = ids::TOAST_PROFILE_NOTICE.id();
+                let what = format!("{size} ({} chars)", msg.len());
+                assert!(snap.nodes.contains_key(&id), "{what}: notice missing");
+                let Some(&toast) = c.bounds.get(&id) else {
+                    errors.insert(format!("{what}: no visible toast bounds"));
+                    return;
+                };
+                if toast.x < 0
+                    || toast.y < 0
+                    || toast.x + toast.w > size.x as i32
+                    || toast.y + toast.h > size.y as i32
+                    || toast.w < 120
+                    || toast.h < 24
+                {
+                    errors.insert(format!("{what}: toast out of viewport or tiny: {toast:?}"));
+                }
+                let mut cards_checked = 0;
+                let mut prices_checked = 0;
+                let mut testbox_checked = false;
+                for (other, &r) in &c.bounds {
+                    if *other == id {
+                        continue;
+                    }
+                    let key = other.as_str();
+                    let protected = key.starts_with("card.craft.rune.")
+                        || key.starts_with("slot.craft.rune.")
+                        || key.starts_with("meter.craft.")
+                        || key.starts_with("readout.craft.")
+                        || key == "canvas.craft.testbox"
+                        || key == "btn.craft.testbox_reset"
+                        || key.starts_with("tab.craft.")
+                        || key.starts_with("filter.craft.")
+                        || key.starts_with("btn.craft.");
+                    if key.starts_with("card.craft.rune.") {
+                        cards_checked += 1;
+                    }
+                    if key.starts_with("meter.craft.") || key.starts_with("readout.craft.") {
+                        prices_checked += 1;
+                    }
+                    if key == "canvas.craft.testbox" {
+                        testbox_checked = true;
+                    }
+                    if protected && overlap(toast, r) {
+                        errors.insert(format!("{what}: toast {toast:?} covers {key} {r:?}"));
+                    }
+                }
+                assert!(cards_checked >= 8, "{what}: expected rune cards");
+                assert!(
+                    prices_checked >= 2,
+                    "{what}: expected price/budget readouts"
+                );
+                assert!(testbox_checked, "{what}: expected testbox fire area");
+            });
+        }
+    }
+    core::with(|c| *c = core::Core::new());
+    assert!(errors.is_empty(), "{errors:#?}");
+}

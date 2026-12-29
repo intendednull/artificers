@@ -8,6 +8,7 @@ use bevy::ui::CalculatedClip;
 pub(super) enum Stack {
     Match { watching: bool },
     Editor,
+    Forge,
 }
 
 /// A HUD rebuild keeps the position, but a replacement notice starts at its first line.
@@ -105,6 +106,47 @@ pub(super) fn place(
                 strip.min.y + ((strip.height() - height).max(0.) * 0.5).round(),
                 strip.height(),
             )
+        }
+        Stack::Forge => {
+            let scale = window.scale_factor();
+            let margin = (6. * scale).ceil();
+            let bottom = (window.height() - safe_area.bottom) * scale - margin;
+            let mut top = margin;
+            let mut testbox_bottom: Option<f32> = None;
+            let mut obstacles = Vec::new();
+            for (e, region, visible) in &regions {
+                if !visible.get() {
+                    continue;
+                }
+                let Some(r) = area(e).filter(|r| !r.is_empty()) else {
+                    continue;
+                };
+                if region.0 == "top" {
+                    top = top.max(r.max.y + margin);
+                    continue;
+                }
+                if r.min.x < frame.max.x + margin && r.max.x > frame.min.x - margin {
+                    if region.0 == "testbox" {
+                        testbox_bottom = Some(testbox_bottom.map_or(r.max.y, |b| b.max(r.max.y)));
+                    }
+                    obstacles.push(Rect::new(
+                        r.min.x,
+                        r.min.y - margin,
+                        r.max.x,
+                        r.max.y + margin,
+                    ));
+                }
+            }
+            let below =
+                testbox_bottom.map(|tb| gap(tb + margin, bottom, height, obstacles.clone()));
+            match below {
+                Some((y, space)) if space >= height => (y, space),
+                Some((y, space)) => {
+                    let alt = gap(top, bottom, height, obstacles);
+                    if alt.1 > space { alt } else { (y, space) }
+                }
+                None => gap(top, bottom, height, obstacles),
+            }
         }
         Stack::Match { watching } => {
             let scale = window.scale_factor();
