@@ -310,7 +310,7 @@ impl LiveBot {
             BotKind::Tactical => 56,
         };
         let line = i32::from(sim.size().1) - i32::from(sim.lava_tide_px()) - room;
-        sim.turn().sudden_death.then_some(line)
+        (sim.turn().sudden_death && sim.storm_ticks().is_none()).then_some(line)
     }
 
     /// Decides where to put its feet until it looks again.

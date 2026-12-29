@@ -695,7 +695,7 @@ impl RoomSim {
             artificer_hp: hp,
             live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
-            tide_fatal: 0,
+            weather_fatal: 0,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
@@ -1071,7 +1071,7 @@ struct Scorecard {
     live: bool,
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
-    tide_fatal: u16,
+    weather_fatal: u16,
     storm_damage: u32,
     storm_kos: u16,
     /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
@@ -1212,7 +1212,8 @@ fn apply_match_events(
                         // Turns normally give an unowned KO to the active player.
                         // Live still awards the five-second assist and any life transfer.
                         if !m.live {
-                            m.tide_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                            m.weather_fatal |=
+                                1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                         }
                     }
                     continue;
@@ -1221,7 +1222,7 @@ fn apply_match_events(
                     // The player who last landed a hit didn't cause the
                     // arena-wide heat. Neither did the victim.
                     if credited == remaining {
-                        m.tide_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                        m.weather_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     }
                     continue;
                 }
@@ -1314,7 +1315,7 @@ fn apply_match_events(
                 } else {
                     0
                 };
-                m.tide_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                m.weather_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                 let killer = m.credit.take(artificer, tick);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
@@ -1345,8 +1346,8 @@ fn apply_match_events(
                         continue;
                     }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.tide_fatal & bit != 0 {
-                        m.tide_fatal &= !bit;
+                    if m.weather_fatal & bit != 0 {
+                        m.weather_fatal &= !bit;
                         m.stats[v].last_by = None;
                         continue;
                     }
@@ -1376,8 +1377,8 @@ fn apply_match_events(
                         continue;
                     }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.tide_fatal & bit != 0 {
-                        m.tide_fatal &= !bit;
+                    if m.weather_fatal & bit != 0 {
+                        m.weather_fatal &= !bit;
                         m.stats[v].last_by = None;
                         continue;
                     }
@@ -10657,7 +10658,7 @@ pub(crate) mod tests {
             artificer_hp: vec![hp; names.len()],
             live: false,
             full_tide: false,
-            tide_fatal: 0,
+            weather_fatal: 0,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),

@@ -82,13 +82,6 @@ impl Sim {
         )
     }
 
-    /// Visible at the start of every turn, including the full round
-    /// before the first drop.
-    pub fn storm_turn_intro(&self) -> bool {
-        self.state.config.mode != MatchMode::Live
-            && self.state.turn.phase == crate::TurnPhase::TurnIntro
-    }
-
     /// The same seeded lanes for the warning and hit. Each spans one
     /// quarter of the map. The second pass shifts the entire pattern.
     pub fn storm_lane(&self, beat: u16) -> u16 {
@@ -193,12 +186,12 @@ impl Sim {
         if age >= Self::STORM_HEAT {
             // The burn reaches through a shield or sealed roof. The blast can
             // throw the target higher, or cut a way down to shelter.
-            if (if live {
+            let strike = if live {
                 age % 60 == 59 || age == u16::MAX
             } else {
                 within == 90
-            }) && let Some(i) = self.exposed()
-            {
+            };
+            if strike && let Some(i) = self.exposed() {
                 let a = &mut self.state.artificers[i];
                 let p = a.centre();
                 let loss = a.max_hp.div_ceil(props.lethal_hits.max(1)).min(a.hp);

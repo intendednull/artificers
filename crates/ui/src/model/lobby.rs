@@ -1668,7 +1668,7 @@ impl UiModel {
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
                 Some(_) => (
-                    "Coming Soon — not yet active in matches. Select Rising Lava Tide for an active Sudden Death calamity.",
+                    "Coming Soon — not yet active in matches. Choose Rising Lava Tide or Alchemical Storm.",
                     format!("{sd_val} (Coming Soon)"),
                 ),
             };
@@ -1677,7 +1677,16 @@ impl UiModel {
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
                     .val(sd_val)
-                    .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
+                    .tip_full(
+                        "Sudden Death",
+                        sd_summary,
+                        [sd_chip],
+                        if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+                            ["Acid"]
+                        } else {
+                            ["Lava Tide"]
+                        },
+                    ),
             );
             if !live {
                 v.put(

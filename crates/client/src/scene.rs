@@ -888,7 +888,7 @@ pub(crate) fn forecast(sim: &Sim) -> Option<&'static str> {
     let t = sim.turn();
     let turns = t.phase != sim::TurnPhase::Sandbox;
     if turns
-        && !sim.storm_turn_intro()
+        && t.phase != sim::TurnPhase::TurnIntro
         && !(t.phase == sim::TurnPhase::Action && t.ticks_in_phase < 80)
     {
         return None;

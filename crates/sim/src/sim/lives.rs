@@ -1022,6 +1022,42 @@ mod tests {
     }
 
     #[test]
+    fn storm_barrage_and_full_tide_keep_the_same_leader_transfer() {
+        for c in [crate::Calamity::LavaTide, crate::Calamity::AlchemicalStorm] {
+            let mut sim = trial(&[3, 1, 2]);
+            sim.state.config.sudden_death.calamity = Some(c);
+            sim.state.turn.sudden_death = true;
+            if c == crate::Calamity::LavaTide {
+                sim.state.turn.tide = sim.state.h;
+                assert!(sim.full_lava_tide());
+            } else {
+                use crate::tables::{CalamityProps, StormProps};
+                let mat = crate::MatId(1);
+                Arc::make_mut(&mut sim.tables)
+                    .calamities
+                    .push(CalamityProps::AlchemicalStorm(StormProps {
+                        acid: mat,
+                        oil: mat,
+                        ember: mat,
+                        current: mat,
+                        fire: mat,
+                        meteor: 0,
+                        live_seconds: [60; 3],
+                        crown_seconds: [42; 3],
+                        bolt_radius: 14,
+                        bolt_damage: 42,
+                        rain_period: 9,
+                        meteor_power: 150,
+                        lethal_hits: 3,
+                    }));
+                sim.state.tick = sim.live_warning_tick() + 1 + u32::from(Sim::STORM_HEAT);
+                assert_eq!(sim.storm_ticks(), Some(Sim::STORM_HEAT));
+            }
+            assert_eq!(knock(&mut sim, 0, 1, 0), (vec![2, 2, 2], vec![(1, 0)]));
+        }
+    }
+
+    #[test]
     fn knocking_out_the_leader_takes_the_life_they_lose() {
         let knocked = |lives: &[u8], victim, by| knock(&mut trial(lives), victim, by, 0);
         assert_eq!(knocked(&[3, 1, 2], 0, 1), (vec![2, 2, 2], vec![(1, 0)]));
