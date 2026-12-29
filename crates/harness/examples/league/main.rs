@@ -274,7 +274,7 @@ fn lasting_report(t: &Tables, rail: &[sim::ModuleRef]) -> Value {
                 "Gunpowder" => "gunpowder_cell",
                 _ => "gas_flash",
             };
-            let mut row = json!({"slow":slow,"reaction_hits":shots,"pieces":falls_of_pieces,
+            let mut row = json!({
                 "from": h.name,
                 "on_ignition": true,
             });
@@ -636,7 +636,7 @@ fn duel(
             }
         }
     };
-    let mut row = json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"pilots":players.map(|p|p.pilot),"winner":winner,"turns":sim.turn().turn+1,
+    let mut row = json!({"slow":slow,"reaction_hits":shots,"pieces":falls_of_pieces,"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"pilots":players.map(|p|p.pilot),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
         "self_damage":self_damage,"uncredited_damage":uncredited,"damage_by_type":by_type,"falls":falls,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)});
