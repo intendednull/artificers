@@ -290,6 +290,22 @@ impl Table {
     }
 }
 
+/// The sampled cursor is a lower bound. Both watchers drain several messages per
+/// poll, so they can also receive input already in flight when play stopped.
+/// With a target of 800, seq 800 is turn 15's last four input frames (Start
+/// is seq 0, then 50 batches per turn). Check every extra entry for gaps too.
+fn assert_caught_up(seqs: &[Seq], target_seq: Seq) {
+    assert!(
+        seqs.len() >= target_seq as usize,
+        "incomplete spectator history"
+    );
+    let expected: Vec<Seq> = (0..seqs.len() as Seq).collect();
+    assert_eq!(
+        seqs, expected,
+        "spectator sequence must be complete and gapless"
+    );
+}
+
 /// Starts a local TCP proxy in front of `target` that reads `chunk_bytes` at a time from the
 /// server and waits `chunk_delay` before pulling the next chunk, simulating a slow reader.
 fn start_slow_read_proxy(
@@ -505,11 +521,7 @@ fn turn_based_long_match_slow_client_catches_up_without_drop() {
     }
 
     assert!(welcomed, "never received Welcome");
-    let expected: Vec<Seq> = (0..target_seq).collect();
-    assert_eq!(
-        seqs, expected,
-        "slow client log sequence must be complete and gapless"
-    );
+    assert_caught_up(&seqs, target_seq);
 }
 
 fn open_watcher(t: &Table, addr: SocketAddr, code: &str, name: &str) -> WsNative {
@@ -802,11 +814,7 @@ fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
         "reloaded player dropped during dual join (events: {:?})",
         t.clients[reloaded].events
     );
-    let expected: Vec<Seq> = (0..target_seq).collect();
-    assert_eq!(
-        spec_seqs, expected,
-        "spectator sequence must be complete and gapless"
-    );
+    assert_caught_up(&spec_seqs, target_seq);
 }
 
 /// A joiner who leaves halfway through receiving history must not disturb the running match or
