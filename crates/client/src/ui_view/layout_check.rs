@@ -3532,6 +3532,95 @@ fn open_phone_anvil(size: Vec2, safe: SafeAreaInsets) -> App {
 }
 
 #[test]
+fn phone_painter_keeps_every_ink_and_tool_in_reach_and_the_grid_still() {
+    use ui::CanvasOp;
+    let mut errors = BTreeSet::new();
+    for (size, safe) in anvil_phones().chain([
+        (
+            Vec2::new(640., 360.),
+            SafeAreaInsets {
+                left: 59.,
+                right: 59.,
+                bottom: 16.,
+                ..default()
+            },
+        ),
+        (Vec2::new(800., 360.), default()),
+    ]) {
+        let mut app = open_phone_anvil(size, safe);
+        let grid = ids::CANVAS_ANVIL_GRID.id();
+        let draw = |op| UiAction::Canvas {
+            id: grid.clone(),
+            op,
+        };
+        let mut initial = None;
+        for action in [
+            UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()),
+            UiAction::Click(ids::BTN_ANVIL_CLEAR.id()),
+            UiAction::Click(ids::PALETTE_ANVIL_COLOR.at(23).unwrap()),
+            draw(CanvasOp::StrokeStart { x: 0, y: 0 }),
+            draw(CanvasOp::StrokeMove { x: 0, y: 15 }),
+            draw(CanvasOp::StrokeEnd { x: 0, y: 15 }),
+            UiAction::Click(ids::TAB_ANVIL_INKS.id()),
+            UiAction::Click(ids::PALETTE_ANVIL_CUSTOM.at(6).unwrap()),
+            UiAction::Click(ids::TAB_ANVIL_SHAPES.id()),
+            UiAction::Click(ids::TOGGLE_ANVIL_MIRROR_X.id()),
+        ] {
+            core::with(|c| c.act(action));
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let what = format!("{size} cut {}", safe.left);
+                let mut controls = Vec::new();
+                for (id, n) in &snap.nodes {
+                    if !(id.as_str().contains(".anvil.") || *id == ids::BTN_FEEDBACK_OPEN.id())
+                        || matches!(n.role, Role::Error | Role::Badge)
+                    {
+                        continue;
+                    }
+                    let Some(&b) = c.bounds.get(id) else {
+                        errors.insert(format!("{what} missing {id}"));
+                        continue;
+                    };
+                    if b.w < 44
+                        || b.h < 44
+                        || b.x < safe.left as i32
+                        || b.y < safe.top as i32
+                        || b.x + b.w > (size.x - safe.right) as i32
+                        || b.y + b.h > (size.y - safe.bottom) as i32
+                    {
+                        errors.insert(format!("{what} {id} {b:?}"));
+                    }
+                    for (other, rect) in &controls {
+                        if overlap(b, *rect) {
+                            errors.insert(format!("{what} {id} over {other}"));
+                        }
+                    }
+                    controls.push((id, b));
+                }
+                let b = c.bounds[&grid];
+                if b.w != b.h || b.w % 16 != 0 || b.w < 160 || *initial.get_or_insert(b) != b {
+                    errors.insert(format!("{what} grid {b:?}, first {initial:?}"));
+                }
+            });
+        }
+        core::with(|c| {
+            for y in 0..16 {
+                assert_eq!(c.shell.model.anvil_state().get(0, y), Some(24));
+            }
+        });
+    }
+    assert!(
+        errors.is_empty(),
+        "{} faults: {:?}",
+        errors.len(),
+        errors.iter().take(18).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn phone_anvil_renames_the_tab_while_the_field_has_focus() {
     let field = ids::INPUT_CRAFT_BOOK_NAME.id();
     let tab = ids::TAB_CRAFT_BOOK.at(0).unwrap();
