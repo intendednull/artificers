@@ -323,17 +323,15 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     }
 }
 
-#[test]
-fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
-    let spell = "W".repeat(sim::Spellbook::NAME_MAX);
-    let cast = ui::CastLogEntry {
+fn long_cast() -> ui::CastLogEntry {
+    ui::CastLogEntry {
         tick: 58 * sim::TICKS_PER_SECOND,
         round: 1,
         turn: 1,
         seat: sim::SeatId(0),
         slot: 0,
         caster: "M".repeat(16),
-        spell_name: spell.clone(),
+        spell_name: "W".repeat(sim::Spellbook::NAME_MAX),
         rune_chain: "Power · ".repeat(24),
         damage: 20,
         self_damage: 14,
@@ -348,7 +346,13 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         is_ultimate: false,
         is_local: true,
         crushed_self: 0,
-    };
+    }
+}
+
+#[test]
+fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
+    let cast = long_cast();
+    let spell = cast.spell_name.clone();
     for side in [0., 44.] {
         let safe = SafeAreaInsets {
             left: side,
@@ -514,6 +518,70 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
     }
 }
 
+/// The reason, highlight and long cast log together used to push all four buttons
+/// past the bottom of the panel, even at 1280 x 720.
+#[test]
+fn six_scores_and_a_long_log_keep_the_buttons_inside_the_summary() {
+    for size in [
+        Vec2::new(1280., 720.),
+        Vec2::new(1280., 600.),
+        Vec2::new(1024., 576.),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::Desktop);
+        let rows = (0..6)
+            .map(|i| ui::PostMatchRow {
+                name: format!("P{} Tactical Bot", i + 1),
+                team: sim::TeamId(i),
+                survived_ticks: 7800,
+                damage_dealt: 456,
+                env_damage: 125,
+                self_damage: 78,
+                kos: 5,
+                stolen: 2,
+            })
+            .collect();
+        c.shell.model.update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(sim::TeamId(3))),
+            rows,
+            highlight: Some("Heaviest Hand: P4 Tactical Bot · 456 damage".into()),
+            why: Some("2:10 · P4 Tactical Bot knocked out P3 Tactical Bot, the last rival, with Thunder Shock".into()),
+            cast_log: vec![long_cast(); 138],
+            has_replay: true,
+            gave_up: false,
+        })));
+        core::with(|core| *core = c);
+        let mut app = phone(size, default());
+        for _ in 0..4 {
+            app.update();
+        }
+        let bounds = core::with(|c| c.bounds.clone());
+        let frame = bounds[&ids::MODAL_POST_MATCH.id()];
+        let log = bounds[&ids::PANEL_POST_CAST_LOG.id()];
+        assert!(
+            log.h >= 40 && bounds.contains_key(&ids::READOUT_POST_WHY.id()),
+            "{size}: {log:?}"
+        );
+        for button in [
+            ids::BTN_POST_MAIN_MENU,
+            ids::BTN_POST_REMATCH,
+            ids::BTN_POST_WATCH_REPLAY,
+            ids::BTN_POST_EXPORT_REPLAY,
+        ] {
+            let b = bounds[&button.id()];
+            assert!(
+                b.y + b.h < frame.y + frame.h
+                    && b.y > log.y + log.h
+                    && b.x >= frame.x
+                    && b.x + b.w <= frame.x + frame.w,
+                "{size}: {button:?} {b:?} must be inside {frame:?}, below {log:?}"
+            );
+        }
+    }
+}
+
 /// The end of a replay, with the longest names: the bar stays above the arena's middle, inside the screen, and beside its
 /// buttons.
 #[test]
@@ -522,6 +590,7 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
     let long = "W".repeat(16);
     for (size, side, layout) in [
         (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 44., LayoutMode::CompactTouch),
         (Vec2::new(667., 375.), 0., LayoutMode::CompactTouch),
         (Vec2::new(1024., 600.), 0., LayoutMode::Desktop),
         (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
@@ -582,7 +651,19 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
             &bevy::text::TextLayoutInfo,
         )>();
         let mut whole = 0;
+        let mut saw_percent = false;
         for (t, node, xf, info) in texts.iter(app.world()) {
+            if layout == LayoutMode::CompactTouch && t.0 == "100%" {
+                saw_percent = true;
+                let slider = bounds[&ids::SLIDER_REPLAY_TIMELINE.id()];
+                let value = rect_of(node, xf);
+                assert!(
+                    value.max.x <= (slider.x + slider.w) as f32 + 1.
+                        && info.size.x <= value.width() + 1.
+                        && info.glyphs.iter().all(|g| g.line_index == 0),
+                    "{at}: timeline value {value:?} past {slider:?}"
+                );
+            }
             if t.contains("Winner ·") || t.contains("1:59") {
                 whole += 1;
                 let r = rect_of(node, xf);
@@ -598,6 +679,10 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
             }
         }
         assert_eq!(whole, 2, "{at}");
+        assert!(
+            layout == LayoutMode::Desktop || saw_percent,
+            "{at}: missing 100%"
+        );
     }
 }
 
