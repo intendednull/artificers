@@ -5,7 +5,14 @@ TRACE47=r"""(() => {
  const seen = window.weatherLog = [];let last;
  setInterval(()=>{try{
    const s=window.__artificers_ui?.snapshot?.();
-   if(!s||s.active_screen!=='screen.match_hud'||!s.nodes)return;
+   if(!s?.nodes)return;
+   if(s.active_screen!=='screen.match_hud'){
+    if(seen.length&&seen.length<5600&&seen.at(-1).exit!==s.active_screen){
+      const messages=Object.entries(s.nodes).filter(([id,n])=>n.role==='Toast'||id.startsWith('err.')).map(([id,n])=>[id,n.label,n.error_text]);
+      seen.push({exit:s.active_screen,at:Date.now(),tick:seen.at(-1).tick,messages,modals:s.open_modals});
+    }
+    return;
+   }
    const n=s.nodes,g=window.__artificers_game?.state?.();
    if(!g?.running)return;
    let o;try{o=window.__artificers_game.observe('brief'); if(typeof o==='string') o=JSON.parse(o)}catch{}
@@ -85,7 +92,7 @@ def summary(p,name,weather=True):
         for i in range(2):
             p.send(op='drag',**{'from':[300,161],'to':[300,62],'steps':6,'step_ms':45})
             time.sleep(.35);p.shot(name+'-more-'+str(i))
-def labels(p):return js(p,"""(()=>{let n=window.__artificers_ui.snapshot().nodes,g=window.__artificers_game.state();return {a:g.storm_ticks,t:g.tick,r:g.round,s:g.turn,driver:g.driver,h:g.phase,c:g.catching_up,call:n['hud.toast.callout']?.label,bar:n['hud.banner.turn']?.value,done:!!n['readout.post.winner'],full:g.full_tide,l:g.lives}})()""") or {}
+def labels(p):return js(p,"""(()=>{let n=window.__artificers_ui.snapshot().nodes,g=window.__artificers_game.state();return {screen:window.__artificers_ui.snapshot().active_screen,a:g.storm_ticks,t:g.tick,r:g.round,s:g.turn,driver:g.driver,h:g.phase,c:g.catching_up,call:n['hud.toast.callout']?.label,bar:n['hud.banner.turn']?.value,done:!!n['readout.post.winner'],full:g.full_tide,l:g.lives}})()""") or {}
 def parallel(*jobs):
     failures=[]
     def wrap(job):
@@ -114,6 +121,12 @@ def weather_match(mode,arena='Gallows Bridges',storm=True):
         while time.time()-begun<650:
             e=labels(p)
             if e.get('done'):break
+            if e.get('screen')=='screen.title':
+                p.shot('left-the-match')
+                trace(p,'exit')
+                tell(p.name,'departed',previous=e,events=[s[:200] for s in p.ui()[2].splitlines() if any(k in s for k in ['toast','screen:','modal+','error ','phase:','turn:'])][-28:])
+                p.problem('left before result')
+                return
             if not e or e.get('c'):
                 time.sleep(.45);continue
             age=e.get('a');stage=band(age)
@@ -128,7 +141,7 @@ def weather_match(mode,arena='Gallows Bridges',storm=True):
             if not storm:
                 if 'ava' in str(call) and 'lava' not in seen:seen.add('lava');p.shot('lava')
                 if e.get('full') and 'full' not in seen:seen.add('full');p.shot('full')
-            if p==nina and storm and not reloaded and age!=None and age>=630:
+            if p==nina and storm and not reloaded and age!=None and age>=630 and not os.getenv('SKIP_RETURN'):
                 reloaded=True
                 trace(p,'prior');tell(p.name,'reloading',**e)
                 reload(p,'reload',2300);sizes(p,medium)
@@ -154,6 +167,6 @@ def weather_match(mode,arena='Gallows Bridges',storm=True):
         if over(p) and 'enabled' in p.nodes().get('btn.post.watch_replay',{}).get('flags',''):
             p.click('btn.post.watch_replay');replay(p,'again',True)
         else:tell(p.name,'replay unavailable',buttons=post(p).get('btn.post.watch_replay'))
-    if over(host):
+    if over(host) and not os.getenv('QUICK'):
         parallel(lambda:replay_three(host),lambda:again(ada),lambda:again(nina))
     done(*pages)

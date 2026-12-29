@@ -16,10 +16,14 @@ def attempt(p,size,kind):
     else:
         p.click('btn.title.create_room'); p.type('input.create.player_name','Mara')
         p.click('btn.create.confirm')
+    if kind=='party':
+        # The party uses a separate protocol. Joining the actual match has a version gate.
+        p.shot('party-created')
+        if p.until(lambda h,u:'btn.party.play' in u,12):p.click('btn.party.play')
     for dt in [1,4,10]:
         time.sleep(dt)
         h,u,_=p.look()
-        shown={k:[v['label'],v['value'],v.get('bounds')] for k,v in u.items() if any(w in k for w in ['err.','toast.','failed','retry','error','notice','modal.'])}
+        shown={k:[v['label'],v['value'],v.get('bounds')] for k,v in u.items() if any(w in k for w in ['err.','toast.','failed','retry','error','notice','modal.','outdated'])}
         tell(p.name,kind+' result',screen=h['screen'],modals=h['modals'],messages=shown)
         p.shot(kind+'-'+str(dt))
         if any(x in str(shown).lower() for x in ['reload','refresh','version','out of date','older','outdated','newer']):return
