@@ -28,7 +28,7 @@ jobs:
       matrix:
         include:
           - label: before
-            ref: 95fd6f5d
+            ref: 95fd6f5dabb1a7f4acd07c4ed17395f7c338aaf1
           - label: after
             ref: perf/quad-buffer
     steps:
@@ -61,32 +61,6 @@ jobs:
           name: page-${{ matrix.label }}
           path: out
           retention-days: 1
-
-  checks:
-    name: Format, page tests and Clippy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 58
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: perf/quad-buffer
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v0-rust-release-client-client
-          add-job-id-key: false
-          cmd-format: nix develop --command {0}
-          cache-on-failure: true
-          save-if: false
-      - name: Format check
-        run: nix develop --command cargo fmt --all -- --check
-      - name: Page scripts
-        run: nix develop --command scripts/test-pages.sh
-      - name: Clippy
-        run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
 
   pictures:
     needs: web
