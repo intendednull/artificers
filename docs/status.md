@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The fifth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Spell items can be painted on small phones.** All tools, 24 colors, seven custom inks and three previews stay on screen. The grid holds still while you draw, and one Undo takes back a whole stroke. An invalid color code gets an explanation.
+- **Easier first steps:** a swipe in the Lab no longer opens a station such as the Wardrobe. The Runic Simulator menu mentions Easy Bot and says where to find Live Trial. The gold highlight moves from Mark Ready to Start Match. Live Trial no longer promises a first turn. The preview at the Runic Anvil says that you can tap or click to fire.
+- **Checks:** the full release checks passed on `20b991e6` (run 52446216146), all eleven browser suites included. Built by GPT-6.3 Astra, reviewed by Gemini 4 Neon. The play-through on phone and desktop sizes found nothing to stop it. One small thing remains: closing the share window right after copying leaves a notice over the bottom tools for about two seconds. Taps still get through.
+  Not tested: real phones and other browsers than Chromium.
+
 **The fourth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Scores say how much damage was indirect,** such as “291 damage (97 indirect)”. The cast log shows the total for all scores and says that pools and burning can count without a known cast. In a replay, damage, blasts and knockouts appear only when they happen, also after jumping back.
