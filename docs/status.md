@@ -885,8 +885,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 ## Backlog
 
 - **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Crown Hunt replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
-- **A second long notice can start partway down on a phone** (2026-12-28). When two groups of notices need to scroll and the second replaces the first without a frame between them, the second inherits the first group's scroll position. Restart it when the messages change in `ui_view/notices.rs`.
-- **Long notices can cover the spell dock on desktop** (2026-12-28). At 1280×720, a notice of two or three lines can lie across spells three through six. The new placement below the turn banner applies only to phones.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the
   trial ends learns only who won, which would take a protocol change. An old replay that opens as a summary has no such line. A falling piece
   belongs to nobody, so the line then only says who fell last. No line if the last rival left the room.
