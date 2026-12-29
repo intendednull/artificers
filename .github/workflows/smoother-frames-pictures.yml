@@ -115,6 +115,7 @@ jobs:
           LP_NUM_THREADS: '3'
         run: |
           "$XVFB" :87 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 2
           nix develop .#browser --command bash scripts/compare-smoother.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

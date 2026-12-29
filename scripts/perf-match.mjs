@@ -91,8 +91,14 @@ let id = 0, sid; const wait = new Map();
 ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id) { wait.get(m.id)?.(m); wait.delete(m.id); } else if (m.method === 'Runtime.exceptionThrown') console.log('threw', m.params.exceptionDetails.exception?.description?.slice(0, 300)); });
 const send = (method, params = {}, s = sid) => new Promise((ok, no) => { wait.set(++id, (m) => m.error ? no(Error(`${method}: ${m.error.message}`)) : ok(m.result)); ws.send(JSON.stringify({id, method, params, ...(s ? {sessionId: s} : {})})); });
 const ev = async (expression) => { const r = await send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description ?? 'page'); return r.result.value; };
-const {targetInfos} = await send('Target.getTargets', {}, '');
-sid = (await send('Target.attachToTarget', {targetId: targetInfos.find((t) => t.type === 'page').targetId, flatten: true}, '')).sessionId;
+let pageTarget;
+for (let tries = 0; tries < 25 && !pageTarget; tries++) {
+  const {targetInfos} = await send('Target.getTargets', {}, '');
+  pageTarget = targetInfos.find((t) => t.type === 'page');
+  if (!pageTarget) await sleep(200);
+}
+if (!pageTarget) throw Error('no page target from chrome');
+sid = (await send('Target.attachToTarget', {targetId: pageTarget.targetId, flatten: true}, '')).sessionId;
 for (const d of ['Page', 'Runtime', 'Performance', 'HeapProfiler', 'Profiler']) await send(`${d}.enable`);
 await send('Emulation.setDeviceMetricsOverride', {width: W, height: H, deviceScaleFactor: 1, mobile: phone});
 if (phone) await send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5});
