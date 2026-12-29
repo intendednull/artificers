@@ -352,6 +352,29 @@ fn verify_replays(t: Arc<Tables>) -> Result<(), String> {
 }
 
 fn main() -> Result<(), String> {
+    // A single Simulations process owns all four outputs. Its private artifact
+    // directory replaces the checkout, which isn't present on a play runner.
+    if std::env::args().nth(1).as_deref() == Some("--record") {
+        if std::env::args().nth(2).as_deref() != Some("0") {
+            return Ok(());
+        }
+        let dir = std::path::PathBuf::from(std::env::var("JSON").unwrap());
+        let (map, t) = build()?;
+        for recipe in harness::replay::corpus() {
+            let file = harness::replay::record(&recipe)?;
+            assert_eq!(file["content_hash"], format!("{:016x}", t.content_hash));
+            assert_eq!(
+                harness::replay::run_with_tables(&file, t.clone(), |_| Ok(()))?,
+                harness::replay::expected(&file)?
+            );
+            let data = serde_json::to_string(&file).unwrap() + "\n";
+            fs::write(dir.join(format!("{}.json", recipe.name)), data).unwrap();
+            println!("{} recorded and verified", recipe.name);
+        }
+        fs::write(dir.join("element-map.html"), render(&map)).unwrap();
+        println!("sim {} content {:016x}", sim::SIM_VERSION, t.content_hash);
+        return Ok(());
+    }
     let (map, t) = build()?;
     let forms = map["forms"].as_array().unwrap().len();
     let active = map["rules"].as_array().unwrap().len();
