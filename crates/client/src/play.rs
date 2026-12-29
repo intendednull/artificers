@@ -526,7 +526,7 @@ pub(crate) fn watch_refused(room: &RoomCode, nonce: [u8; 16]) -> bool {
         n.watch_error = Some(ErrorCode::CannotWatch);
         true
     })
-    .unwrap_or(false)
+    .unwrap_or(true)
 }
 
 pub(crate) fn answer_watch(

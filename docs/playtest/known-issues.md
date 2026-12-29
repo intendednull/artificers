@@ -37,6 +37,13 @@ arrow visible and check that the glow stays off until the player clears the edge
 six-seat matches on The Powder Mill and Crystal Conduit with the narrow and wide rims. Look for
 scattered amber grains in Gunpowder and dark crosses in Brimstone, including the spell preview.
 
+**The watcher's final turn.** A party can clear the match just before the viewer renews.
+The refusal used to dismiss a result or drop the last buffered turn. On Obsidian Spire, let
+two friends play while a third watches. Reload the guest about 52 seconds after the viewer
+joins and have the host concede at 56 seconds. Wait past the first minute, then open Watch
+Replay. Try a slow viewer too. The repeatable browser walk is `scripts/first-player/ending.py`
+on the separate `wip/watcher-film` branch.
+
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.

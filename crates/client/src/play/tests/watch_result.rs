@@ -118,3 +118,9 @@ fn a_watcher_without_the_last_input_cannot_invent_a_result() {
     }
     panic!("a disconnected watcher is still waiting");
 }
+
+#[test]
+fn a_late_watch_refusal_does_not_follow_a_viewer_back_to_the_lab() {
+    NET.with(|n| *n.borrow_mut() = None);
+    assert!(watch_refused(&RoomCode("FALL22".into()), [0; 16]));
+}
