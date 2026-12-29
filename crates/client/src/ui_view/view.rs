@@ -453,7 +453,8 @@ pub fn structure_key(
                     }
                 }
             }
-        } else if id.as_str().starts_with("tab.codex.book.")
+        } else if id.as_str().starts_with("tab.craft.book.")
+            || id.as_str().starts_with("tab.codex.book.")
             || matches!(id.as_str(), "readout.codex.count" | "btn.codex.undo")
         {
             // Sorting, searching and renaming change rows that stay where they are.
@@ -2505,7 +2506,7 @@ fn text_lines(text: &str, px: f32, width: f32) -> f32 {
 fn above_cavern(row: f32, arrows: bool, swift: bool, numbers: &[String], errors: &[&str]) -> f32 {
     // One row of tabs, the spell and one line of numbers.
     let mut height = 175.;
-    if spell_tab_width(row) * 7. > row {
+    if spell_columns(row) < 7 {
         height += 46.;
     }
     height += 47. * (f32::from(u8::from(arrows)) + f32::from(u8::from(swift)));
@@ -2551,14 +2552,14 @@ fn cavern_width(available: Vec2, above: f32, material: bool, crowded: bool) -> f
 const TOUCH_SLOT: f32 = 44.;
 const TOUCH_SLOT_GAP: f32 = 2.;
 
-/// Width of each of the seven spell tabs: all in one row, or four and three below each other where
-/// seven would be too narrow for a finger.
-fn spell_tab_width(row: f32) -> f32 {
-    let fit = |n: f32| ((row - (n - 1.) * TOUCH_SLOT_GAP) / n).floor();
-    if fit(7.) >= TOUCH_SLOT {
-        fit(7.)
-    } else {
-        fit(4.)
+/// If the seven shortcuts wrap, leave the rest of the second row for Paint.
+/// Five plus two leaves room for its picture. Four plus three still fits its name.
+fn spell_columns(row: f32) -> usize {
+    let fit = ((row + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP)).floor() as usize;
+    match fit {
+        7.. => 7,
+        5.. => 5,
+        _ => 4,
     }
 }
 
@@ -2596,8 +2597,33 @@ fn spawn_forge_left_compact(
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("tab.craft.spell."))
         .collect();
+    let row_width = forge_row(ctx.usable_viewport().x);
+    let columns = spell_columns(row_width);
+    let width = ((row_width + TOUCH_SLOT_GAP) / columns as f32).floor() - TOUCH_SLOT_GAP;
+    // At the minimum supported width even four 44px targets need more room.
+    // Keep Paint with the books there, or a third row hides the rune rail.
+    let paint_with_spells = columns < 7 && width >= TOUCH_SLOT;
+    let paint = items
+        .iter()
+        .find(|(_, id, _)| **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id());
+    let draw_paint = |row: &mut ChildSpawnerCommands, room: f32| {
+        if let Some((_, id, n)) = paint {
+            let hidden = n.value.as_deref() == Some("Newer art hidden");
+            let label = match (hidden, room < 88.) {
+                (true, true) => "Newer\nart\nhidden",
+                (true, false) => "Newer art hidden",
+                (false, true) => "Paint\nicon",
+                (false, false) => "Paint icon",
+            };
+            let picture = if room >= 120. && (!hidden || room >= 150.) {
+                ctx.anvil_textures.selected_item()
+            } else {
+                None
+            };
+            pocket::button(row, ctx, id, n, live, label, picture);
+        }
+    };
     if !spell_tabs.is_empty() {
-        let width = spell_tab_width(forge_row(ctx.usable_viewport().x));
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -2610,6 +2636,12 @@ fn spawn_forge_left_compact(
         .with_children(|row| {
             for (_, id, n) in spell_tabs {
                 spawn_forge_compact_tab(row, ctx, id, n, width, live);
+            }
+            if paint_with_spells {
+                draw_paint(
+                    row,
+                    row_width - (7 - columns) as f32 * (width + TOUCH_SLOT_GAP),
+                );
             }
         });
     }
@@ -2844,7 +2876,7 @@ fn spawn_forge_left_compact(
     }
 
     // Row 5: Bottom 2-column split — Book Switcher (left) + live 4:3 Testbox & mat_param (right).
-    let books: Vec<_> = items
+    let mut books: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
             id.as_str().starts_with("tab.craft.book.")
@@ -2852,6 +2884,16 @@ fn spawn_forge_left_compact(
                 || *id == &ui::ids::BTN_CRAFT_BOOKS.id()
         })
         .collect();
+    if !paint_with_spells && let Some(button) = paint {
+        // With a single row of spells Paint still lives beside the books. On
+        // low phones put it beside the first book even before Swift opens.
+        let index = if available.y < 376. {
+            1.min(books.len())
+        } else {
+            books.len()
+        };
+        books.insert(index, button);
+    }
     let testbox = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "canvas.craft.testbox");
@@ -2883,42 +2925,17 @@ fn spawn_forge_left_compact(
         })
         .with_children(|grid| {
             for (_, id, n) in books {
-                spawn_forge_compact_book_tab(grid, ctx, id, n, live);
-            }
-            if let Some((_, id, n)) = items
-                .iter()
-                .find(|(_, id, _)| **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id())
-            {
-                let hidden = n.value.as_deref() == Some("Newer art hidden");
-                let label = if hidden {
-                    "Newer art hidden"
+                if **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id() {
+                    grid.spawn(Node {
+                        width: Val::Auto,
+                        flex_basis: Val::Px(120.),
+                        flex_grow: 1.,
+                        ..pocket::line()
+                    })
+                    .with_children(|row| draw_paint(row, 120.));
                 } else {
-                    "Paint icon"
-                };
-                // Leave room beside the three custom books on a short phone.
-                // Keep the full warning when this slot contains newer artwork.
-                let tight = crowded && available.y < 376. && !hidden;
-                grid.spawn(Node {
-                    width: Val::Auto,
-                    flex_basis: Val::Px(if tight { 88. } else { 120. }),
-                    flex_grow: 1.,
-                    ..pocket::line()
-                })
-                .with_children(|row| {
-                    pocket::button(
-                        row,
-                        ctx,
-                        id,
-                        n,
-                        live,
-                        label,
-                        if tight {
-                            None
-                        } else {
-                            ctx.anvil_textures.selected_item()
-                        },
-                    );
-                });
+                    spawn_forge_compact_book_tab(grid, ctx, id, n, live);
+                }
             }
         });
 

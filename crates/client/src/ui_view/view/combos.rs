@@ -28,7 +28,7 @@ impl TopRow {
         ];
         let others = others.iter().filter_map(|id| snap.nodes.get(&id.id()));
         let mut taken: f32 = others.map(|n| button_width(&n.label) + COMPACT_GAP).sum();
-        if snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
+        if usable_width >= 480. && snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
             taken += casting::name_width("Feedback") * 12. / 11. + 17. + COMPACT_GAP;
         }
         // The space that pushes the buttons to the right has a gap too.
@@ -72,8 +72,41 @@ pub(super) fn render(
     let top = ctx.compact().then(|| TopRow::plan(snap, size.x));
     let cap = (size.y - 2. * pad).min(770.);
     let width = (size.x - 2. * pad).min(1360.);
+    // On low phones the rule sits over the cavern. Both rows can then show
+    // their price and wait even when the example or its damage takes two lines.
+    let low = compact && size.y < 390.;
+    let overhead = if low {
+        177.
+    } else if compact {
+        90.
+    } else {
+        146.
+    };
     let cavern =
-        ((cap - if compact { 90. } else { 146. }) * 4. / 3.).clamp(155., width.max(376.) * 0.46);
+        ((cap - overhead) * 4. / 3.).clamp(if low { 142. } else { 155. }, width.max(376.) * 0.46);
+    let rule = |pane: &mut ChildSpawnerCommands| {
+        let mut desc = pane.spawn((
+            Text::new(pair.rule.clone()),
+            t.body_font_px(if low {
+                11.
+            } else if compact {
+                12.5
+            } else {
+                17.
+            }),
+            TextColor(t.ash),
+            TextLayout::justify(Justify::Center),
+            Node {
+                align_self: AlignSelf::Center,
+                flex_shrink: 0.,
+                max_width: Val::Percent(100.),
+                ..default()
+            },
+        ));
+        if let Some(layer) = layer {
+            desc.insert((QaTag(READOUT_COMBO_RULE.id()), layer));
+        }
+    };
     let draw = |row: &mut ChildSpawnerCommands, key: FixedId| {
         if let Some(n) = snap.nodes.get(&key.id()) {
             widget(row, ctx, &key.id(), n, layer);
@@ -126,7 +159,9 @@ pub(super) fn render(
                     });
                     // Keep Feedback in the row. A centered overlay covers
                     // the My spell control on short landscape screens.
-                    hideout::inline_feedback_pill(header, ctx, snap, layer);
+                    if size.x >= 480. {
+                        hideout::inline_feedback_pill(header, ctx, snap, layer);
+                    }
                     draw(header, BTN_COMBO_MINE);
                     draw(header, BTN_SHARE_SPELL);
                     let party = snap.nodes.get(&BTN_PARTY_OPEN.id());
@@ -179,29 +214,20 @@ pub(super) fn render(
                                 }
                                 draw(top, BTN_COMBO_NEXT);
                             });
-                            let mut desc = left.spawn((
-                                Text::new(pair.rule.clone()),
-                                t.body_font_px(if compact { 12.5 } else { 17. }),
-                                TextColor(t.ash),
-                                TextLayout::justify(Justify::Center),
-                                Node {
-                                    align_self: AlignSelf::Center,
-                                    flex_shrink: 0.,
-                                    max_width: Val::Percent(100.),
-                                    ..default()
-                                },
-                            ));
-                            if let Some(layer) = layer {
-                                desc.insert((QaTag(READOUT_COMBO_RULE.id()), layer));
+                            if !low {
+                                rule(left);
                             }
                             for (i, key) in [BTN_COMBO_A, BTN_COMBO_B].into_iter().enumerate() {
                                 choice(
                                     left,
                                     ctx,
-                                    &key.id(),
-                                    &snap.nodes[&key.id()],
+                                    (&key.id(), &snap.nodes[&key.id()]),
                                     &pair.recipes[i],
                                     compact,
+                                    // Two 44px toolbars, three gaps, and a 10px gutter.
+                                    low.then(|| {
+                                        Vec2::new(width - cavern - 10., (cap - 88. - 3. * gap) / 2.)
+                                    }),
                                     layer,
                                 );
                             }
@@ -217,6 +243,9 @@ pub(super) fn render(
                             ..default()
                         })
                         .with_children(|right| {
+                            if low {
+                                rule(right);
+                            }
                             let id = CANVAS_CRAFT_TESTBOX.id();
                             spawn_forge_compact_testbox(
                                 right,
@@ -229,8 +258,10 @@ pub(super) fn render(
                             right
                                 .spawn((
                                     Node {
+                                        max_width: Val::Percent(100.),
+                                        flex_shrink: 0.,
                                         padding: UiRect::axes(
-                                            Val::Px(12.),
+                                            Val::Px(if low { 4. } else { 12. }),
                                             Val::Px(if compact { 2. } else { 5. }),
                                         ),
                                         ..default()
@@ -258,16 +289,57 @@ pub(super) fn render(
 fn choice(
     row: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
-    id: &QaId,
-    n: &UiNode,
+    (id, n): (&QaId, &UiNode),
     recipe: &[ui::model::Ingredient],
     compact: bool,
+    low_card: Option<Vec2>,
     layer: Option<Layer>,
 ) {
     let t = ctx.theme;
     let gap = if compact { 4. } else { 10. };
     let edge = Color::NONE;
-    let tile = if compact { 32.0 } else { 48.0 };
+    let damage = n
+        .tooltip
+        .as_ref()
+        .map(|tip| craft::damage_details(&tip.chips, compact, false))
+        .unwrap_or_default();
+    let price = n.value.as_deref().unwrap_or("");
+    let label_px = if low_card.is_some() {
+        11.
+    } else if compact {
+        13.
+    } else {
+        20.
+    };
+    let tile = if let Some(card) = low_card {
+        // Reserve the text first, including a wrapped damage line beside its signs.
+        // When even a small picture would displace the price, keep the named chain.
+        let width = card.x - 28. - 4. - 3. * gap;
+        let lines = |s: &str, w: f32| s.lines().map(|l| text_lines(l, 11., w)).sum::<f32>();
+        let count = recipe.len().max(1) as f32;
+        let per_rune = (width - (count - 1.) * 5.) / count;
+        let names = recipe
+            .iter()
+            .map(|r| lines(&r.label, per_rune - 1.))
+            .fold(1., f32::max);
+        let rows =
+            names + lines(&n.label, width) + lines(&damage, width - 32.) + lines(price, width);
+        let room = card.y - 10. - 13.5 * rows;
+        if room >= 18. {
+            room.min(32.).floor()
+        } else {
+            0.
+        }
+    } else if compact {
+        32.
+    } else {
+        48.
+    };
+    let icon = if compact {
+        (tile - 6.).min(22.)
+    } else {
+        tile - 4.
+    };
     let mut frame = row.spawn((
         Node {
             flex_direction: FlexDirection::Row,
@@ -376,39 +448,33 @@ fn choice(
                             ..default()
                         })
                         .with_children(|part| {
-                            part.spawn((
-                                Node {
-                                    width: Val::Px(if compact { tile } else { tile + 16. }),
-                                    height: Val::Px(if compact { tile } else { tile + 16. }),
-                                    align_items: AlignItems::Center,
-                                    justify_content: JustifyContent::Center,
-                                    ..default()
-                                },
-                                ImageNode::new(t.metal.socket.clone()),
-                            ))
-                            .with_children(|ring| {
-                                ring.spawn((
-                                    ImageNode::new(t.rune_icon(&r.id, r.material.as_deref()))
-                                        .with_color(Color::WHITE.with_alpha(if r.idle {
-                                            0.52
-                                        } else {
-                                            1.0
-                                        })),
+                            if tile > 0. {
+                                part.spawn((
                                     Node {
-                                        width: Val::Px(if compact {
-                                            tile - 10.
-                                        } else {
-                                            tile - 4.
-                                        }),
-                                        height: Val::Px(if compact {
-                                            tile - 10.
-                                        } else {
-                                            tile - 4.
-                                        }),
+                                        width: Val::Px(if compact { tile } else { tile + 16. }),
+                                        height: Val::Px(if compact { tile } else { tile + 16. }),
+                                        align_items: AlignItems::Center,
+                                        justify_content: JustifyContent::Center,
                                         ..default()
                                     },
-                                ));
-                            });
+                                    ImageNode::new(t.metal.socket.clone()),
+                                ))
+                                .with_children(|ring| {
+                                    ring.spawn((
+                                        ImageNode::new(t.rune_icon(&r.id, r.material.as_deref()))
+                                            .with_color(Color::WHITE.with_alpha(if r.idle {
+                                                0.52
+                                            } else {
+                                                1.0
+                                            })),
+                                        Node {
+                                            width: Val::Px(icon),
+                                            height: Val::Px(icon),
+                                            ..default()
+                                        },
+                                    ));
+                                });
+                            }
                             part.spawn((
                                 Text::new(if r.idle {
                                     "Idle".to_owned()
@@ -430,7 +496,7 @@ fn choice(
             });
             body.spawn((
                 Text::new(n.label.clone()),
-                t.body_font_px(if compact { 13. } else { 20. }),
+                t.body_font_px(label_px),
                 TextLayout::justify(Justify::Center),
                 TextColor(if n.selected {
                     t.brass_bright
@@ -438,29 +504,26 @@ fn choice(
                     t.parchment
                 }),
             ));
-            if let Some(tip) = &n.tooltip {
-                let damage = craft::damage_details(&tip.chips, compact, false);
-                if !damage.is_empty() {
-                    body.spawn(Node {
-                        width: Val::Percent(100.),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        column_gap: Val::Px(3.),
-                        ..default()
-                    })
-                    .with_children(|line| {
-                        craft::signs(line, t, n, if compact { 13. } else { 14. });
-                        line.spawn((
-                            Text::new(damage),
-                            TextLayout::justify(Justify::Center),
-                            t.body_font_px(if compact { 11. } else { 15. }),
-                            TextColor(t.cyan),
-                        ));
-                    });
-                }
+            if !damage.is_empty() {
+                body.spawn(Node {
+                    width: Val::Percent(100.),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    column_gap: Val::Px(3.),
+                    ..default()
+                })
+                .with_children(|line| {
+                    craft::signs(line, t, n, if compact { 13. } else { 14. });
+                    line.spawn((
+                        Text::new(damage),
+                        TextLayout::justify(Justify::Center),
+                        t.body_font_px(if compact { 11. } else { 15. }),
+                        TextColor(t.cyan),
+                    ));
+                });
             }
             body.spawn((
-                Text::new(n.value.as_deref().unwrap_or("")),
+                Text::new(price),
                 t.body_font_px(if compact { 11. } else { 14. }),
                 TextLayout::justify(Justify::Center),
                 TextColor(t.ash),
