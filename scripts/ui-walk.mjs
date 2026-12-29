@@ -1424,9 +1424,9 @@ if (livePick) {
 }
 if (opt.leader) {
   try {
-    const {walkLeader} = await import('./leader-walk.mjs');
-    const n = await walkLeader({ui, send, evaluate, runStep, synced, W, H, shotDir, log: (m) => console.log('  leader: ' + m)});
-    console.log(`pass The leader's crown and ${n} taken lives (${mobile ? 'phone' : 'desktop'})`);
+    const {walkStorm} = await import('./storm-pictures.mjs');
+    const n = await walkStorm({ui, send, evaluate, runStep, synced, W, H, shotDir, log: (m) => console.log('  leader: ' + m)});
+    console.log(`pass Storm ${n} frames (${mobile ? 'phone' : 'desktop'})`);
     results.push({suite: 'leader', pass: true});
   } catch (error) {
     failed++;
