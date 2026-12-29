@@ -935,7 +935,9 @@ impl PartyRuntime {
                     crate::play::watch_busy()
                 }
                 PartyEvent::Error(PartyErrorCode::CannotWatch) => {
-                    if self.request.take().is_some() {
+                    if let Some((room, nonce, _)) = self.request.take()
+                        && !crate::play::watch_refused(&room, nonce)
+                    {
                         self.push_event(PartyUiEvent::Error(PartyErrorCode::CannotWatch));
                     }
                 }
