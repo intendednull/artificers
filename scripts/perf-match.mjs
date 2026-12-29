@@ -133,6 +133,12 @@ try {
   await select('select.lobby.map', map); await select('select.lobby.play_style', 'Live Trial');
   for (let n; (n = (await game()).lobby) < seats;) { await click('btn.lobby.add_bot'); if ((await game()).lobby === n) throw Error(`no room for player ${n + 1}`); }
   if (style === 'turns') await select('select.lobby.play_style', 'Turn-Based');
+  if (process.env.STORM_WALK === '1') {
+    await click('btn.lobby.toggle_rules');
+    await select('select.lobby.sudden_death', 'Alchemical Storm');
+    await until(`${node('select.lobby.sudden_death')}?.value === 'Alchemical Storm'`, 'Storm');
+    await click('btn.lobby.toggle_rules');
+  }
   const rows = [];
   for (let k = 1; k <= matches; k++) {
     if (k === 1) {
@@ -149,6 +155,10 @@ try {
       await sleep(style === 'live' ? 1500 : 700); st = await game(); if (st.running && st.outcome) break;
       if (!st.running) continue;
       track.push([Math.round(await ev('performance.now()') - start), st.tick, await ev('window.__rec.mem.buffer.byteLength >>> 16')]);
+      if (process.env.STORM_WALK === '1') {
+        track.at(-1).push(st.storm_ticks);
+        if (st.storm_ticks != null && track.at(-2)?.[3] == null) await picture('storm');
+      }
       if (st.live) await playLive(turn++); else await playTurn(st);
       if (k === 1 && ++shot % 25 === 5) await picture(`match-${shot}`);
     }

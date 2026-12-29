@@ -2116,7 +2116,7 @@ impl Sim {
     /// and enqueue their flash blast. A blast with `power == 0` skips terrain carving (damage &
     /// knockback only).
     #[allow(clippy::too_many_arguments)]
-    fn explode(
+    pub(super) fn explode(
         &mut self,
         t: &Tables,
         x: u16,

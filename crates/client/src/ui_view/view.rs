@@ -8877,7 +8877,8 @@ fn readout<'a>(
     let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
     let is_sudden_death_callout = callout
         && (event.to_ascii_lowercase().contains("sudden death")
-            || event.starts_with("Storm ·")
+            || event.starts_with("Next: ")
+            || event == "The sky picks the highest"
             || event == crate::play::FINAL_TIDE_ALERT);
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;

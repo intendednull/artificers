@@ -212,8 +212,9 @@ pub fn packet(t: &Arc<Tables>) -> Value {
         220,
     );
     let blast = |name: &str| t.blasts.iter().find(|b| b.name == name).map(|b| b.damage);
-    let tide = t.calamities.first().map(|c| match *c {
-        sim::tables::CalamityProps::LavaTide { per_tick, .. } => per_tick,
+    let tide = t.calamities.iter().find_map(|c| match *c {
+        sim::tables::CalamityProps::AlchemicalStorm(_) => None,
+        sim::tables::CalamityProps::LavaTide { per_tick, .. } => Some(per_tick),
     });
     json!({
         "health": sim::MatchConfig::duel().hp,

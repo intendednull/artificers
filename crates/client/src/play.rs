@@ -696,6 +696,8 @@ impl RoomSim {
             live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
             tide_fatal: 0,
+            storm_damage: 0,
+            storm_kos: 0,
             credit: credit::LiveCredit::default(),
             last_cast: credit::LastCast::default(),
         };
@@ -1070,6 +1072,8 @@ struct Scorecard {
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     tide_fatal: u16,
+    storm_damage: u32,
+    storm_kos: u16,
     /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
     credit: credit::LiveCredit,
     /// Turns: the seat that a falling piece counts for.
@@ -1104,7 +1108,7 @@ fn tick_callout(
     } else if flags.sudden_death_began {
         Some(match calamity {
             Some(sim::Calamity::LavaTide) => ("SUDDEN DEATH — LAVA TIDE RISING!", 3_000),
-            Some(sim::Calamity::AlchemicalStorm) => ("Storm · Acid rain in 3s", 2_800),
+            Some(sim::Calamity::AlchemicalStorm) => ("Next: acid rain", 2_200),
             _ => ("SUDDEN DEATH!", 3_000),
         })
     } else {
@@ -1199,6 +1203,18 @@ fn apply_match_events(
                     m.artificer_hp[ai] = m.artificer_hp[ai].saturating_sub(amount);
                 }
                 if credited == 0 {
+                    continue;
+                }
+                if cause == sim::DamageCause::Storm {
+                    m.storm_damage = m.storm_damage.saturating_add(u32::from(credited));
+                    if credited == remaining {
+                        m.storm_kos = m.storm_kos.saturating_add(1);
+                        // Turns normally give an unowned KO to the active player.
+                        // Live still awards the five-second assist and any life transfer.
+                        if !m.live {
+                            m.tide_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                        }
+                    }
                     continue;
                 }
                 if m.full_tide && cause == sim::DamageCause::Tide && by.is_none() {
@@ -3157,8 +3173,7 @@ impl Net {
             callout: if catching_up {
                 None
             } else {
-                sim.storm_ticks()
-                    .and_then(crate::scene::forecast)
+                crate::scene::forecast(sim)
                     .map(str::to_owned)
                     .or_else(|| self.callout.clone())
             },
@@ -3212,7 +3227,15 @@ impl Net {
                 !l.is_live()
                     || (l.outcome().is_some() && l.desync().is_none() && l.recording_complete())
             });
-        let highlight = Some(highlight(&rows, &cast_log));
+        let score = &ls.sim().score;
+        let highlight = Some(if score.storm_damage > 0 {
+            format!(
+                "Damage by the Storm · {} · {} KO",
+                score.storm_damage, score.storm_kos
+            )
+        } else {
+            highlight(&rows, &cast_log)
+        });
         Some(PostMatchFacts {
             gave_up: false,
             why,
@@ -3520,6 +3543,7 @@ impl Net {
             "predict": self.bridge_predict(),
         });
         // Beside the macro, which is at its size limit.
+        state["storm_ticks"] = json!(sim.storm_ticks());
         state["map"] = json!([sim.size().0, sim.size().1]);
         state["cast_hint"] = json!(crate::cast_hint::said().map(
             |(text, r)| json!({"text": text, "box": [r.min.x, r.min.y, r.width(), r.height()]})
@@ -10634,6 +10658,8 @@ pub(crate) mod tests {
             live: false,
             full_tide: false,
             tide_fatal: 0,
+            storm_damage: 0,
+            storm_kos: 0,
             credit: credit::LiveCredit::default(),
             last_cast: credit::LastCast::default(),
         }

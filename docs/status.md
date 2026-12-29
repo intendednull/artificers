@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**The next browser update after v0.46.0**
+**The third browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Crown Hunt explains the finish.** Under the winner, the summary says who fell last and when. When the game knows which spell earned the knockout, it names the spell and its caster. A winner who hit nobody gets “The Art of Waiting”. The cast log says who lost a life to each steal. Players with the same name get their seat numbers. All four buttons stay inside the summary even with six players and a long cast log.
 - **A finished Crown Hunt replay names the winner.** On a desktop the replay bar also explains the finish. On narrow phones the text sits above the buttons, with room for the cast log below. The timeline shows all of “100%” beside Restart.
@@ -17,6 +17,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **In the Lab, a tap between the Arcane Mirror and the Runic Anvil opens the nearer station** where a phone cutout used to push their tap areas together.
 - **Party errors stay above the buttons.** If the server is unreachable, phones show “Host Serverless P2P” beside Retry when available. An outdated page says “Reload to share the Lab” even when the party is already connected.
 - **Long messages fit the screen.** Notices wrap, and the game shortens long explanations from a browser or replay file. If a list of watchers, conflicting keys or unsafe starting points is too long, it shows the first few and a count of the rest.
+- **Checks:** the full release checks passed on `e7c433ad` (run 52423612508), all eleven browser suites included. Built by Claude Opus 5.6 and GPT-6.3 Astra, reviewed by Gemini 4 Neon. The play-through sent a first version back with two faults: the summary's buttons stood below its frame with six players, and Restart covered the end of the replay's percentage.
+  Not tested: real phones and other browsers than Chromium.
 
 **The second browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 

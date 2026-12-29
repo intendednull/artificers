@@ -53,7 +53,7 @@ pub(super) struct TurnState {
     pub sudden_death: bool,
     /// Rows of lava tide risen so far.
     pub tide: u16,
-    /// Last tide round, or elapsed ticks for the mutually exclusive Storm.
+    /// Last round the tide rose in.
     pub tide_round: u16,
     /// Distinct teams at match start.
     pub teams_at_start: u8,
@@ -486,7 +486,9 @@ impl Sim {
         }
         self.resolve_deaths(out);
         self.clear_removed_seats();
-        self.sudden_death(out);
+        if self.state.config.sudden_death.calamity != Some(Calamity::AlchemicalStorm) {
+            self.sudden_death(out);
+        }
         if self.win_check(out) {
             return;
         }
@@ -501,6 +503,9 @@ impl Sim {
         }
         self.state.turn.turn = self.state.turn.turn.wrapping_add(1);
         self.begin_turn(next, out);
+        if new_round {
+            self.warn_turn_storm(out);
+        }
     }
 
     fn next_seat(&self) -> Option<u8> {
@@ -1021,6 +1026,8 @@ impl Sim {
         if !core::mem::take(&mut t.announce) {
             return;
         }
+        self.warn_turn_storm(out);
+        let t = &self.state.turn;
         out.push(SimEvent::WindChanged {
             wind: self.state.wind,
         });

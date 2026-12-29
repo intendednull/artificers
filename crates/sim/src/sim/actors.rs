@@ -1322,6 +1322,8 @@ impl Sim {
                             kind: cd.kind,
                             cause: if tide {
                                 DamageCause::Tide
+                            } else if c.flags.contains(crate::CellFlags::STORM) {
+                                DamageCause::Storm
                             } else {
                                 DamageCause::Contact { mat: m }
                             },

@@ -60,17 +60,19 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await mouse(host, 'mouseReleased', x, y);
     await until('Live Trial selected', async () => (await views(players)).every(s =>
       s.nodes['select.lobby.play_style']?.value === liveMode));
-    if (late) {
+    const weather = process.env.STORM_WALK === '1';
+    if (late || weather) {
+      const choice = late ? 'Off' : 'Alchemical Storm';
       await hit(host, 'btn.lobby.toggle_rules');
       await hit(host, 'select.lobby.sudden_death');
-      const off = await until('Off', () => host.eval(
-        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label==='Off')?.rect"));
+      const off = await until(choice, () => host.eval(
+        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label===" + JSON.stringify(choice) + ")?.rect"));
       const x = off.x + off.w / 2, y = off.y + off.h / 2;
       await mouse(host, 'mouseMoved', x, y);
       await frames(host);
       await mouse(host, 'mousePressed', x, y);
       await mouse(host, 'mouseReleased', x, y);
-      await until('Off selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === 'Off');
+      await until(choice + ' selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === choice);
       await hit(host, 'btn.lobby.toggle_rules');
     }
   }
@@ -125,6 +127,10 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await until('delayed live cast', async () => (await spectator.game()).cast_seq > before);
     requireState(Date.now() - fired >= 5000, 'Live cast appeared early');
     await shot(spectator, 'watch-live-cast');
+    if (process.env.STORM_WALK === '1') {
+      await until('watcher sees acid rain', async () => (await spectator.game()).storm_ticks >= 185, 105000);
+      await shot(spectator, 'watch-storm');
+    }
     await reloadViewer('watch-live-reload');
     const {reloadPlayer} = await import('./live-reload-e2e.mjs');
     await reloadPlayer({host, guest, mobile, phase, until, requireState, reload, chargedShot, frames, inspect, shot});
