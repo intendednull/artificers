@@ -329,6 +329,33 @@ fn build_steps(players: u8, live: bool) -> Vec<Step> {
         facts: f9,
     };
 
+    // 10. Local player comes back after knockout (respawned with full HP, dock restored)
+    let mut f10 = f0.clone();
+    if let Some(l) = &mut f10.live {
+        l.lives = 2;
+        l.down_ticks = None;
+    }
+    if live {
+        f10.artificers[0].lives = Some(2);
+    }
+    let s10 = Step {
+        name: "respawn after knockout",
+        expect_in_place: false,
+        select: Some(CastSelection::Spell(1)),
+        facts: f10.clone(),
+    };
+
+    // 11. In-place cooldown + selection + stain update after coming back from knockout
+    let mut f11 = f10;
+    f11.spell_cooldowns = [12, 0, 0, 0, 0, 0, 0];
+    f11.artificers[0].stain = Some((Burning, 65));
+    let s11 = Step {
+        name: "in-place update after respawn",
+        expect_in_place: true,
+        select: Some(CastSelection::Spell(3)),
+        facts: f11,
+    };
+
     vec![
         Step {
             name: "initial",
@@ -345,6 +372,8 @@ fn build_steps(players: u8, live: bool) -> Vec<Step> {
         s7,
         s8,
         s9,
+        s10,
+        s11,
     ]
 }
 
@@ -402,6 +431,18 @@ fn hud_in_place_updates_match_full_rebuild() {
             true,
         ),
         (
+            "phone 568x320 cutouts 6p live",
+            Vec2::new(568., 320.),
+            SafeAreaInsets {
+                left: 59.,
+                right: 59.,
+                ..default()
+            },
+            LayoutMode::CompactTouch,
+            6u8,
+            true,
+        ),
+        (
             "phone 844x390 2p turns",
             Vec2::new(844., 390.),
             SafeAreaInsets::default(),
@@ -411,6 +452,14 @@ fn hud_in_place_updates_match_full_rebuild() {
         ),
     ];
 
+    fn find_qa<'a>(node: &'a NodeSnap, want: &QaId) -> Option<&'a NodeSnap> {
+        if node.qa.as_ref() == Some(want) {
+            return Some(node);
+        }
+        node.children.iter().find_map(|c| find_qa(c, want))
+    }
+
+    let spell0_id = ids::BTN_HUD_SPELL.at(0).unwrap();
     for (label, size, safe, layout, players, live) in configs {
         let steps = build_steps(players, live);
         core::with(|c| *c = make_match_core(layout, safe));
@@ -431,7 +480,30 @@ fn hud_in_place_updates_match_full_rebuild() {
                 );
             }
             prev_root = Some(root);
-            in_place_snaps.push(dump_tree(&mut app));
+            let tree = dump_tree(&mut app);
+            // At 568x320 with 59 px cutouts, "12s" triggers `look.bare`, hiding the socket.
+            if label == "phone 568x320 cutouts 6p live" {
+                if step.name == "cooldown start" || step.name == "in-place update after respawn" {
+                    let slot0 = find_qa(&tree, &spell0_id).expect("spell 0 present");
+                    let socket = &slot0.children[0].children[0];
+                    assert_eq!(
+                        (socket.display, socket.vis),
+                        (Display::None, Visibility::Hidden),
+                        "{label} step {:?}: socket must be hidden under bare 12s layout",
+                        step.name
+                    );
+                } else if step.name == "cooldown end + stains cleared" {
+                    let slot0 = find_qa(&tree, &spell0_id).expect("spell 0 present");
+                    let socket = &slot0.children[0].children[0];
+                    assert_eq!(
+                        (socket.display, socket.vis),
+                        (Display::Flex, Visibility::Inherited),
+                        "{label} step {:?}: socket must reappear when cooldown ends",
+                        step.name
+                    );
+                }
+            }
+            in_place_snaps.push(tree);
         }
 
         // Pass 2: same sequence with forced full rebuild at every step (same App so AssetIds match).

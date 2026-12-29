@@ -437,7 +437,11 @@ mod web {
     }
 
     fn apply_env(insets: &mut SafeAreaInsets, has_ui: bool) {
-        let Ok(env) = serde_json::from_str::<Value>(&shell_env_json()) else {
+        let raw = shell_env_json();
+        if raw.is_empty() {
+            return;
+        }
+        let Ok(env) = serde_json::from_str::<Value>(&raw) else {
             return;
         };
         let sa = &env["safe_area"];

@@ -17,7 +17,10 @@ let computedLayout = 'desktop';
 let coarseMq = null;
 let safeProbe = null;
 let safeArea = { top: 0, right: 0, bottom: 0, left: 0 };
-let envDirty = true;
+const ENV_RECHECK_MS = 250;
+let envCheckSoon = true;
+let lastMeasureMs = -Infinity;
+let lastEnv = null;
 let kbOpen = false;
 
 function effectiveSafeArea() {
@@ -399,7 +402,6 @@ function wrapBridge() {
       const val = x.safe_area;
       if (val === null) {
         safeAreaOverride = null;
-        measureSafeArea();
       } else if (val && typeof val === 'object') {
         safeAreaOverride = {
           top: clampInset(val.top ?? 0),
@@ -408,7 +410,7 @@ function wrapBridge() {
           left: clampInset(val.left ?? 0),
         };
       }
-      envDirty = true;
+      envCheckSoon = true;
       const next = { ...x, safe_area: effectiveSafeArea() };
       return origCmd(next);
     }
@@ -419,7 +421,7 @@ function wrapBridge() {
       }
       layoutOverride = val;
       computedLayout = detectLayoutNow();
-      envDirty = true;
+      envCheckSoon = true;
       if (onLayoutCmd) onLayoutCmd(computedLayout);
       const rest = { ...x };
       delete rest.layout;
@@ -439,7 +441,7 @@ function wrapBridge() {
       } else {
         computedLayout = detectLayoutNow();
       }
-      envDirty = true;
+      envCheckSoon = true;
       if (onLayoutCmd) onLayoutCmd(computedLayout);
     }
     return out;
@@ -479,25 +481,28 @@ export function shell_init(globalName, layoutCb) {
   bridgeGlobal = globalName || '__artificers_ui';
   onLayoutCmd = layoutCb;
   layoutOverride = parseQueryLayout();
-  measureSafeArea();
   computedLayout = detectLayoutNow();
-  envDirty = true;
+  envCheckSoon = true;
+  lastMeasureMs = -Infinity;
+  lastEnv = null;
 
-  const onEnvChange = () => {
-    measureSafeArea();
+  const markEnvSoon = () => {
     positionKbBar();
-    envDirty = true;
+    envCheckSoon = true;
   };
-  window.addEventListener('resize', onEnvChange);
-  window.addEventListener('orientationchange', onEnvChange);
+  window.addEventListener('resize', markEnvSoon);
+  window.addEventListener('orientationchange', markEnvSoon);
+  window.addEventListener('pageshow', markEnvSoon);
+  document.addEventListener('fullscreenchange', markEnvSoon);
+  document.addEventListener('webkitfullscreenchange', markEnvSoon);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', onEnvChange);
+    window.visualViewport.addEventListener('resize', markEnvSoon);
     window.visualViewport.addEventListener('scroll', positionKbBar);
   }
   if (typeof window.matchMedia === 'function') {
     coarseMq = window.matchMedia('(pointer: coarse)');
     if (typeof coarseMq.addEventListener === 'function') {
-      coarseMq.addEventListener('change', onEnvChange);
+      coarseMq.addEventListener('change', markEnvSoon);
     }
   }
 
@@ -532,13 +537,13 @@ export function shell_init(globalName, layoutCb) {
   });
 
   // Release held touch controls and cancel slingshot when tab blurs or hides (§7.1).
-  // Re-measure safe area / viewport when the tab returns to visible.
+  // Mark env for re-check when the tab returns to visible.
   window.addEventListener('blur', () => pushEvent({ kind: 'window_blur' }));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
       pushEvent({ kind: 'window_blur' });
     } else {
-      onEnvChange();
+      markEnvSoon();
     }
   });
 
@@ -551,24 +556,37 @@ export function shell_try_wrap_bridge() {
 }
 
 export function shell_env_dirty() {
-  if (!safeProbe && document.body) {
-    measureSafeArea();
-    envDirty = true;
-  }
-  return envDirty;
+  return envCheckSoon || performance.now() - lastMeasureMs >= ENV_RECHECK_MS;
 }
 
 export function shell_env_json() {
-  if (!safeProbe && document.body) {
-    measureSafeArea();
-  }
-  envDirty = false;
-  return JSON.stringify({
+  envCheckSoon = false;
+  lastMeasureMs = performance.now();
+  measureSafeArea();
+  const sa = effectiveSafeArea();
+  const next = {
     coarse: isCoarsePointer(),
     vw: window.innerWidth || 0,
     vh: window.innerHeight || 0,
     layout_override: layoutOverride,
-    safe_area: effectiveSafeArea(),
+    safe_area: sa,
+  };
+  if (
+    lastEnv !== null &&
+    lastEnv.coarse === next.coarse &&
+    lastEnv.vw === next.vw &&
+    lastEnv.vh === next.vh &&
+    lastEnv.layout_override === next.layout_override &&
+    lastEnv.safe_area.top === sa.top &&
+    lastEnv.safe_area.right === sa.right &&
+    lastEnv.safe_area.bottom === sa.bottom &&
+    lastEnv.safe_area.left === sa.left
+  ) {
+    return '';
+  }
+  lastEnv = next;
+  return JSON.stringify({
+    ...next,
     kb_open: kbOpen,
   });
 }
