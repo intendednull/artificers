@@ -366,10 +366,10 @@ struct Synced {
     measure_dirty: bool,
     /// Visible portion of a stack of phone notices, in physical pixels.
     notice_clip: Option<Rect>,
-    /// Desktop Runic Anvil notice column/queue placement state.
-    forge_notices: notices::ForgeNotices,
-    /// Forge notice placement that the currently built UI tree reflects.
-    forge_built: notices::ForgeNoticeView,
+    /// Desktop Runic Anvil notice column selection and last built column.
+    forge_col: notices::ForgeColumn,
+    forge_built: notices::ForgeColumn,
+    forge_sig: Option<notices::ForgeSig>,
     /// Last `(viewport_size_rounded, scale_factor_bits)` processed by `measure()`.
     last_measure_win: (IVec2, u32),
 }
@@ -715,23 +715,20 @@ fn sync(
             && snap.active_screen.as_str() == "screen.spellcraft"
             && snap.open_modals.is_empty()
             && !snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
-        let toast_order = model.toast_order();
-        let forge_notice = synced.forge_notices.sync(
+        let forge_col = notices::sync_forge_column(
+            &mut synced.forge_col,
+            &mut synced.forge_sig,
             in_desktop_forge,
             &snap,
-            &toast_order,
             win_size,
             scale.0,
-            c.manual_clock,
-            c.manual_elapsed_ms,
-            time.delta_secs(),
         );
         // Gate `view::structure_key` (~4 KB String alloc) behind `Arc::ptr_eq` + cheap field checks.
         if snap_same
             && !new_image
             && !roots.is_empty()
             && !synced.key.is_empty()
-            && synced.forge_built == forge_notice
+            && synced.forge_built == forge_col
             && synced.key_inputs.as_ref().is_some_and(|ki| {
                 ki.matches(
                     &snap,
@@ -825,12 +822,7 @@ fn sync(
         }
         if in_desktop_forge {
             use std::fmt::Write;
-            let _ = write!(
-                key,
-                "|fn:{:?}:{}",
-                forge_notice.slot,
-                forge_notice.only.as_ref().map_or("", QaId::as_str)
-            );
+            let _ = write!(key, "|fc:{forge_col:?}");
         }
         if key == synced.key && !new_image && !roots.is_empty() {
             for mut image in &mut blueprints {
@@ -953,7 +945,7 @@ fn sync(
             party: party_view,
             match_over,
             sudden_death,
-            forge_notice: forge_notice.clone(),
+            forge_col,
         };
         let mut snap_owned;
         let snap_view: &ui::UiSnapshot = if let Some((id, label, value)) = &testbox_override {
@@ -977,7 +969,7 @@ fn sync(
         synced.snap = Some(std::sync::Arc::clone(&snap));
         synced.behind = behind;
         synced.testbox = testbox_key;
-        synced.forge_built = forge_notice;
+        synced.forge_built = forge_col;
         synced.measure_dirty = true;
         if anchored {
             synced

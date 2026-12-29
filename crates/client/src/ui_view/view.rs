@@ -211,7 +211,7 @@ pub struct BuildCtx<'a> {
     pub match_over: bool,
     /// True while Sudden Death is active in the current match.
     pub sudden_death: bool,
-    pub(super) forge_notice: super::notices::ForgeNoticeView,
+    pub(super) forge_col: super::notices::ForgeColumn,
 }
 
 /// True only during an active timed `Action` countdown with ≤ 5 s left (never on `Unlimited`,
@@ -1088,15 +1088,9 @@ pub fn build(
                             tr.width = Val::Auto;
                         }
                     } else if in_desktop_forge {
-                        // Fit the notice into the chosen desktop column (`BelowTestbox` right
-                        // column, or `BelowBooks` left column when space below the preview is
-                        // tight) so `notices::place` never covers cards, prices, or the preview.
-                        let left_col = matches!(
-                            ctx.forge_notice.slot,
-                            super::notices::ForgeSlot::BelowBooks
-                                | super::notices::ForgeSlot::NewestOnly { left_col: true }
-                        );
-                        if left_col {
+                        // Fit the notice into the chosen desktop column (below `testbox`, or
+                        // below `books` when space under the preview is tight).
+                        if ctx.forge_col.is_left() {
                             tr.left = Val::Percent(1.5);
                             tr.width = Val::Percent(15.0);
                         } else {
@@ -1114,16 +1108,10 @@ pub fn build(
                                 && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
                         });
                     } else if in_desktop_forge {
-                        group.insert(super::notices::Stack::Forge(ctx.forge_notice.slot));
+                        group.insert(super::notices::Stack::Forge(ctx.forge_col));
                     }
                     group.with_children(|r| {
                         for (id, n) in toasts {
-                            if in_desktop_forge
-                                && let Some(only) = &ctx.forge_notice.only
-                                && id != only
-                            {
-                                continue;
-                            }
                             widget(r, ctx, id, n, Some(Layer(4)));
                         }
                     });

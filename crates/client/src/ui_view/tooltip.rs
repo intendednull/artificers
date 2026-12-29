@@ -628,13 +628,23 @@ pub fn update(
         });
     } else if compact
         && let Some(active) = &mut st.mobile_active
+        && let Some(a) = mobile_anchor_now
         && computed.size.x > 1.0
         && computed.size.y > 1.0
     {
-        // Only when the laid-out strip would leave the safe area, shorten the summary with "..."
-        // measured after wrapping and mono_ascii replacement. Chips and keywords stay complete.
-        let max_strip_h =
-            (ui_vp.y - safe_area.top - safe_area.bottom - 2.0 * EDGE_MARGIN).max(40.0);
+        // Limit the strip to the free space on its side of the held element (keeping a small gap)
+        // by shortening only the summary with "..." after wrapping and mono_ascii replacement.
+        // Deliberate: if chips and keyword lines alone need more than that, they stay complete
+        // and may cover the held element rather than be cut off.
+        let safe_h = (ui_vp.y - safe_area.top - safe_area.bottom - 2.0 * EDGE_MARGIN).max(40.0);
+        let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+        let side_h = if a.at_top {
+            anchor_ui.min.y - ANCHOR_GAP - a.edge_inset
+        } else {
+            (ui_vp.y - a.edge_inset) - (anchor_ui.max.y + ANCHOR_GAP)
+        }
+        .max(40.0);
+        let max_strip_h = safe_h.min(side_h);
         let measured_h = computed.size.y * computed.inverse_scale_factor;
         if measured_h > max_strip_h + 0.5
             && let Ok((mut summary_text, block, summary_node)) = summary_q.single_mut()
@@ -642,7 +652,7 @@ pub fn update(
             && summary_node.size.y > 1.0
         {
             let total_lines = wrapped_line_count(block);
-            if total_lines > 0 {
+            if total_lines > 1 {
                 let summary_h = summary_node.size.y * summary_node.inverse_scale_factor;
                 let line_h = (summary_h / total_lines as f32).max(1.0);
                 let drop_lines = ((measured_h - max_strip_h) / line_h).ceil().max(1.0) as usize;
@@ -779,10 +789,8 @@ fn shorten_wrapped_summary(
         .min(text.len());
     let mut used_w: f32 = clusters.iter().map(|(_, adv)| *adv).sum();
     let mut cut = line_end;
-    let shrinking_same_line = keep_lines >= total_lines;
-    for (dropped, (range, adv)) in clusters.iter().rev().enumerate() {
-        let fits = used_w + ellipsis_w <= avail_w + 0.5;
-        if fits && (!shrinking_same_line || dropped >= 4) {
+    for (range, adv) in clusters.iter().rev() {
+        if used_w + ellipsis_w <= avail_w + 0.5 {
             break;
         }
         used_w = (used_w - *adv).max(0.0);
@@ -807,17 +815,7 @@ fn shorten_wrapped_summary(
         head = head[..line_start + space].trim_end();
     }
     let candidate = format!("{head}...");
-    if candidate == text || (candidate.len() >= text.len() && shrinking_same_line) {
-        let stripped = text.trim_end_matches("...").trim_end();
-        let chars: Vec<char> = stripped.chars().collect();
-        if chars.len() <= 1 {
-            return None;
-        }
-        let next_len = chars.len().saturating_sub(4).max(1);
-        let shorter: String = chars[..next_len].iter().collect();
-        return Some(format!("{}...", shorter.trim_end()));
-    }
-    Some(candidate)
+    (candidate != text).then_some(candidate)
 }
 
 /// How long a phone shows an explanation that a hold has opened.
