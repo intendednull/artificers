@@ -1832,7 +1832,7 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
     // Protocol 8 carries display labels and level capacity in the room handoff.
-    assert_eq!(PROTO_VERSION, 11);
+    assert_eq!(PROTO_VERSION, 12);
     assert_eq!(HANDOFF_VERSION, 2);
 
     let mut net = Net::new(19);
@@ -2039,7 +2039,7 @@ fn a_room_with_walking_dummies_requires_protocol_ten() {
 fn a_peer_from_before_act_respawn_is_refused_at_hello() {
     // PROTO 7 appended `Act::Respawn` (Live Trial pick-anywhere respawn). A PROTO 6 peer cannot
     // decode it, so the room refuses that peer before it joins.
-    assert_eq!(PROTO_VERSION, 11);
+    assert_eq!(PROTO_VERSION, 12);
     let mut room = new_room();
     let mut old = hello("Old", Role::Player, None, None);
     if let ClientMsg::Hello { proto, .. } = &mut old {

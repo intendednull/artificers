@@ -1032,25 +1032,7 @@ mod tests {
                 sim.state.turn.tide = sim.state.h;
                 assert!(sim.full_lava_tide());
             } else {
-                use crate::tables::{CalamityProps, StormProps};
-                let mat = crate::MatId(1);
-                Arc::make_mut(&mut sim.tables)
-                    .calamities
-                    .push(CalamityProps::AlchemicalStorm(StormProps {
-                        acid: mat,
-                        oil: mat,
-                        ember: mat,
-                        current: mat,
-                        fire: mat,
-                        meteor: 0,
-                        live_seconds: [60; 3],
-                        crown_seconds: [42; 3],
-                        bolt_radius: 14,
-                        bolt_damage: 42,
-                        rain_period: 9,
-                        meteor_power: 150,
-                        lethal_hits: 3,
-                    }));
+                super::super::storm::test_barrage(&mut sim);
                 sim.state.tick = sim.live_warning_tick() + 1 + u32::from(Sim::STORM_HEAT);
                 assert_eq!(sim.storm_ticks(), Some(Sim::STORM_HEAT));
                 sim.state.tick += u32::from(u16::MAX);

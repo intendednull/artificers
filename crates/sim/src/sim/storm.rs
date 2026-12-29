@@ -335,3 +335,28 @@ impl Sim {
         );
     }
 }
+
+#[cfg(test)]
+pub(super) fn test_barrage(sim: &mut Sim) {
+    sim.state.config.sudden_death.calamity = Some(Calamity::AlchemicalStorm);
+    sim.state.turn.sudden_death = true;
+    use crate::tables::{CalamityProps, StormProps};
+    let mat = crate::MatId(1);
+    std::sync::Arc::make_mut(&mut sim.tables)
+        .calamities
+        .push(CalamityProps::AlchemicalStorm(StormProps {
+            acid: mat,
+            oil: mat,
+            ember: mat,
+            current: mat,
+            fire: mat,
+            meteor: 0,
+            live_seconds: [60; 3],
+            crown_seconds: [42; 3],
+            bolt_radius: 14,
+            bolt_damage: 42,
+            rain_period: 9,
+            meteor_power: 150,
+            lethal_hits: 3,
+        }));
+}

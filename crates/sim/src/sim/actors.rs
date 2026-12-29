@@ -1535,6 +1535,38 @@ mod tests {
     }
 
     #[test]
+    fn storm_follows_the_highest_keg_flight_even_after_restore() {
+        let mut sim = chain_scene();
+        super::super::storm::test_barrage(&mut sim);
+        sim.state.tick = sim.live_warning_tick() + 1 + u32::from(Sim::STORM_HEAT) + 54;
+        let mut out = Vec::new();
+        detonate(&mut sim, 0, true, &mut out);
+        for _ in 0..5 {
+            sim.tick_multi(&[TickInput::default(); 2], &mut out);
+        }
+        let flyer = sim.state.artificers[0];
+        assert!(flyer.keg > 0 && !flyer.grounded && flyer.vy < 0);
+        assert_eq!(sim.storm_target(), Some(flyer.centre()));
+        let mut copy = Sim::restore(sim.tables.clone(), &sim.snapshot()).unwrap();
+        out.clear();
+        let mut again = Vec::new();
+        sim.tick_multi(&[TickInput::default(); 2], &mut out);
+        copy.tick_multi(&[TickInput::default(); 2], &mut again);
+        assert_eq!(out, again);
+        assert_eq!(sim.state_hash(), copy.state_hash());
+        assert!(out.iter().any(|e| matches!(
+            e,
+            SimEvent::Damage {
+                artificer: crate::ArtificerId(0),
+                kind: DamageKind::Burn,
+                cause: DamageCause::Storm,
+                by: None,
+                ..
+            }
+        )));
+    }
+
+    #[test]
     fn a_second_keg_redirects_a_player_without_another_hit_even_after_restore() {
         let mut sim = chain_scene();
         let mut out = Vec::new();

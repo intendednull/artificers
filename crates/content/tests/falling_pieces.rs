@@ -758,3 +758,42 @@ fn a_falling_lamp_does_not_hold_the_bell() {
         }
     }
 }
+
+#[test]
+fn storm_does_not_take_credit_for_a_falling_brazier() {
+    let mut setup = init(&level(FIRE));
+    setup.config.mode = MatchMode::Live;
+    setup.config.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
+    setup.level.spawns[0] = (82, 172);
+    let mut s = Sim::new(tables(), &setup).unwrap();
+    for x in 70..94 {
+        s.paint_cell(x, 173, MatId(2));
+    }
+    let mut events = vec![];
+    let idle = [TickInput::default(); 2];
+    for _ in 0..s.live_sudden_death_in().unwrap() + 1 + u32::from(Sim::STORM_WARNING) {
+        events.clear();
+        s.tick_multi(&idle, &mut events);
+    }
+    assert_eq!(s.storm_ticks(), Some(Sim::STORM_WARNING));
+    cut(&mut s, 68, 88, 2, 1);
+    cut(&mut s, 92, 86, 2, 1);
+    for _ in 0..60 {
+        events.clear();
+        s.tick_multi(&idle, &mut events);
+        if events.iter().any(|e| {
+            matches!(
+                e,
+                SimEvent::Damage {
+                    artificer: sim::ArtificerId(0),
+                    cause: sim::DamageCause::Crush,
+                    by: None,
+                    ..
+                }
+            )
+        }) {
+            return;
+        }
+    }
+    panic!("the suspended load must still crush its target in the rain");
+}

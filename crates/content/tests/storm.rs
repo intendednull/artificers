@@ -130,3 +130,51 @@ fn storm_content_rejects_an_unbounded_or_missing_rule() {
     *rain_period = 0;
     assert!(content::compile(&set).is_err());
 }
+
+#[test]
+fn storm_bolt_in_oil_sets_off_a_powder_chain() {
+    use sim::{SimEvent, StormCue};
+    let tables =
+        Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap());
+    let mut init = MatchInit::duel(4, &tables);
+    init.config.mode = MatchMode::Live;
+    init.config.hp = 5000;
+    init.config.sudden_death.calamity = Some(Calamity::AlchemicalStorm);
+    let mut sim = Sim::new(tables.clone(), &init).unwrap();
+    let mut events = Vec::new();
+    let idle = [TickInput::default(); 2];
+    let strike = Sim::STORM_WARNING + Sim::STORM_BAND + 90;
+    for _ in 0..sim.live_sudden_death_in().unwrap() + 1 + u32::from(strike) {
+        events.clear();
+        sim.tick_multi(&idle, &mut events);
+    }
+    assert_eq!(sim.storm_ticks(), Some(strike));
+    let (w, h) = sim.size();
+    let x = sim.storm_lane(4);
+    let p = sim.storm_props().unwrap();
+    assert!(sim.cells().iter().any(|c| c.mat == p.oil));
+    // An uninterrupted shot at a packed horizontal fuse below the rain.
+    for i in x.saturating_sub(24)..=x.saturating_add(24).min(w - 1) {
+        for y in 0..h - 1 {
+            sim.paint_cell(i, y, if y >= h - 8 { MatId(10) } else { MatId::AIR });
+        }
+    }
+    events.clear();
+    sim.tick_multi(&idle, &mut events);
+    assert_eq!(sim.stats().storm_cue, Some(StormCue::Lightning));
+    let mut copy = Sim::restore(tables, &sim.snapshot()).unwrap();
+    let mut count = 0;
+    for _ in 0..60 {
+        let mut replay = vec![];
+        events.clear();
+        sim.tick_multi(&idle, &mut events);
+        copy.tick_multi(&idle, &mut replay);
+        assert_eq!(events, replay);
+        count += events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+            .count();
+    }
+    assert!(count >= 2, "only {count} powder blasts");
+    assert_eq!(sim.state_hash(), copy.state_hash());
+}
