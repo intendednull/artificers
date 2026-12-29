@@ -44,6 +44,10 @@ impl AnvilTextures {
         self.presets.get(index)?.as_ref()
     }
 
+    pub fn selected_slot(&self) -> usize {
+        self.selected
+    }
+
     pub fn selected_item(&self) -> Option<&Handle<Image>> {
         self.item(self.selected)
     }

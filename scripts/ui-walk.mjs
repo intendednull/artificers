@@ -3846,6 +3846,7 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       await runStep({do:'tick',ms:2300});
     };
     await reset();
+    await send('Browser.grantPermissions',{origin:await evaluate('location.origin'),permissions:['clipboardReadWrite','clipboardSanitizedWrite']});
     const steps=JSON.parse(await readFile('tests/ui/mobile/suite_z_touch_anvil.json','utf8')).steps;
     let startGrid;
     let started=false;
@@ -3870,6 +3871,14 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       }
       console.log('step',JSON.stringify(step));
       await runStep(step);
+      if (step.id==='btn.import.paste') {
+        for(let t=0;t<20;t++){
+          if((await node('input.import.code')).value===(await ui('view')).clipboard)break;
+          await synced();
+        }
+        if((await node('input.import.code')).value!==(await ui('view')).clipboard)throw Error('did not paste the exported art');
+        await shoot('pasted');
+      }
       if(!step.do) continue;
       const {nodes}=await ui('snapshot');
       const b=nodes['canvas.anvil.grid']?.bounds;
@@ -3895,6 +3904,22 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await tap('station.hub.crafting');
     await tap('btn.craft.paint_item');
     await shoot('saved');
+    await tap('btn.anvil.clear');
+    const pen=nextTouchId++;
+    for(let y=0;y<=15;y++) {
+      const pt = await canvasPoint('canvas.anvil.grid',0,y);
+      await touchDispatch(y===0?'touchStart':'touchMove',[{id:pen,...pt}]);
+      await synced();
+      const n=await node('canvas.anvil.grid');
+      if (JSON.stringify(n.bounds)!==startGrid)throw Error('surface moved while drawing');
+      if(!n.value.startsWith((y+1)+'/'))throw Error('missed a live pixel '+y+' '+n.value);
+    }
+    await touchDispatch('touchEnd',[{id:pen,...await canvasPoint('canvas.anvil.grid',0,15)}]);
+    await synced();
+    await shoot('edge');
+    await tap('btn.anvil.undo');
+    await runStep({expect:{node:'badge.anvil.validator',value_contains:'fail: 0/16'}});
+    if (await evaluate('scrollX!==0 || document.documentElement.scrollWidth>innerWidth')) throw Error('page overflows');
     console.log('pass Phone Anvil');
     results.push({suite: 'books', pass: true});
   } catch (e) {

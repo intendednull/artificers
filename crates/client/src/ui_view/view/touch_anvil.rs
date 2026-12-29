@@ -83,6 +83,8 @@ fn validator(col: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, 
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             height: Val::Px(if inline { 16. } else { 44. }),
+            padding: UiRect::horizontal(Val::Px(if inline { 4. } else { 0. })),
+            flex_shrink: 0.,
             border: UiRect::all(Val::Px(1.)),
             ..default()
         },
@@ -96,12 +98,14 @@ fn validator(col: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, 
                 QaTag(err),
                 LAYER_MODAL,
                 Text::new("Paint at least 16 px"),
+                TextLayout::no_wrap(),
                 t.body_font_px(if inline { 11. } else { 12. }),
                 TextColor(t.parchment),
             ));
         } else {
             v.spawn((
                 Text::new(n.label.clone()),
+                TextLayout::no_wrap(),
                 t.body_font_px(if inline { 11. } else { 12. }),
                 TextColor(t.ash),
                 Bind {
@@ -112,6 +116,7 @@ fn validator(col: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, 
         }
         v.spawn((
             Text::new(value_text(&id, n)),
+            TextLayout::no_wrap(),
             t.body_font_px(if inline { 11. } else { 13. }),
             TextColor(accent),
             Bind {
@@ -271,21 +276,35 @@ struct Painter {
     header: f32,
     body: f32,
     side: f32,
+    preview: f32,
+    inset: f32,
     gap: f32,
 }
 
 impl Painter {
     fn new(area: Vec2) -> Self {
-        // At 450px between cutouts, 10 targets of 44px leave exactly
-        // 2px for the gutter, 6 for padding and borders and 2 outside.
-        let gap = if area.y < 320. || area.x < 500. {
+        // At 440px between cutouts the four tools and six inks take
+        // every pixel. Add a frame and spacing as soon as they fit.
+        let gap = if area.x < 450. {
+            0.
+        } else if area.y < 320. || area.x < 500. {
             2.
         } else {
             4.
         };
-        let width = (area.x - if area.x < 480. { 2. } else { 10. }).min(800.);
-        let inner = width - 6. - gap;
-        let right = (inner * 0.54).max(284.).min(inner - 176.);
+        let inset = if area.x < 450. { 0. } else { 3. };
+        let width = (area.x
+            - if area.x < 450. {
+                0.
+            } else if area.x < 480. {
+                2.
+            } else {
+                10.
+            })
+        .min(800.);
+        let inner = width - 2. * inset - gap;
+        // Keep each swatch at 44px and spend the spare width on the grid.
+        let right = (inner * 0.5).clamp(274., 340.).min(inner - 176.);
         let left = inner - right;
         let header = if area.y < 320. {
             16.
@@ -294,9 +313,17 @@ impl Painter {
         } else {
             32.
         };
-        let body = (area.y - 6. - 44. - header - 2. * gap - 1.).clamp(228., 330.);
-        // A 4px frame on each edge and a single fixed row of tools.
-        let side = ((body - 44. - gap).min(left) - 8.) / 16.;
+        let body = (area.y - 2. * inset - 44. - header - 2. * gap - 1.).clamp(228., 330.);
+        // Keep the three live previews beside the grid. Leave the grid
+        // at least 160px wherever that fits with the smallest preview tray.
+        let preview = if left >= 236. {
+            64.
+        } else if left >= 220. {
+            48.
+        } else {
+            32.
+        };
+        let side = ((body - 44. - gap).min(left - preview - gap) - 8.) / 16.;
         Self {
             width,
             left,
@@ -304,6 +331,8 @@ impl Painter {
             header,
             body,
             side: side.floor() * 16.,
+            preview,
+            inset,
             gap,
         }
     }
@@ -320,8 +349,7 @@ fn phone(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, pa
                 width: Val::Px(pane.width),
                 flex_direction: FlexDirection::Column,
                 row_gap: gap,
-                padding: UiRect::all(Val::Px(2.)),
-                border: UiRect::all(Val::Px(1.)),
+                padding: UiRect::all(Val::Px(pane.inset)),
                 ..default()
             },
             QaTag(modal),
@@ -360,18 +388,22 @@ fn phone(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, pa
                 ..line()
             })
             .with_children(|row| {
-                if let Some(sprite) = ctx.anvil_textures.preview_handle() {
-                    item_image(row, &sprite, 16., 1.);
-                    if pane.header >= 32. {
-                        item_image(row, &sprite, 32., 1.);
-                    }
-                }
                 let note = if title.contains("Newer art") {
-                    "Newer art hidden. Repainting replaces it."
+                    "Newer art hidden. Painting replaces it.".to_owned()
                 } else {
-                    "Item Anvil · Only you see this icon in matches"
+                    let slot = ctx.anvil_textures.selected_slot() + 1;
+                    if pane.width < 540. {
+                        format!("Spell {slot} · Private in matches")
+                    } else {
+                        format!("Item Anvil · Spell {slot} · Private in matches")
+                    }
                 };
-                row.spawn((Text::new(note), t.body_font_px(11.), TextColor(t.parchment)));
+                row.spawn((
+                    Text::new(note),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(if pane.width < 540. { 11. } else { 12. }),
+                    TextColor(t.brass_bright),
+                ));
                 row.spawn(Node {
                     flex_grow: 1.,
                     ..default()
@@ -400,7 +432,30 @@ fn phone(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, pa
                         justify_content: JustifyContent::Center,
                         ..default()
                     })
-                    .with_children(|frame| canvas(frame, ctx, pane.side));
+                    .with_children(|frame| {
+                        frame
+                            .spawn(Node {
+                                width: Val::Px(pane.preview),
+                                height: Val::Percent(100.),
+                                flex_direction: FlexDirection::Column,
+                                justify_content: JustifyContent::SpaceEvenly,
+                                align_items: AlignItems::Center,
+                                margin: UiRect::right(gap),
+                                ..default()
+                            })
+                            .with_children(|tray| {
+                                if let Some(sprite) = ctx.anvil_textures.preview_handle() {
+                                    for size in [
+                                        16.,
+                                        if pane.preview >= 48. { 32. } else { 24. },
+                                        pane.preview,
+                                    ] {
+                                        item_image(tray, &sprite, size, 1.);
+                                    }
+                                }
+                            });
+                        canvas(frame, ctx, pane.side);
+                    });
                     left.spawn(Node {
                         column_gap: Val::Px(((pane.left - 176.) / 3.).clamp(0., pane.gap)),
                         ..line()
