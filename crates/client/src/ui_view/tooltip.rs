@@ -88,7 +88,7 @@ pub struct TooltipRoot;
 /// Marker on the summary `Text` child so overflowing mobile strips shorten only the summary
 /// using Bevy's real post-wrap `ComputedTextBlock` layout (keeping chips and keywords intact).
 #[derive(Component)]
-struct TooltipSummary;
+pub struct TooltipSummary;
 
 #[derive(Clone, Debug)]
 struct TouchHold {
