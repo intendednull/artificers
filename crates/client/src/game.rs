@@ -213,6 +213,7 @@ impl Plugin for GamePlugin {
             )
             .add_plugins((
                 crate::world_render::WorldRenderPlugin,
+                crate::quad_batch::QuadBatchPlugin,
                 crate::input::InputPlugin,
                 crate::camera::CameraPlugin,
                 crate::sprites::SpritePlugin,

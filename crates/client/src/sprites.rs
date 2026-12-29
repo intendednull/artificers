@@ -2199,26 +2199,7 @@ mod tests {
 
     /// The corners of the halos, or of all orbs, without the padding.
     fn drawn(world: &mut World, halos: bool) -> Vec<Vec3> {
-        use bevy::mesh::VertexAttributeValues::{Float32x3, Float32x4};
-        let mut q = world.query::<(&Mesh2d, &Transform)>();
-        let ids: Vec<_> = q
-            .iter(world)
-            .filter(|(_, t)| (t.translation.z < Z_PROJECTILE) == halos)
-            .map(|(m, _)| m.0.id())
-            .collect();
-        let meshes = world.resource::<Assets<Mesh>>();
-        let mut out = Vec::new();
-        for mesh in ids.into_iter().map(|id| meshes.get(id).unwrap()) {
-            let (Some(Float32x3(at)), Some(Float32x4(colour))) = (
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION),
-                mesh.attribute(Mesh::ATTRIBUTE_COLOR),
-            ) else {
-                panic!("missing position or colour")
-            };
-            let seen = at.iter().zip(colour).filter(|(_, c)| c[3] > 0.);
-            out.extend(seen.map(|(p, _)| Vec3::from(*p)));
-        }
-        out
+        crate::quad_batch::drawn_positions(world, |z| (z < Z_PROJECTILE) == halos)
     }
 
     #[test]
