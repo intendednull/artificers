@@ -483,11 +483,11 @@ fn say(
                 .then(|| {
                     let w = &actors.artificers[me];
                     let seat = w.seat?;
-                    let (_, start) = hint.first.starts.iter().find(|(s, _)| *s != seat)?;
+                    let (other, start) = hint.first.starts.iter().find(|(s, _)| *s != seat)?;
                     let rival = actors
                         .artificers
                         .iter()
-                        .find(|a| a.alive && a.seat.is_some() && a.seat != Some(seat))?;
+                        .find(|a| a.alive && a.seat == Some(*other))?;
                     if !stop::still_there(*start, rival.pos) {
                         return None;
                     }

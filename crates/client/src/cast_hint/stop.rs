@@ -72,6 +72,11 @@ impl Stop {
         self.mark = None;
     }
 
+    /// Moving during Retreat should not lose a projectile still in flight.
+    fn dismiss(&mut self) {
+        self.mark = None;
+    }
+
     /// A cast emits its first body immediately. Follow only that ID, even
     /// across ticks, never the later children, bounces or another seat's shot.
     fn observe(&mut self, events: &[SimEvent], me: ArtificerId, seat: SeatId) {
@@ -174,18 +179,21 @@ pub(super) fn show(
         || buttons.1.get_just_pressed().next().is_some()
         || touches.any_just_pressed()
         || scroll.delta != Vec2::ZERO
-        || (state.mark.is_some() && state.cursor != pointer.mouse.pos)
-        || crate::ui_view::core::with(|c| !c.shell.model.modals().is_empty());
+        || state.cursor != pointer.mouse.pos;
+    let modal = crate::ui_view::core::with(|c| !c.shell.model.modals().is_empty());
     state.cursor = pointer.mouse.pos;
-    if state.owner != owner || interrupted {
+    if state.owner != owner || modal {
         state.clear();
+    } else if interrupted {
+        state.dismiss();
     }
     state.owner = owner;
     state.left -= time.delta_secs();
     if state.left <= 0. {
         state.mark = None;
     }
-    if let Some((_, seat)) = owner
+    if !modal
+        && let Some((_, seat)) = owner
         && let Some(me) = actors.artificers.iter().find(|a| a.seat == Some(seat))
     {
         for (_, events) in &clock.frame_ticks {
@@ -343,9 +351,11 @@ mod tests {
             seat,
         );
         assert!(s.mark.is_none());
+        s.dismiss(); // Begin walking during the flight.
         s.observe(&[impact(1, stone)], me, seat);
         assert_eq!(s.mark, Some((at, stone)));
-        s.clear();
+        s.dismiss(); // The next input after impact hides the result.
+        assert!(s.mark.is_none());
         s.observe(&[cast(me), spawn(3), impact(3, MatId::AIR)], me, seat);
         assert!(s.mark.is_none());
         let bridge = SimEvent::Stamp {

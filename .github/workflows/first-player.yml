@@ -2,14 +2,14 @@ name: First shots
 
 on:
   push:
-    branches: [wip/first-shots]
+    branches: [wip/first-shots-final]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: first-shots
+  group: first-shots-final
   cancel-in-progress: true
 
 env:
@@ -87,6 +87,7 @@ jobs:
     timeout-minutes: 18
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         device: [desktop, phone, small, cut]
     steps:
