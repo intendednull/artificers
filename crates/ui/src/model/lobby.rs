@@ -773,6 +773,14 @@ impl UiModel {
 
     pub(super) fn join_failed(&mut self, code: proto::ErrorCode) -> Vec<UiEffect> {
         use proto::ErrorCode as E;
+        // The watcher already owns the result and recording. A refusal on
+        // either connection must not dismiss them, even under an export dialog.
+        if self.party.watching.is_some()
+            && self.modals.contains(&Modal::PostMatch)
+            && !self.hud.continuing
+        {
+            return Vec::new();
+        }
         if code == E::VersionMismatch {
             self.room_refused_for_version();
         }
