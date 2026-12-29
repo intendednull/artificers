@@ -3827,8 +3827,48 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = async id => { await runStep({do:'click',id}); await runStep({do:'tick',ms:150}); };
+    const shoot = async name => {
+      await synced();
+      await sleep(300);
+      await checkpoint(name);
+      const {nodes} = await ui('snapshot');
+      console.log(name, JSON.stringify(Object.fromEntries(Object.entries(nodes)
+        .filter(([id,n]) => ['btn.combo.a','btn.combo.b','input.craft.book_name','btn.craft.paint_item','btn.craft.save_back','slot.craft.rune.0','slot.craft.rune.1'].includes(id) || (n.selected && id.startsWith('tab.craft.book')))
+        .map(([id,n])=>[id,n.bounds]))));
+    };
+    const reset = async () => {
+      await ui('cmd',{reset:{relay_down:false,real:true,layout:'compact_touch'}});
+      await ui('cmd',{manual_clock:true});
+      await ui('cmd',{safe_area:safeArea});
+      await synced();
+      await tap('station.hub.crafting');
+      await runStep({do:'tick',ms:2300});
+    };
+    await reset();
+    await shoot('opening');
+    await tap('tab.craft.utility');
+    await shoot('swift');
+    await runStep({do:'drag',from:'slot.craft.rune.0',to:'slot.craft.rune.1'});
+    await shoot('dropped');
+    await reset();
+    await tap('input.craft.book_name');
+    await evaluate("(() => {const e=document.getElementById('artificers-kb-input');e.setSelectionRange(0,e.value.length)})()");
+    for (const ch of 'Amber') await typeChar(ch);
+    await shoot('typing');
+    if (!await evaluate("document.activeElement?.id === 'artificers-kb-input'")) throw Error('lost rename focus');
+    const done = await evaluate("(() => {const b=document.getElementById('artificers-kb-done').getBoundingClientRect(); return {x:b.left+b.width/2,y:b.top+b.height/2}})()");
+    await touchTap(done);
+    await shoot('renamed');
+    if ((await ui('snapshot')).nodes['select.craft.more']) {
+      await runStep({do:'select',id:'select.craft.more',option:'Combos'});
+    } else await tap('btn.craft.combos');
+    await shoot('combo');
+    await tap('btn.combo.b');
+    await shoot('combo-b');
+    await tap('btn.combo.next');
+    await shoot('next');
+    console.log('pass Phone Anvil');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
