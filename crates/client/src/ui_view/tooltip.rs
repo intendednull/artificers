@@ -525,8 +525,9 @@ pub fn update(
     // On a phone, keep the anchored screen edge and width fixed while letting height grow or
     // shrink freely on the other side (never silently clipping). On rotation or safe-area change,
     // drop cached geometry and shortened text, adopt the held node's new rect, and lay out again.
+    let st = &mut *state;
     let mut mobile_anchor_now = None;
-    if compact && let Some(active) = &mut state.mobile_active {
+    if compact && let Some(active) = &mut st.mobile_active {
         let env_now = (
             IVec2::new(ui_vp.x.round() as i32, ui_vp.y.round() as i32),
             [
@@ -544,7 +545,7 @@ pub fn update(
             if let Some(new_rect) = targets.of(&active.id) {
                 active.rect = new_rect;
                 anchor_win = new_rect;
-                if let Some(hold) = &mut state.touch_hold
+                if let Some(hold) = &mut st.touch_hold
                     && hold.id == active.id
                 {
                     hold.rect = new_rect;
@@ -559,7 +560,7 @@ pub fn update(
                 active.anchor = None;
                 active.shortened_summary = None;
                 active.shortened_for = None;
-                if let Some(hold) = &mut state.touch_hold
+                if let Some(hold) = &mut st.touch_hold
                     && hold.id == active.id
                 {
                     hold.rect = new_rect;
@@ -585,9 +586,9 @@ pub fn update(
     }
 
     let key = (id.clone(), tip.clone(), layout, add);
-    let content_changed = state.shown_key.as_ref() != Some(&key);
+    let content_changed = st.shown_key.as_ref() != Some(&key);
     if content_changed {
-        state.shown_key = Some(key);
+        st.shown_key = Some(key);
         *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(1.0));
         *border = BorderColor::all(theme.brass);
         commands
@@ -626,7 +627,7 @@ pub fn update(
             }
         });
     } else if compact
-        && let Some(active) = &mut state.mobile_active
+        && let Some(active) = &mut st.mobile_active
         && computed.size.x > 1.0
         && computed.size.y > 1.0
     {
@@ -653,7 +654,7 @@ pub fn update(
                     active.shortened_summary = Some(shorter.clone());
                     let mut updated_tip = tip.clone();
                     updated_tip.summary = shorter;
-                    state.shown_key = Some((id.clone(), updated_tip, layout, add));
+                    st.shown_key = Some((id.clone(), updated_tip, layout, add));
                 }
             }
         }

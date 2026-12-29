@@ -1120,7 +1120,7 @@ pub fn build(
                         for (id, n) in toasts {
                             if in_desktop_forge
                                 && let Some(only) = &ctx.forge_notice.only
-                                && **id != *only
+                                && id != only
                             {
                                 continue;
                             }
