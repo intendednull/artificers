@@ -1,1 +1,65 @@
-[{"story":"kegbots","commit":"1a7ff829","run":52436525227}]
+[
+  {
+    "story": "kegbots",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "skyturns",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "skylive",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "skycrown",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "latest",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583,
+    "old": 52436525227
+  },
+  {
+    "story": "handheld",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "direct",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "archive",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583,
+    "archive": 52443757072
+  },
+  {
+    "story": "oldpage",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583,
+    "old": 52443757072
+  },
+  {
+    "story": "default",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "tide",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  },
+  {
+    "story": "cover",
+    "commit": "2db8f394eb20c81212856cd233c5597622798970",
+    "run": 52445064583
+  }
+]

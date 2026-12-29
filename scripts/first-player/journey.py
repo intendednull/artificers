@@ -101,7 +101,12 @@ def replay(p,tag,seek=False):
     if 'btn.replay.toggle_log' in p.nodes():
         if 'panel.replay.cast_log' not in p.nodes():p.click('btn.replay.toggle_log')
         p.send(op='wait',ms=600)
-        check_totals(p,record(p,tag+'-log'),'replay')
+        log=record(p,tag+'-log')
+        check_totals(p,log,'replay')
+        if hasattr(p,'stormrows'):
+            rows=[line for line in log['panel.replay.cast_log'][1].splitlines() if ' · the Storm · ' in line]
+            tell(p.name,'weather in replay',mode=tag,rows=rows)
+            if len(log['panel.replay.cast_log'][1].splitlines())<24 and sorted(rows)!=sorted(p.stormrows): p.problem('weather results changed in '+tag)
         if tag not in ('file','code'):
             scrub(p,tag+'-jump-50',.5)
             if 'Paused' not in status(p)[1]:

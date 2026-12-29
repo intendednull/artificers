@@ -68,13 +68,15 @@ def summary(p,name,weather=True):
     trace(p,name)
     check_totals(p,u,'post')
     log=u.get('panel.post.cast_log',['',''])[1] or ''
-    lines=[l for l in log.splitlines() if 'the Storm' in l]
+    lines=[l for l in log.splitlines() if ' · the Storm · ' in l]
     p.stormrows=lines
+    if not lines and weather:tell(p.name,'no weather lines',tag=name)
+    if not weather and not lines: tell(p.name,'no weather reported in lava game')
     why=u.get('readout.post.why',[''])[0]
     p.win=u.get('readout.post.winner',['',''])[1]
     p.result=state(p)
     tell(p.name,'outcome',winner=p.win,why=why,storm=lines,result=p.result)
-    if not weather and (lines or 'Storm' in why):p.problem('storm in the tide')
+    if not weather and (lines or 'KO by the Storm' in why):p.problem('storm in the tide')
     k=re.search(r'(\d+) KO by the Storm · (\d+) damage',why)
     if k:
         total=lambda word:sum(int(x) for x in re.findall(r'(\d+) '+word,' '.join(lines)))

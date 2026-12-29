@@ -33,11 +33,15 @@ def play(p,mapname,size):
                 slot=next((a['slot'] for a in g['observed']['spells'] if a['ready'] and a['slot'] in [3,4,6,7,1]),1)
                 steps=[{'cast':{'slot':slot,'aim_deg':(angle+(12 if math.cos(math.radians(angle))>=0 else -12))%360,'power':.85,'retreat':'stay','allow_self_blast':True}}]
             tell(p.name,'input',turn=turn,me=me,plan=steps)
-            reply=js(p,'window.__artificers_game.act('+json.dumps({'steps':steps})+')')
+            action='window.__artificers_game.act('+json.dumps({'steps':steps})+')'
+            if not casts:
+                p.film('powder',ms=8000,every=100,do=dict(op='eval',js=action))
+                reply=json.load(open(p.d+'/eval.json'))
+            else:reply=js(p,action)
             tell(p.name,'reply',reply=str(reply)[:230])
             if isinstance(reply,dict) and reply.get('error'):
                 p.problem('refused shot');js(p,"window.__artificers_game.act({steps:['end_turn']})")
-            if not casts:p.film('powder',ms=6500,every=100);p.shot('landing')
+            if not casts:p.shot('landing')
             casts+=1
         time.sleep(.45)
     summary(p,'over',False)

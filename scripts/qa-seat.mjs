@@ -570,8 +570,21 @@ class QaSeat {
     this.prevState = { screen, modals: [...modals], phase, banner, round, castWarn, toasts, errs, hps };
   }
 
+  async warning(snap) {
+    const text=snap.nodes?.['hud.toast.callout']?.label ?? '';
+    const ix=['Next: acid rain','Next: oil and lightning','Next: ember meteors','The sky picks the highest'].indexOf(text);
+    if(ix<0)return;
+    this.cues ??= new Set();
+    if(this.cues.has(ix))return;
+    this.cues.add(ix);
+    await mkdir(join(this.dir,'pics'),{recursive:true});
+    const {data}=await this.send('Page.captureScreenshot',{format:'png'},this.sid);
+    await writeFile(join(this.dir,'pics','warning-'+ix+'.png'),Buffer.from(data,'base64'));
+  }
+
   async refreshEyes() {
     const snap = await this.snapshot();
+    await this.warning(snap);
     const view = await this.view();
     const kb = await this.kbBarState().catch(() => ({ open: false }));
     let openOptions = null;
@@ -1510,7 +1523,7 @@ class QaSeat {
       if (lines.length === 0) {
         // Lightweight background observation for event/toast capture + auto turn-timer.
         const snap = await this.snapshot().catch(() => null);
-        if (snap) this.recordSnapshotEvents(snap);
+        if (snap) { this.recordSnapshotEvents(snap); await this.warning(snap); }
         await this.maybeApplyTurnTimer();
         return;
       }
