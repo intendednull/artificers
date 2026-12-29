@@ -1,17 +1,12 @@
 [
   {
-    "story": "desktop",
-    "commit": "c8833a635a506a1821030bd7f3685f83123718fb",
-    "run": 52454182331
+    "story": "lastsky",
+    "commit": "e688c15f14144f5925c828dd380db83ba6628a4b",
+    "run": 52469434200
   },
   {
-    "story": "phone",
-    "commit": "c8833a635a506a1821030bd7f3685f83123718fb",
-    "run": 52454182331
-  },
-  {
-    "story": "small",
-    "commit": "c8833a635a506a1821030bd7f3685f83123718fb",
-    "run": 52454182331
+    "story": "milllive",
+    "commit": "e688c15f14144f5925c828dd380db83ba6628a4b",
+    "run": 52469434200
   }
 ]

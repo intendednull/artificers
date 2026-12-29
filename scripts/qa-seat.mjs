@@ -572,7 +572,7 @@ class QaSeat {
 
   async warning(snap) {
     const text=snap.nodes?.['hud.toast.callout']?.label ?? '';
-    const ix=['Next: acid rain','Next: oil and lightning','Next: ember meteors','The sky picks the highest'].indexOf(text);
+    const ix=['Next: acid rain','Next: oil and lightning','Next: ember meteors','The sky picks the highest'].indexOf(text.replace(/^Next round: /,'Next: '));
     if(ix<0)return;
     this.cues ??= new Set();
     if(this.cues.has(ix))return;
