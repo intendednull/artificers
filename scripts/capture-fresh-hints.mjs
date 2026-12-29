@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Captures before/after screenshots for fix/fresh-hints:
-// 1. Phone (844x390, safe area 0/44/16/44): holding a spell on cooldown while it finishes cooling.
-// 2. Desktop Runic Anvil (1280x720 and 1920x1080): longest profile notice (95 chars).
+// Captures before/after screenshots for the fix/fresh-hints review pass:
+// 2. Phone strip growth (640x360 with 59 px cutouts): short -> grown -> overflow shortening,
+//    comparing previous fixed-height clipping (a0ad0f1a) vs auto-height + post-wrap shortening.
+// 3. Desktop Runic Anvil at 2560x1080 with three simultaneous notices:
+//    comparing a0ad0f1a vs fallback below books / newest-only queue.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -54,7 +56,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 async function startXvfb() {
   const bin = process.env.XVFB || 'Xvfb';
-  const x = spawn(bin, ['-displayfd', '3', '-screen', '0', '1920x1200x24', '-nolisten', 'tcp'], {
+  const x = spawn(bin, ['-displayfd', '3', '-screen', '0', '2560x1440x24', '-nolisten', 'tcp'], {
     stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
   });
   cleanups.push(() => x.kill());
@@ -198,7 +200,6 @@ async function openPage({ label, baseUrl, width, height, mobile, display }) {
   };
   const ui = (method, value) =>
     evaluate(`window.__artificers_ui.${method}(${value === undefined ? '' : JSON.stringify(value)})`);
-  const game = () => evaluate('window.__artificers_game.state()');
   const synced = async (frames = 2) => {
     const from = (await ui('view')).frame;
     await until(async () => {
@@ -237,7 +238,6 @@ async function openPage({ label, baseUrl, width, height, mobile, display }) {
   };
   const on = (screen) =>
     until(async () => (await ui('snapshot')).active_screen === screen, `never reached ${screen}`);
-  const advance = (ms) => ui('cmd', { advance: ms });
   const shot = async (file) => {
     const { data } = await send('Page.captureScreenshot', { format: 'png' });
     await writeFile(file, Buffer.from(data, 'base64'));
@@ -260,136 +260,83 @@ async function openPage({ label, baseUrl, width, height, mobile, display }) {
     await sleep(200);
     await rm(profile, { recursive: true, force: true }).catch(() => {});
   };
-  return { send, evaluate, until, ui, game, synced, touch, node, hit, on, advance, shot, close };
+  return { send, evaluate, until, ui, synced, touch, node, hit, on, shot, close };
 }
 
 function overlap(a, b) {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
-async function capturePhoneCase(tag, baseUrl, display, outDir) {
+async function capturePhoneGrowth(tag, baseUrl, display, outDir) {
   const page = await openPage({
-    label: `phone-${tag}`,
+    label: `phone-growth-${tag}`,
     baseUrl,
-    width: 844,
-    height: 390,
+    width: 640,
+    height: 360,
     mobile: true,
     display,
   });
   try {
-    await page.ui('cmd', { safe_area: { top: 0, right: 44, bottom: 16, left: 44 } });
+    await page.ui('cmd', { safe_area: { top: 0, right: 59, bottom: 16, left: 59 } });
     await page.synced(2);
     await page.hit('station.hub.simulator');
     await page.hit('btn.title.sandbox');
     await page.on('screen.match_hud');
-    await page.synced(4);
-
-    // Turn cooldowns ON in Practice so casting puts the spell on a real live cooldown.
-    let snap = await page.ui('snapshot');
-    if (snap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
-      await page.ui('act', { Click: 'toggle.sandbox.no_cooldowns' });
-      await page.synced(4);
-    }
     await page.ui('cmd', { manual_clock: true });
     await page.synced(4);
-    for (let i = 0; i < 4; i++) {
-      await page.advance(100);
-      await page.synced(1);
-    }
 
-    // Cast a spell that enters a multi-second cooldown (try slots 2, 1, 3, 4, 0).
-    let spellId = null;
-    let chipsCooling = [];
-    for (const slot of [2, 1, 3, 4, 0]) {
-      const id = `btn.hud.spell.${slot}`;
-      snap = await page.ui('snapshot');
-      if (!snap.nodes[id]?.enabled) continue;
-      await page.hit(id);
-      const beforeSeq = (await page.game()).cast_seq;
-      const from = { x: 380, y: 110 };
-      await page.touch('touchStart', [from]);
-      await page.synced(1);
-      await page.advance(32);
-      await page.touch('touchMove', [{ x: from.x - 80, y: from.y + 10 }]);
-      await page.synced(1);
-      await page.advance(300);
-      await page.touch('touchEnd', []);
-      await page.synced(2);
-      await page.until(async () => {
-        if ((await page.game()).cast_seq > beforeSeq) return true;
-        await page.advance(16);
-        await page.synced(1);
-      }, `${id} cast never fired`);
-      await page.advance(32);
-      await page.synced(2);
-      const chips = (await page.ui('snapshot')).nodes[id]?.tooltip?.chips ?? [];
-      if (chips.some((c) => /Ready in|Cooldown|Cooling/.test(c))) {
-        spellId = id;
-        chipsCooling = chips;
-        break;
-      }
-    }
-    if (!spellId) {
-      throw Error(`phone-${tag}: no spell entered cooldown after casting`);
-    }
-
-    // Put finger DOWN on the cooling spell and hold until the mobile inspect strip opens.
-    const bounds = (await page.ui('snapshot')).nodes[spellId].bounds;
+    // Start with a short 1-line watcher tooltip, hold finger on btn.hud.watchers.
+    await page.ui('act', { Watchers: ['Alice', 'Bob'] });
+    await page.synced(4);
+    const bounds = (await page.node('btn.hud.watchers')).bounds;
     const holdPt = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
     await page.touch('touchStart', [holdPt]);
     for (let i = 0; i < 60; i++) {
       await page.synced(1);
       const v = await page.ui('view');
-      if (v.tooltip?.startsWith(`${spellId}:`)) break;
+      if (v.tooltip?.startsWith('btn.hud.watchers:')) break;
     }
     const v0 = await page.ui('view');
-    if (!v0.tooltip?.startsWith(`${spellId}:`)) {
-      throw Error(`phone-${tag}: inspect strip did not open for ${spellId} (got ${v0.tooltip})`);
+    if (!v0.tooltip?.startsWith('btn.hud.watchers:')) {
+      throw Error(`phone-growth-${tag}: inspect strip did not open (got ${v0.tooltip})`);
     }
     await page.synced(3);
-    const f0 = join(outDir, `case1-phone-${tag}-t0-cooling.png`);
-    await page.shot(f0);
+    const fShort = join(outDir, `case2-phone-growth-${tag}-short.png`);
+    await page.shot(fShort);
 
-    // Keep finger DOWN while advancing sim time until the spell's cooldown finishes (Ready).
-    let ready = false;
-    for (let i = 0; i < 120; i++) {
-      await page.advance(200);
-      await page.synced(1);
-      const chips = (await page.ui('snapshot')).nodes[spellId]?.tooltip?.chips ?? [];
-      if (chips.includes('Ready')) {
-        ready = true;
-        break;
-      }
-    }
-    if (!ready) {
-      throw Error(`phone-${tag}: ${spellId} never returned to Ready`);
-    }
-    await page.synced(4);
-    const v1 = await page.ui('view');
-    const chipsReady = (await page.ui('snapshot')).nodes[spellId]?.tooltip?.chips ?? [];
-    const f1 = join(outDir, `case1-phone-${tag}-t1-ready.png`);
-    await page.shot(f1);
+    // Grow text to 18 watchers while finger rests (old clips; new grows freely on the free side).
+    const medium = [
+      'Alice', 'Bob', 'Clara', 'Darius', 'Elena', 'Felix', 'Greta', 'Hector', 'Iris',
+      'Jasper', 'Kira', 'Lukas', 'Maren', 'Nolan', 'Orla', 'Petra', 'Quinn', 'Rowan',
+    ];
+    await page.ui('act', { Watchers: medium });
+    await page.synced(5);
+    const fGrown = join(outDir, `case2-phone-growth-${tag}-grown.png`);
+    await page.shot(fGrown);
+
+    // Overflow the 360px screen with 60 watchers -> shortens after wrapping with "...".
+    const huge = Array.from({ length: 60 }, (_, i) => `WatcherName${String(i + 1).padStart(2, '0')}`);
+    await page.ui('act', { Watchers: huge });
+    await page.synced(8);
+    const fOverflow = join(outDir, `case2-phone-growth-${tag}-overflow.png`);
+    await page.shot(fOverflow);
     await page.touch('touchEnd', []);
 
     return {
-      spellId,
-      active_t0: v0.tooltip,
-      active_t1: v1.tooltip,
-      chips_t0: chipsCooling,
-      chips_t1: chipsReady,
-      files: [f0, f1],
+      tooltip: (await page.ui('view')).tooltip,
+      files: [fShort, fGrown, fOverflow],
     };
   } finally {
     await page.close();
   }
 }
 
-async function captureAnvilCase(tag, baseUrl, width, height, display, outDir) {
+async function captureAnvil2560(tag, baseUrl, display, outDir) {
   const page = await openPage({
-    label: `anvil-${width}x${height}-${tag}`,
+    label: `anvil-2560x1080-${tag}`,
     baseUrl,
-    width,
-    height,
+    width: 2560,
+    height: 1080,
     mobile: false,
     display,
   });
@@ -397,38 +344,50 @@ async function captureAnvilCase(tag, baseUrl, width, height, display, outDir) {
     await page.hit('station.hub.crafting');
     await page.on('screen.spellcraft');
     await page.synced(4);
+
+    await page.ui('act', 'LateReturn');
+    await page.ui('act', {
+      ReplayImportFailed: 'Not a valid replay code (expected arrp1.… container)',
+    });
     await page.ui('act', { Profile: { Notice: LONGEST_NOTICE } });
-    await page.synced(5);
+    await page.synced(8);
 
     const snap = await page.ui('snapshot');
-    const toast = snap.nodes['toast.profile.notice']?.bounds;
-    if (!toast) throw Error(`anvil-${width}x${height}-${tag}: missing toast.profile.notice bounds`);
+    const toasts = Object.entries(snap.nodes)
+      .filter(([id, n]) => id.startsWith('toast.') && n.bounds)
+      .map(([id, n]) => ({ id, bounds: n.bounds }));
+    const testboxY = snap.nodes['canvas.craft.testbox']?.bounds?.y ?? 0;
 
     const overlaps = [];
-    for (const [id, n] of Object.entries(snap.nodes)) {
-      if (id === 'toast.profile.notice' || !n.bounds) continue;
-      const prot =
-        id.startsWith('card.craft.rune.') ||
-        id.startsWith('slot.craft.rune.') ||
-        id.startsWith('meter.craft.') ||
-        id.startsWith('readout.craft.') ||
-        id === 'canvas.craft.testbox' ||
-        id === 'btn.craft.testbox_reset' ||
-        id.startsWith('tab.craft.') ||
-        id.startsWith('filter.craft.') ||
-        id.startsWith('btn.craft.');
-      if (prot && overlap(toast, n.bounds)) overlaps.push(id);
+    const aboveTestbox = [];
+    for (const { id: tid, bounds: tb } of toasts) {
+      if (tb.y + tb.h <= testboxY + 2) aboveTestbox.push({ id: tid, bounds: tb, testboxY });
+      for (const [id, n] of Object.entries(snap.nodes)) {
+        if (id.startsWith('toast.') || !n.bounds) continue;
+        const prot =
+          id.startsWith('card.craft.rune.') ||
+          id.startsWith('slot.craft.rune.') ||
+          id.startsWith('meter.craft.') ||
+          id.startsWith('readout.craft.') ||
+          id === 'canvas.craft.testbox' ||
+          id === 'btn.craft.testbox_reset' ||
+          id.startsWith('tab.craft.') ||
+          id.startsWith('filter.craft.') ||
+          id.startsWith('btn.craft.');
+        if (prot && overlap(tb, n.bounds)) overlaps.push(`${tid} -> ${id}`);
+      }
     }
 
-    const file = join(outDir, `case2-anvil-${width}x${height}-${tag}.png`);
+    const file = join(outDir, `case3-anvil-2560x1080-3notices-${tag}.png`);
     await page.shot(file);
-    if (tag === 'after' && overlaps.length > 0) {
-      throw Error(`anvil-${width}x${height}-after overlapped: ${overlaps.join(', ')}`);
+    if (tag === 'after') {
+      if (toasts.length === 0) throw Error('anvil-2560x1080-after: no visible toasts');
+      if (overlaps.length > 0) throw Error(`anvil-2560x1080-after overlaps: ${overlaps.join(', ')}`);
+      if (aboveTestbox.length > 0) {
+        throw Error(`anvil-2560x1080-after placed above testbox: ${JSON.stringify(aboveTestbox)}`);
+      }
     }
-    if (tag === 'before' && overlaps.length === 0) {
-      throw Error(`anvil-${width}x${height}-before unexpectedly had 0 overlaps`);
-    }
-    return { toast, overlaps, file };
+    return { toasts, testboxY, overlaps, aboveTestbox, file };
   } finally {
     await page.close();
   }
@@ -439,22 +398,23 @@ const display = await startXvfb();
 const beforeUrl = await serve(opt.before);
 const afterUrl = await serve(opt.after);
 
-const summary = {
-  phone: {
-    before: await capturePhoneCase('before', beforeUrl, display, opt.out),
-    after: await capturePhoneCase('after', afterUrl, display, opt.out),
-  },
-  anvil: {
-    '1280x720': {
-      before: await captureAnvilCase('before', beforeUrl, 1280, 720, display, opt.out),
-      after: await captureAnvilCase('after', afterUrl, 1280, 720, display, opt.out),
-    },
-    '1920x1080': {
-      before: await captureAnvilCase('before', beforeUrl, 1920, 1080, display, opt.out),
-      after: await captureAnvilCase('after', afterUrl, 1920, 1080, display, opt.out),
-    },
-  },
-};
+try {
+  console.error('[capture] phone growth before (a0ad0f1a)...');
+  const phoneBefore = await capturePhoneGrowth('before', beforeUrl, display, opt.out);
+  console.error('[capture] phone growth after (HEAD)...');
+  const phoneAfter = await capturePhoneGrowth('after', afterUrl, display, opt.out);
+  console.error('[capture] anvil 2560x1080 3 notices before (a0ad0f1a)...');
+  const anvilBefore = await captureAnvil2560('before', beforeUrl, display, opt.out);
+  console.error('[capture] anvil 2560x1080 3 notices after (HEAD)...');
+  const anvilAfter = await captureAnvil2560('after', afterUrl, display, opt.out);
 
-await writeFile(join(opt.out, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
-console.log(JSON.stringify(summary, null, 2));
+  const summary = {
+    phone_growth: { before: phoneBefore, after: phoneAfter },
+    anvil_2560x1080_three_notices: { before: anvilBefore, after: anvilAfter },
+  };
+  await writeFile(join(opt.out, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+  console.log(JSON.stringify(summary, null, 2));
+} finally {
+  cleanup();
+}
+process.exit(0);

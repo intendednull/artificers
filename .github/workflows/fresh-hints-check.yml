@@ -20,7 +20,7 @@ env:
 
 jobs:
   checks:
-    name: Checks, tests, Clippy, fmt and old-code proofs
+    name: Checks, ui + client tests, Clippy and fmt
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -49,44 +49,9 @@ jobs:
       - name: Clippy workspace
         shell: bash
         run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
-      - name: Prove both new tests fail on old code (95fd6f5d)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p proof
-
-          # 1) Old desktop anvil notice placement (notices.rs + view.rs from 95fd6f5d)
-          git show 95fd6f5d:crates/client/src/ui_view/notices.rs > crates/client/src/ui_view/notices.rs
-          git show 95fd6f5d:crates/client/src/ui_view/view.rs > crates/client/src/ui_view/view.rs
-          set +e
-          nix develop --command cargo nextest run -p client desktop_anvil_notices_clear_cards_prices_and_test_cavern > proof/old-anvil-notice-fail.txt 2>&1
-          rc_anvil=$?
-          set -e
-          cat proof/old-anvil-notice-fail.txt
-          git checkout -- crates/client/src/ui_view/notices.rs crates/client/src/ui_view/view.rs
-          echo "old anvil test exit code: $rc_anvil"
-          test "$rc_anvil" -ne 0
-
-          # 2) Old phone live inspect (tooltip.rs from 95fd6f5d)
-          git show 95fd6f5d:crates/client/src/ui_view/tooltip.rs > crates/client/src/ui_view/tooltip.rs
-          set +e
-          nix develop --command cargo nextest run -p client phone_held_inspect_updates_live_without_jumping_position_or_size > proof/old-phone-inspect-fail.txt 2>&1
-          rc_phone=$?
-          set -e
-          cat proof/old-phone-inspect-fail.txt
-          git checkout -- crates/client/src/ui_view/tooltip.rs
-          echo "old phone test exit code: $rc_phone"
-          test "$rc_phone" -ne 0
-      - name: Upload old-code failure proofs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: old-code-proofs
-          path: proof
-          retention-days: 3
 
   pictures:
-    name: Before and after pictures
+    name: Review-fix before and after pictures
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -104,17 +69,20 @@ jobs:
           add-job-id-key: false
           cmd-format: nix develop --command {0}
           save-if: false
-      - name: Build after (fix/fresh-hints) and before (95fd6f5d) web pages
+      - name: Build after (HEAD) and before (a0ad0f1a) web pages
         shell: bash
         run: |
           set -euo pipefail
           nix develop --command trunk build --release --cargo-profile web --dist pages/after
-          git show 95fd6f5d:crates/client/src/ui_view/tooltip.rs > crates/client/src/ui_view/tooltip.rs
-          git show 95fd6f5d:crates/client/src/ui_view/notices.rs > crates/client/src/ui_view/notices.rs
-          git show 95fd6f5d:crates/client/src/ui_view/view.rs > crates/client/src/ui_view/view.rs
+          git show a0ad0f1a:crates/ui/src/model/mod.rs > crates/ui/src/model/mod.rs
+          git show a0ad0f1a:crates/client/src/ui_view/tooltip.rs > crates/client/src/ui_view/tooltip.rs
+          git show a0ad0f1a:crates/client/src/ui_view/notices.rs > crates/client/src/ui_view/notices.rs
+          git show a0ad0f1a:crates/client/src/ui_view/view.rs > crates/client/src/ui_view/view.rs
+          git show a0ad0f1a:crates/client/src/ui_view/mod.rs > crates/client/src/ui_view/mod.rs
           nix develop --command trunk build --release --cargo-profile web --dist pages/before
-          git checkout -- crates/client/src/ui_view/tooltip.rs crates/client/src/ui_view/notices.rs crates/client/src/ui_view/view.rs
+          git checkout -- crates/ui/src/model/mod.rs crates/client/src/ui_view/tooltip.rs crates/client/src/ui_view/notices.rs crates/client/src/ui_view/view.rs crates/client/src/ui_view/mod.rs
       - name: Capture before and after pictures
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
@@ -123,6 +91,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fresh-hints-pictures
+          name: fresh-hints-review-pictures
           path: pictures
           retention-days: 3
