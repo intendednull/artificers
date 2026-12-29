@@ -3748,7 +3748,7 @@ mod tests {
                         share: (0, 1),
                         crater_pct: 100,
                         by: NO_SEAT,
-                        chain: false,
+                        source: crate::sim::ca::BlastSource::Shot,
                     });
                     sim.gas_on_explosion(i32::from(x), i32::from(h) - 40, 12, 0);
                     let c = sim.state.cells[sim.idx(x, h - 30)];

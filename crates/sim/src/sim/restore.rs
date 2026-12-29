@@ -906,7 +906,7 @@ fn validate_effect(
             crater_pct,
             share,
             by,
-            chain: _,
+            source: _,
         } => {
             if x >= w
                 || y >= h
@@ -1576,7 +1576,7 @@ mod tests {
                     crater_pct: 100,
                     share: (0, 1),
                     by: 0,
-                    chain: false,
+                    source: crate::sim::ca::BlastSource::Shot,
                 });
             })
             .unwrap_err(),

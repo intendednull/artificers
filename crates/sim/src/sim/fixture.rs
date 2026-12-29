@@ -273,7 +273,7 @@ pub fn run(tables: Arc<Tables>, src: &str) -> Result<Report, FixtureError> {
                     crater_pct: 100,
                     share: (0, 1),
                     by: super::actors::NO_SEAT,
-                    chain: false,
+                    source: crate::sim::ca::BlastSource::Shot,
                 });
             }
             Step::Ticks(n) => {
