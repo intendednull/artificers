@@ -3005,8 +3005,8 @@ fn toolbar_review_an_open_menu_does_not_outlive_its_button() {
 fn toolbar_review_exact_cutoffs_and_the_lobby_without_duel() {
     for lobby in [false, true] {
         for usable in [
-            512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780, 799, 800,
-            844,
+            450, 480, 512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780,
+            799, 800, 844,
         ] {
             let width = usable.max(640);
             let side = (width - usable) as f32 / 2.;
@@ -3608,7 +3608,16 @@ fn phone_anvil_shows_both_prices_inside_their_combo_cards() {
     let mut errors = BTreeSet::new();
     for (size, safe) in anvil_phones() {
         let mut app = open_phone_anvil(size, safe);
-        core::with(|c| c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id())));
+        core::with(|c| {
+            if c.bounds.contains_key(&ids::BTN_CRAFT_COMBOS.id()) {
+                c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+            } else {
+                c.act(UiAction::Select {
+                    id: ids::SELECT_CRAFT_MORE.id(),
+                    option: "Combos".into(),
+                });
+            }
+        });
         let count = core::with(|c| c.shell.model.options(&ids::SELECT_COMBO_LESSON.id()).len());
         assert!(count > 1);
         for lesson in 0..count {
