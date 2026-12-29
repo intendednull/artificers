@@ -6168,9 +6168,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         continue;
                     };
                     let compact_body = compact && name == "body";
-                    // Eight friends can need more than a desktop window has, too.
-                    let scrolls =
-                        compact_body || name == "body" && *modal == ui::ids::MODAL_PARTY.id();
+                    // Keep the footer inside its frame even with eight friends or six scores,
+                    // a long explanation of the result and a full cast log.
+                    let scrolls = name == "body"
+                        && (compact
+                            || matches!(modal.as_str(), "modal.party" | "modal.post_match"));
                     let wrap_row_body =
                         compact_body && matches!(modal.as_str(), "modal.pause" | "modal.settings");
                     let settings_footer = name == "footer" && modal.as_str() == "modal.settings";
@@ -8259,6 +8261,7 @@ fn slider<'a>(
     let t = ctx.theme;
     let compact = ctx.compact();
     let focused = ctx.focus == Some(id);
+    let timeline = compact && *id == ui::ids::SLIDER_REPLAY_TIMELINE.id();
     let compact_audio = compact
         && id.as_str().starts_with("slider.settings.")
         && id.as_str() != "slider.settings.outline_width";
@@ -8267,9 +8270,10 @@ fn slider<'a>(
     let at = opts.iter().position(|(o, _)| *o == value);
     // Wraps: label and value on one line, the track below it in narrow rails.
     let mut outer = p.spawn(Node {
-        // Reserve a single row for replay controls so the bottom of
-        // the arena stays visible on landscape phones.
-        width: if compact && id.as_str() == "slider.replay.timeline" {
+        // Reserve the label, two gaps, the 120 px track and all of "100%".
+        // The transport can wrap between controls, never inside this slider.
+        min_width: if timeline { Val::Px(224.) } else { Val::Auto },
+        width: if timeline {
             Val::Percent(43.0)
         } else if compact {
             Val::Percent(100.0)
@@ -8284,7 +8288,7 @@ fn slider<'a>(
             FlexWrap::Wrap
         },
         align_items: AlignItems::Center,
-        column_gap: Val::Px(if compact_audio {
+        column_gap: Val::Px(if compact_audio || timeline {
             6.0
         } else if compact {
             8.0
@@ -8309,6 +8313,8 @@ fn slider<'a>(
             Node {
                 min_width: Val::Px(if compact_audio {
                     62.0
+                } else if timeline {
+                    54.0
                 } else if compact {
                     86.0
                 } else {
@@ -8385,6 +8391,8 @@ fn slider<'a>(
             Text::new(value),
             if compact_audio {
                 t.body_font_px(12.0)
+            } else if timeline {
+                t.body_font_px(13.)
             } else {
                 t.body_font(1.0)
             },

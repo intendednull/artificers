@@ -524,8 +524,11 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
 fn six_scores_and_a_long_log_keep_the_buttons_inside_the_summary() {
     for size in [
         Vec2::new(1280., 720.),
-        Vec2::new(1280., 600.),
+        Vec2::new(1366., 768.),
+        Vec2::new(1280., 640.),
+        Vec2::new(1024., 600.),
         Vec2::new(1024., 576.),
+        Vec2::new(1440., 900.),
     ] {
         let mut c = core::Core::with_mode(Mode::Real);
         crate::play::tests::quick_duel(&mut c, 0);

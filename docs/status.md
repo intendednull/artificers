@@ -11,8 +11,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **The next browser update after v0.46.0**
 
-- **Crown Hunt explains the finish.** Under the winner, the summary says who fell last and when. When the game knows which spell earned the knockout, it names the spell and its caster. A winner who hit nobody gets “The Art of Waiting”. The cast log says who lost a life to each steal. Players with the same name get their seat numbers.
-- **A finished Crown Hunt replay names the winner.** On a desktop the replay bar also explains the finish. On narrow phones the text sits above the buttons, with room for the cast log below.
+- **Crown Hunt explains the finish.** Under the winner, the summary says who fell last and when. When the game knows which spell earned the knockout, it names the spell and its caster. A winner who hit nobody gets “The Art of Waiting”. The cast log says who lost a life to each steal. Players with the same name get their seat numbers. All four buttons stay inside the summary even with six players and a long cast log.
+- **A finished Crown Hunt replay names the winner.** On a desktop the replay bar also explains the finish. On narrow phones the text sits above the buttons, with room for the cast log below. The timeline shows all of “100%” beside Restart.
 - **On phones, notices leave the spells and Gust Wave clear.** They appear below the turn banner and move down past the casting hint, Sudden Death or other controls. The banner stays on one line. On the smallest screens the round drops out first, then the wind, and a long name shortens to keep the clock in sight.
 - **In the Lab, a tap between the Arcane Mirror and the Runic Anvil opens the nearer station** where a phone cutout used to push their tap areas together.
 - **Party errors stay above the buttons.** If the server is unreachable, phones show “Host Serverless P2P” beside Retry when available. An outdated page says “Reload to share the Lab” even when the party is already connected.

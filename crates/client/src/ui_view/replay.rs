@@ -216,7 +216,14 @@ pub fn spawn_cast_log_panel<'a>(
             padding: UiRect::all(Val::Px(if compact { 5.0 } else { 8.0 })),
             border: UiRect::all(Val::Px(1.0)),
             overflow: Overflow::scroll_y(),
-            flex_shrink: if is_post { 0.0 } else { 1.0 },
+            // On desktop use the space left by the scores. Keep the title
+            // and a cast visible even when the summary itself has to scroll.
+            min_height: if is_post && !compact {
+                Val::Px(64.)
+            } else {
+                Val::Auto
+            },
+            flex_shrink: if is_post && compact { 0.0 } else { 1.0 },
             ..default()
         },
         BackgroundColor(t.void.with_alpha(0.72)),

@@ -11,6 +11,7 @@ Vial, Volta, Zephyr).
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
 | Direct and indirect in the cast log | `only_owned_cloud_hits_add_to_indirect_cast_damage`, `a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone` | Hits, blasts, lightning, clouds with and without an owner, and the longest names at 667×375 with and without cutouts. |
+| Six-seat summary and replay controls | `six_scores_and_a_long_log_keep_the_buttons_inside_the_summary`, `the_winner_fits_the_bar_of_a_finished_replay` | Six scores, a highlight, a reason and 138 casts must leave all four buttons in the desktop panel. On phones the complete 100% reading must fit inside Timeline beside Restart. |
 | Archived highlights | `an_archived_highlight_is_shown_once_in_both_views` | Check a full highlight with a self-hit and an older short description through the same incompatible replay. Both the summary and the log show each line once. |
 | Summary wording | `quiet_score_rows_keep_only_damage_and_survival`, `the_score_tip_leaves_the_winner_above_the_table_visible`, `a_cast_separates_hits_on_the_caster_from_hits_on_others` | Check zero scores, desktop hover placement and the same self-hit label for the caster and other viewers. |
 | What the spell did | `the_summary_counts_indirect_damage_once_and_explains_it`, `a_cast_separates_hits_on_the_caster_from_hits_on_others`, `a_log_without_victim_data_does_not_guess_a_self_hit` | Match the award total, keep self-hits separate, and leave old totals alone. |
