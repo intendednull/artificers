@@ -1,4 +1,4 @@
-name: Fresh hints check
+name: Fresh hints checks
 
 on:
   push:
@@ -49,48 +49,3 @@ jobs:
       - name: Clippy workspace
         shell: bash
         run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
-
-  pictures:
-    name: Review-fix before and after pictures
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-          browser: true
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v0-rust-release-web-web
-          add-job-id-key: false
-          cmd-format: nix develop --command {0}
-          save-if: false
-      - name: Build after (HEAD) and before (a0ad0f1a) web pages
-        shell: bash
-        run: |
-          set -euo pipefail
-          nix develop --command trunk build --release --cargo-profile web --dist pages/after
-          git show a0ad0f1a:crates/ui/src/model/mod.rs > crates/ui/src/model/mod.rs
-          git show a0ad0f1a:crates/client/src/ui_view/tooltip.rs > crates/client/src/ui_view/tooltip.rs
-          git show a0ad0f1a:crates/client/src/ui_view/notices.rs > crates/client/src/ui_view/notices.rs
-          git show a0ad0f1a:crates/client/src/ui_view/view.rs > crates/client/src/ui_view/view.rs
-          git show a0ad0f1a:crates/client/src/ui_view/mod.rs > crates/client/src/ui_view/mod.rs
-          nix develop --command trunk build --release --cargo-profile web --dist pages/before
-          git checkout -- crates/ui/src/model/mod.rs crates/client/src/ui_view/tooltip.rs crates/client/src/ui_view/notices.rs crates/client/src/ui_view/view.rs crates/client/src/ui_view/mod.rs
-      - name: Capture before and after pictures
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          set -euo pipefail
-          nix develop --command node scripts/capture-fresh-hints.mjs --before pages/before --after pages/after --out pictures
-      - name: Upload pictures
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fresh-hints-review-pictures
-          path: pictures
-          retention-days: 3
