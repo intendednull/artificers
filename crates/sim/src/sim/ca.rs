@@ -2012,6 +2012,7 @@ impl Sim {
                         share,
                         by,
                         chain,
+                        crate::DamageCause::Blast,
                         &mut shoves,
                         out,
                     );

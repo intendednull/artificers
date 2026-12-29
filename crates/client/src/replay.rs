@@ -472,6 +472,12 @@ impl CastLogRecorder {
         }
     }
 
+    /// The next event can be a lethal hit immediately after snapshot restore.
+    pub(crate) fn with_health(mut self, hp: &[u16]) -> Self {
+        self.hp = hp.to_vec();
+        self
+    }
+
     /// Keeps how the match is decided, if it is a trial by the leader's rules. `from` is the first
     /// tick that this page sees.
     pub(crate) fn telling(
@@ -615,7 +621,8 @@ impl CastLogRecorder {
                         *hp = left.saturating_sub(amount);
                     }
                     if cause == sim::DamageCause::Storm && left > 0 {
-                        let fatal = amount >= left;
+                        let fatal = amount >= left
+                            && (!live || self.credit.rival(artificer, tick).is_none());
                         if fatal && !live {
                             self.storm_fatal |= bit
                         }
@@ -692,7 +699,8 @@ impl CastLogRecorder {
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    let burned = (self.tide_hits | self.storm_fatal) & bit != 0;
+                    let weather = self.storm_fatal & bit != 0
+                        || (self.tide_hits & bit != 0 && matches!(ev, SimEvent::Knockout { .. }));
                     self.storm_fatal &= !bit;
                     self.tide_hits &= !bit;
                     if let Some(caster) = self.last_cast.take(artificer) {
@@ -703,7 +711,7 @@ impl CastLogRecorder {
                         }
                         continue;
                     }
-                    if burned && matches!(ev, SimEvent::Knockout { .. }) {
+                    if weather {
                         continue;
                     }
                     let caster = self.pending.as_ref().map(|p| p.seat);

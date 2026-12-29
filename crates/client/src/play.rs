@@ -704,6 +704,9 @@ impl RoomSim {
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         let teams = init.seats.iter().map(|s| s.team).collect();
         let from = world.tick_count();
+        let casts = crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new())
+            .telling(&init.config, teams, from)
+            .with_health(&score.artificer_hp);
         Self {
             world,
             score,
@@ -711,11 +714,7 @@ impl RoomSim {
             last_placement: vec![None; count],
             // Human ownership can move during a room migration. Resolve names
             // and local players when producing the final report.
-            casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()).telling(
-                &init.config,
-                teams,
-                from,
-            ),
+            casts,
             flags: RecordedTickFlags::default(),
             repaint: true,
         }
@@ -1208,7 +1207,9 @@ fn apply_match_events(
                 if cause == sim::DamageCause::Storm {
                     m.storm_damage = m.storm_damage.saturating_add(u32::from(credited));
                     if credited == remaining {
-                        m.storm_kos = m.storm_kos.saturating_add(1);
+                        if !m.live || m.credit.rival(artificer, tick).is_none() {
+                            m.storm_kos = m.storm_kos.saturating_add(1);
+                        }
                         // Turns normally give an unowned KO to the active player.
                         // Live still awards the five-second assist and any life transfer.
                         if !m.live {
@@ -10684,6 +10685,60 @@ pub(crate) mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn storm_credit_counts_a_fatal_assist_only_once() {
+        let at = sim::Px { x: 100, y: 100 };
+        let victim = ArtificerId(0);
+        let events = [
+            SimEvent::Cast {
+                artificer: ArtificerId(1),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            },
+            SimEvent::Damage {
+                artificer: victim,
+                amount: 1,
+                kind: sim::DamageKind::Impact,
+                at,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+                ticked: false,
+            },
+            SimEvent::Damage {
+                artificer: victim,
+                amount: 20,
+                kind: sim::DamageKind::Shock,
+                at,
+                cause: sim::DamageCause::Storm,
+                by: None,
+                ticked: false,
+            },
+            SimEvent::Knockout {
+                artificer: victim,
+                at,
+            },
+        ];
+        let mut score = test_match(&["Leader", "Rival"], 15);
+        score.live = true;
+        apply_match_events(&mut score, &events, &[Some(0), Some(1)], None, 12);
+        assert_eq!(
+            (score.storm_damage, score.storm_kos, score.stats[1].kos),
+            (14, 0, 1)
+        );
+        let t = real_catalog().tables.clone();
+        let mut init = sim::MatchInit::duel(42, &t);
+        init.config.mode = MatchMode::Live;
+        let world = Sim::new(t.clone(), &init).unwrap();
+        let mut log =
+            crate::replay::CastLogRecorder::new(vec![], vec![], vec![]).with_health(&[15, 15]);
+        log.observe(&t, &world, &events);
+        let rows = log.snapshot(&t);
+        assert_eq!(rows.iter().map(|r| r.knockouts).sum::<u8>(), 1);
+        let weather = rows.iter().find(|r| r.caster == "the Storm").unwrap();
+        assert_eq!((weather.damage, weather.knockouts), (14, 0));
     }
 
     #[test]

@@ -297,7 +297,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
             _ => format!("Real time · {} lives · {sd}", lives(c)),
         };
     }
-    let turn = match c.phase_ticks.action {
+    let turn = match c.action_limit() {
         Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
         None => "Unlimited turn".to_owned(),
     };
@@ -1570,7 +1570,7 @@ impl UiModel {
         let c = &r.lobby.config;
         let pos_t = TURN_TICKS
             .iter()
-            .position(|t| *t == c.phase_ticks.action)
+            .position(|t| *t == c.action_limit())
             .unwrap_or(1);
         let pos_r = RETREAT_TICKS
             .iter()

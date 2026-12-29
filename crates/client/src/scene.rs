@@ -872,7 +872,7 @@ fn storm_frame(sim: &Sim) -> Option<StormFrame> {
             f.lane = p.x.max(0) as u16;
             f.floor = p.y.max(0) as u16;
         }
-    } else if elapsed / Sim::STORM_BAND % 3 != 0 {
+    } else if !(elapsed / Sim::STORM_BAND).is_multiple_of(3) {
         f.floor = sim.storm_surface(lane);
         if elapsed / Sim::STORM_BAND % 3 == 2
             && let Some(b) = sim.tables().blasts.get(usize::from(props.meteor))

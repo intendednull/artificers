@@ -65,10 +65,15 @@ impl Sim {
         }
         self.storm_props()?;
         if s.config.mode == MatchMode::Live {
-            return Some(
-                u16::try_from(s.tick.saturating_sub(self.live_warning_tick() + 1))
-                    .unwrap_or(u16::MAX),
-            );
+            let age = s.tick.saturating_sub(self.live_warning_tick() + 1);
+            // Keep the initial three seconds of the barrage distinct for
+            // the banner. Fold only complete periods after that.
+            let repeat = Self::STORM_HEAT + 180;
+            return Some(if age < u32::from(repeat) {
+                age as u16
+            } else {
+                repeat + (age % 60) as u16
+            });
         }
         let first = s.config.sudden_death.start_round.max(2);
         if s.turn.round < first {
@@ -92,7 +97,14 @@ impl Sim {
             0x5241_494e ^ (u64::from(self.state.turn.turn) << 32),
         );
         let offset = (key as u16) % (width / 4).max(1);
-        (width / 4) * (beat % 4) + offset
+        // A turn has room for two strikes. Cross the centre on the
+        // second and rotate the pair on the next turn. Live has all four.
+        let quarter = if self.state.config.mode == MatchMode::Live {
+            beat % 4
+        } else {
+            ((self.state.turn.turn % 4) as u16 + beat / 4 + 2 * (beat % 2)) % 4
+        };
+        (width / 4) * quarter + offset
     }
 
     // Some arenas have a continuous stone or bedrock ceiling. Find the underside
@@ -186,11 +198,7 @@ impl Sim {
         if age >= Self::STORM_HEAT {
             // The burn reaches through a shield or sealed roof. The blast can
             // throw the target higher, or cut a way down to shelter.
-            let strike = if live {
-                age % 60 == 59 || age == u16::MAX
-            } else {
-                within == 90
-            };
+            let strike = if live { age % 60 == 59 } else { within == 90 };
             if strike && let Some(i) = self.exposed() {
                 let a = &mut self.state.artificers[i];
                 let p = a.centre();
@@ -304,7 +312,6 @@ impl Sim {
         if let Some(cont) = self.explode(&tables, x, y, p.meteor, 130, NO_SEAT, out) {
             self.enqueue(cont)
         }
-        let start = out.len();
         self.blast_actors(
             (x, y),
             p.meteor,
@@ -314,13 +321,9 @@ impl Sim {
             (0, 1),
             NO_SEAT,
             false,
+            DamageCause::Storm,
             &mut super::actors::ReactionShoves::default(),
             out,
         );
-        for event in &mut out[start..] {
-            if let SimEvent::Damage { cause, .. } = event {
-                *cause = DamageCause::Storm
-            }
-        }
     }
 }

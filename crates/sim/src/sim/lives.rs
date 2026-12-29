@@ -1052,6 +1052,13 @@ mod tests {
                     }));
                 sim.state.tick = sim.live_warning_tick() + 1 + u32::from(Sim::STORM_HEAT);
                 assert_eq!(sim.storm_ticks(), Some(Sim::STORM_HEAT));
+                sim.state.tick += u32::from(u16::MAX);
+                let mut pulses = 0;
+                for _ in 0..120 {
+                    sim.state.tick += 1;
+                    pulses += u8::from(sim.storm_ticks().unwrap() % 60 == 59);
+                }
+                assert_eq!(pulses, 2);
             }
             assert_eq!(knock(&mut sim, 0, 1, 0), (vec![2, 2, 2], vec![(1, 0)]));
         }
