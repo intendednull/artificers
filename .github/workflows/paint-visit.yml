@@ -1,0 +1,70 @@
+name: First visit and a painted spell on the checked page
+
+on:
+  push:
+    branches: [wip/paint-visit]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: paint-visit
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  play:
+    name: ${{ matrix.device }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [desktop, phone, small]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          run-id: 52446216146
+          github-token: ${{ github.token }}
+          path: out
+      - name: Play
+        shell: bash
+        env:
+          STORY: ${{ matrix.device }}
+        run: |
+          chmod +x out/relay
+          nix develop .#browser --command scripts/first-player/run.sh films "$STORY" | tee play.txt
+          tail -40 play.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep films and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: films-${{ matrix.device }}
+          path: |
+            films/story.jsonl
+            films/*/pics/*
+            films/*/film/*/*.jpg
+            films/*/film/*/log.json
+            films/*/trace*.json
+            films/*/console.json
+            films/*/play.log
+          retention-days: 1
