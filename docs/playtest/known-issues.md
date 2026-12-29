@@ -21,6 +21,10 @@ points in the scores. Check the log heading against the sum across players, incl
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
 
+**Players in gas.** Fire swallowed the orange rim and Hex Ooze swallowed pink. Recheck both in
+six-seat matches on The Powder Mill and Crystal Conduit with the narrow and wide rims. Look for
+scattered amber grains in Gunpowder and dark crosses in Brimstone, including the spell preview.
+
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.

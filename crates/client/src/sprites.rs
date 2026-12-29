@@ -262,7 +262,7 @@ struct PaintedArt {
 
 #[derive(Resource)]
 struct SpriteArt {
-    /// Pre-baked `[seat_slot][pose]` artificer frames (`18×22` at 1 px rim, `20×24` at 2 px rim).
+    /// Pre-baked `[seat_slot][pose]` artificer frames (`20×24` at 1 px rim, `22×26` at 2 px rim).
     artificers: Vec<[Handle<Image>; POSE_COUNT]>,
     staff: Handle<Image>,
     match_generation: u64,
@@ -777,44 +777,41 @@ fn finish_body(mut px: Vec<u8>, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
 }
 
 /// Builds an artificer sprite image with `outline_width` (`1` or `2` px) rim thickness.
-/// At 1 px the image stays `18×22`; at 2 px it expands by 1 px per edge (`20×24`, centred on
-/// the same pixel grid) with an extra 4-neighbour rim pass so the silhouette never clips.
+/// A pixel of basalt ink outside the seat colour separates it from bright clouds.
+/// On dark stone it recedes. Bake both rings once, centred on the same pixel grid.
 fn artificer_image(arch: Archetype, pose: Pose, rim: [u8; 4], outline_width: u8) -> Image {
     outlined_image(artificer_pixels(arch, pose, rim), rim, outline_width)
 }
 
 fn outlined_image(base: Vec<u8>, rim: [u8; 4], outline_width: u8) -> Image {
-    if outline_width <= 1 {
-        return image(WIZ_W, WIZ_H, base);
-    }
-    let nw = WIZ_W + 2;
-    let nh = WIZ_H + 2;
-    let mut padded = vec![0u8; (nw * nh * 4) as usize];
-    for y in 0..WIZ_H {
-        for x in 0..WIZ_W {
-            let src = ((y * WIZ_W + x) * 4) as usize;
-            let dst = (((y + 1) * nw + (x + 1)) * 4) as usize;
-            padded[dst..dst + 4].copy_from_slice(&base[src..src + 4]);
-        }
-    }
-    let snapshot = padded.clone();
-    let (wi, hi) = (nw as i32, nh as i32);
-    let opaque = |x: i32, y: i32| {
-        x >= 0 && y >= 0 && x < wi && y < hi && snapshot[((y * wi + x) * 4 + 3) as usize] == 255
+    let (w, h, pixels) = if outline_width > 1 {
+        bordered(WIZ_W, WIZ_H, &base, rim)
+    } else {
+        (WIZ_W, WIZ_H, base)
     };
-    for y in 0..hi {
-        for x in 0..wi {
-            if !opaque(x, y)
-                && [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .iter()
-                    .any(|(dx, dy)| opaque(x + dx, y + dy))
-            {
-                let i = ((y * wi + x) * 4) as usize;
-                padded[i..i + 4].copy_from_slice(&rim);
+    let (w, h, pixels) = bordered(w, h, &pixels, rgba("#0A0C10"));
+    image(w, h, pixels)
+}
+
+/// Grow the silhouette by one four-neighbour ring, leaving the source intact.
+fn bordered(w: u32, h: u32, pixels: &[u8], color: [u8; 4]) -> (u32, u32, Vec<u8>) {
+    let stride = (w + 2) as usize * 4;
+    let mut out = vec![0; stride * (h + 2) as usize];
+    for (y, row) in pixels.chunks_exact(w as usize * 4).enumerate() {
+        for (x, pixel) in row.chunks_exact(4).enumerate() {
+            if pixel[3] == 0 {
+                continue;
+            }
+            let i = (y + 1) * stride + (x + 1) * 4;
+            out[i..i + 4].copy_from_slice(pixel);
+            for j in [i - 4, i + 4, i - stride, i + stride] {
+                if out[j + 3] == 0 {
+                    out[j..j + 4].copy_from_slice(&color);
+                }
             }
         }
     }
-    image(nw, nh, padded)
+    (w + 2, h + 2, out)
 }
 
 /// Wardrobe coordinates: robe at (2,8), hat over it at (0,0). Move whole rows of
@@ -2396,7 +2393,7 @@ mod tests {
         let world = app.world_mut();
         let body = bodies.single(world).unwrap();
         let images = world.resource::<Assets<Image>>();
-        assert_eq!(images.get(&body.image).unwrap().size(), UVec2::new(20, 24));
+        assert_eq!(images.get(&body.image).unwrap().size(), UVec2::new(22, 26));
         world.resource_mut::<Actors>().match_generation = 0;
         app.update();
         let world = app.world();
@@ -2439,8 +2436,11 @@ mod tests {
             let edge = (row * WIZ_W as usize + 1) * 4;
             assert_eq!(&px[edge..edge + 4], rim);
             let wide = outlined_image(px, rim, 2);
-            let outer = (row * (WIZ_W + 2) as usize + 2) * 4;
-            assert_eq!(&wide.data.unwrap()[outer..outer + 4], rim);
+            let stride = wide.width() as usize * 4;
+            let outer = (row + 1) * stride + 3 * 4;
+            let pixels = wide.data.unwrap();
+            assert_eq!(&pixels[outer..outer + 4], rim);
+            assert_eq!(&pixels[outer - stride..outer - stride + 4], rgba("#0A0C10"));
         }
     }
 
@@ -2567,12 +2567,47 @@ mod tests {
     }
 
     #[test]
+    fn every_player_rim_has_ink_against_matching_clouds() {
+        let data = GameData::load().unwrap();
+        let luma = |hex: &str| {
+            crate::palette::hex_linear(hex)
+                .truncate()
+                .dot(Vec3::new(0.2126, 0.7152, 0.0722))
+                + 0.05
+        };
+        let ink = rgba("#0A0C10");
+        for mode in 0..=3 {
+            let colors =
+                crate::palette::colorblind_player_hexes(&data.present.render.player_colors, mode);
+            for (seat, color) in colors.iter().enumerate() {
+                assert!(luma(color) / luma("#0A0C10") >= 3.);
+                let rim = rgba(color);
+                let arch = Archetype::from_seat(seat);
+                for pose in ALL_POSES {
+                    for width in [1, 2] {
+                        let frame = artificer_image(arch, pose, rim, width);
+                        let stride = frame.width() as usize * 4;
+                        for row in frame.data.unwrap().chunks_exact(stride) {
+                            let mut line = row.chunks_exact(4).filter(|p| p[3] != 0);
+                            let Some(first) = line.next() else { continue };
+                            assert_eq!(first, ink);
+                            if let Some(last) = line.next_back() {
+                                assert_eq!(last, ink);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn outline_width_two_expands_silhouette_rim_without_clipping() {
         let rim = rgba("#3EEAD8");
         let img1 = artificer_image(Archetype::Lamplighter, Pose::Idle0, rim, 1);
         let img2 = artificer_image(Archetype::Lamplighter, Pose::Idle0, rim, 2);
-        assert_eq!(img1.size(), UVec2::new(WIZ_W, WIZ_H));
-        assert_eq!(img2.size(), UVec2::new(WIZ_W + 2, WIZ_H + 2));
+        assert_eq!(img1.size(), UVec2::new(WIZ_W + 2, WIZ_H + 2));
+        assert_eq!(img2.size(), UVec2::new(WIZ_W + 4, WIZ_H + 4));
         let count_rim = |img: &Image| {
             img.data
                 .as_ref()

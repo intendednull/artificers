@@ -998,10 +998,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   32 px up, and otherwise a few steps towards the rival first. Over 45 trials with two new and two old Zephyrs each it lost 33 HP a life to its
   own arcs instead of 45, but dealt 61 a life instead of 71 and won 18 trials against 26. Position explains little: casters who got 48 px or more
   away were still struck by 42% of their fogs (probably because the clouds of several Zephyrs run together).
-- **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
-  regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
-- **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
-  Players are always drawn over gas, but the contrast has not been filmed. Not new with the gas patches.
 - **Gas that is never the thickest anywhere keeps its plain channel color** (rare): it has no named cell to take its look from,
   so heavy gas shows Acid green and oily gas shows violet. Counted on `121ec934` in the practice cavern, over 196 pairs of
   clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.
