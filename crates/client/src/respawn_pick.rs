@@ -68,7 +68,6 @@ impl Plugin for RespawnPickPlugin {
                     .after(GameSet::Input)
                     .before(GameSet::Tick),
                 say_refused.after(GameSet::Tick),
-                suggest.after(GameSet::Camera),
             ),
         );
     }
