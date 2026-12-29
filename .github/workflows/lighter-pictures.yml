@@ -41,9 +41,9 @@ jobs:
         env:
           CARGO_PROFILE_WEB_STRIP: none
         run: |
-          sed -i 's/data-wasm-opt="z"/data-keep-debug="true"/;s/data-wasm-opt-params="[^"]*"//' web/index.html
+          sed -i 's/data-wasm-opt="z"/data-keep-debug="true" data-wasm-opt="0"/;s/data-wasm-opt-params="[^"]*"//' web/index.html
           nix develop --command rustc --version
-          nix develop --command trunk build --release --cargo-profile web --dist out
+          nix develop --command trunk build --cargo-profile web --dist out || nix develop --command trunk build --release --cargo-profile web --dist out
           nix develop --command node scripts/lighter-names.mjs out/client-*.wasm
           # Retain the named profile even when Binaryen cannot process the debug section.
           if nix develop --command wasm-opt out/client-*.wasm -Oz -g --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals -o symbols.wasm; then
