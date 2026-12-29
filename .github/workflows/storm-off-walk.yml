@@ -1,0 +1,100 @@
+name: Storm-off release walk
+
+# Throwaway browser verification of the web build from release-checks run 52493179034.
+# Runs only on pushes to wip/storm-off-walk; read-only permissions, no secrets, no cache saving.
+on:
+  push:
+    branches: [wip/storm-off-walk]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: storm-off-walk-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop 1280x720 + Powder Mill matches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: '52493179034'
+          github-token: ${{ github.token }}
+      - name: Walk hosted lobby, menus, turn match and Live Trial
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x out/relay
+          mkdir -p out/pics
+          "${XVFB:-Xvfb}" :91 -screen 0 1600x1000x24 -nolisten tcp &
+          xvfb_pid=$!
+          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          sleep 1.5
+          DISPLAY=:91 ARTIFICERS_NO_AUDIO=1 UI_WALK_MESA=1 LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=4 \
+            RELAY_BIN="$PWD/out/relay" STORM_OFF_MATCHES=1 \
+            nix develop .#browser --command \
+              node scripts/ui-walk.mjs --dist out/dist --relay --storm --size 1280x720 --shots out/pics/desktop 2>&1 \
+              | tee out/pics/desktop.log
+          tail -40 out/pics/desktop.log >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload desktop pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pics-desktop
+          path: out/pics
+          retention-days: 1
+
+  phone:
+    name: Phone 640x360 hosted lobby & menus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: '52493179034'
+          github-token: ${{ github.token }}
+      - name: Walk hosted lobby and menus at 640x360
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x out/relay
+          mkdir -p out/pics
+          "${XVFB:-Xvfb}" :92 -screen 0 1600x1000x24 -nolisten tcp &
+          xvfb_pid=$!
+          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          sleep 1.5
+          DISPLAY=:92 ARTIFICERS_NO_AUDIO=1 UI_WALK_MESA=1 LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=4 \
+            RELAY_BIN="$PWD/out/relay" \
+            nix develop .#browser --command \
+              node scripts/ui-walk.mjs --dist out/dist --relay --storm --mobile --size 640x360 --shots out/pics/phone 2>&1 \
+              | tee out/pics/phone.log
+          tail -40 out/pics/phone.log >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload phone pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pics-phone
+          path: out/pics
+          retention-days: 1

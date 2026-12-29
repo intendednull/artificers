@@ -158,7 +158,7 @@ const localChecks = [opt['element-map'],opt.arenas, livePick, opt.storm, opt.lea
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
-  if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
+  if (files.length || (relay && !opt.storm) || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile && !sharedLab) {
   for (const d of ['tests/ui/mobile', 'tests/ui/mobile/real'])
     for (const f of (await readdir(join(repo, d))).sort())
@@ -1426,13 +1426,18 @@ if (livePick) {
 if (opt.storm) {
   try {
     const {walkStorm} = await import('./storm-walk.mjs');
-    const pictures = await walkStorm({ui, send, evaluate, runStep, synced, shotDir});
+    const pictures = await walkStorm({ui, send, evaluate, runStep, synced, shotDir, mobile, sleep, W, H});
     console.log('pass storm', pictures.join(', '));
     results.push({suite: 'storm', pass: true});
   } catch (error) {
     failed++;
     console.log('FAIL storm ' + error.stack);
     results.push({suite: 'storm', pass: false, failure: error.message});
+    if (shotDir) {
+      const {data} = await send('Page.captureScreenshot', {format: 'png'});
+      await mkdir(shotDir, {recursive: true});
+      await writeFile(join(shotDir, `FAIL-storm-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
   }
   await finishWalk();
 }
