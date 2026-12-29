@@ -29,7 +29,9 @@ def match(mode,arena,bots,turns=False):
                     nina.shot('turn-'+str(i));nina.cast(2,'cast',power=.85,ms=2300,every=350)
                 else:time.sleep(2)
             else:
-                if i<4:nina.shot('trial-'+str(i))
+                if i in [0,2,4]:
+                    if 'btn.hud.watchers' in nina.nodes():nina.send(op='click',id='btn.hud.watchers')
+                    record(nina,'trial-'+str(i))
                 nina.cast([2,0,5][i%3],'shot',live=True,ms=1100,every=350);time.sleep(1)
     def play():
         last=None
@@ -46,7 +48,11 @@ def match(mode,arena,bots,turns=False):
                 host.click('btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm');break
     run_parallel(camera,guest,play)
     run_parallel(*[lambda p=p:check_end(p,'summary',mode) for p in pages])
+    def watch_again(p):
+        if over(p) and 'enabled' in p.nodes().get('btn.post.watch_replay',{}).get('flags',''):
+            p.click('btn.post.watch_replay')
+            replay(p,'own-replay',True)
     if over(host):
-        if mode==MODE:replay_three(host)
+        if mode==MODE:run_parallel(lambda:replay_three(host),lambda:watch_again(ada),lambda:watch_again(nina))
         else:host.click('btn.post.watch_replay');replay(host,'immediate')
     done(*pages)

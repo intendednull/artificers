@@ -9,9 +9,12 @@ TRACE="""(() => {
  const cards=[], get=k=>n[k]?.value||n[k]?.label;
  for(let i=0;i<6;i++){const v=n['hud.artificer.'+i+'.lives'];if(v)cards.push([v.value==='Out'?0:[...(v.value||'')].length,v.selected||false]);}
  const pick={}; for(const [k,v] of Object.entries(n)) if(k.includes('toast')||k==='hud.banner.turn'||k.includes('utility')||k.startsWith('btn.hud.spell.')){const b=v.bounds;pick[k]=[k.includes('spell.')?'':get(k),b&&[b.x,b.y,b.w,b.h].map(Math.round)];}
+ let obs=null;
+ if(g.running&&!g.catching_up){try{obs=window.__artificers_game.observe('brief');if(typeof obs==='string')obs=JSON.parse(obs)}catch{}}
+ const hp=Array.from({length:6},(_,i)=>get('hud.artificer.'+i+'.hp'));
  const e={cards,bar:get('hud.banner.turn'),why:get('readout.post.why'),winner:get('readout.post.winner'),replay:get('readout.replay.status'),mods:s.open_modals,screen:s.active_screen,pick};
- const key=JSON.stringify([e.screen,e.mods,e.cards,e.bar,e.why,e.winner,e.replay?.split(' /')[0],e.pick]);
- if((key!==last||g.cast_seq!==seq)&&tr.length<7000){tr.push({...e,at:Date.now(),tick:g.tick,lives:g.lives,casts:g.cast_seq!==seq?g.recent_casts:[],hp:g.hp});last=key;seq=g.cast_seq;}
+ const key=JSON.stringify([e.screen,e.mods,e.cards,e.bar,e.why,e.winner,e.replay?.split(' /')[0],e.pick,hp,g.lives]);
+ if((key!==last||g.cast_seq!==seq||obs?.events?.length)&&tr.length<7000){tr.push({...e,at:Date.now(),tick:g.tick,lives:g.lives,casts:g.cast_seq!==seq?g.recent_casts:[],hp,events:obs?.events,health:obs?.artificers?.map(a=>[a.hp,a.pos])});last=key;seq=g.cast_seq;}
  }catch{}},100);
 })()"""
 def init(*pages):
@@ -39,7 +42,7 @@ def record(p,tag):
     return u
 def waitpost(p,limit=120):
     return p.until(lambda h,u:'post_match' in h['modals'] and 'readout.post.winner' in u,limit)
-def replay(p,tag):
+def replay(p,tag,seek=False):
     if not p.until(lambda h,u:'readout.replay.status' in u,30):
         p.problem('no viewer '+tag);p.shot('failed-'+tag);return
     for i in range(5):
@@ -47,6 +50,12 @@ def replay(p,tag):
         if '4' in v and '0.' not in v: break
         p.click('btn.replay.speed')
     p.shot(tag+'-starts')
+    if seek:
+        p.send(op='wait',ms=4000)
+        b=p.nodes().get('slider.replay.timeline',{}).get('bounds','')
+        if ',' in b:
+            x,y,w,h=map(float,b.split(','))
+            p.send(op='click_at',x=round(x+w-2),y=round(y+h/2))
     if not p.until(lambda h,u:any(x in u.get('readout.replay.status',{}).get('value','') for x in ('Finished','Verified','Different','Incomplete')),300):
         p.problem('did not finish '+tag)
     record(p,tag+'-end')
@@ -62,11 +71,11 @@ def replay_three(p):
     p.click('btn.post.watch_replay'); replay(p,'immediate')
     if path:
         p.click('station.hub.simulator','btn.title.replay_import');p.send(op='wait',ms=700)
-        p.send(op='file',id='btn.import.replay_file',path=path,accept='.artreplay');replay(p,'file')
+        p.send(op='file',id='btn.import.replay_file',path=path,accept='.artreplay');replay(p,'file',True)
     if code:
         p.click('station.hub.simulator','btn.title.replay_import');p.send(op='wait',ms=700)
         js(p,"localStorage.setItem('__clip',window.__copied||'')");p.click('btn.import.paste');p.send(op='wait',ms=1000)
-        p.click('btn.import.confirm');replay(p,'code')
+        p.click('btn.import.confirm');replay(p,'code',True)
     else:p.problem('no code copied')
 def watch(p):
     if 'btn.craft.cancel' in p.nodes():p.click('btn.craft.cancel')
@@ -77,6 +86,9 @@ def check_end(p,tag,mode):
         p.problem('summary missing');p.shot('missing-end');return
     u=record(p,tag);save(p,tag)
     tell(p.name,'final state',**state(p))
+    if mode==MODE and 'panel.post.cast_log' in u:
+        lines=(u['panel.post.cast_log'][1] or '').splitlines()
+        tell(p.name,'credited',rows=[x for x in lines if ' KO' in x])
     if mode!=MODE and 'readout.post.why' in u:p.problem('unexpected reason')
 def run_parallel(*jobs):
     def wrapped(f):
