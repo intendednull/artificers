@@ -21,6 +21,10 @@ points in the scores. Check the log heading against the sum across players, incl
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
 
+**Score panel.** Recheck the upper left spawn on The Powder Mill on desktop and phone.
+The active row used to tint the player behind it even after the panel faded. Keep the
+arrow visible and check that the glow stays off until the player clears the edge.
+
 **Players in gas.** Fire swallowed the orange rim and Hex Ooze swallowed pink. Recheck both in
 six-seat matches on The Powder Mill and Crystal Conduit with the narrow and wide rims. Look for
 scattered amber grains in Gunpowder and dark crosses in Brimstone, including the spell preview.
