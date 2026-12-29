@@ -3005,8 +3005,8 @@ fn toolbar_review_an_open_menu_does_not_outlive_its_button() {
 fn toolbar_review_exact_cutoffs_and_the_lobby_without_duel() {
     for lobby in [false, true] {
         for usable in [
-            512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780, 799, 800,
-            844,
+            450, 480, 512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780,
+            799, 800, 844,
         ] {
             let width = usable.max(640);
             let side = (width - usable) as f32 / 2.;
@@ -3608,7 +3608,16 @@ fn phone_anvil_shows_both_prices_inside_their_combo_cards() {
     let mut errors = BTreeSet::new();
     for (size, safe) in anvil_phones() {
         let mut app = open_phone_anvil(size, safe);
-        core::with(|c| c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id())));
+        core::with(|c| {
+            if c.bounds.contains_key(&ids::BTN_CRAFT_COMBOS.id()) {
+                c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+            } else {
+                c.act(UiAction::Select {
+                    id: ids::SELECT_CRAFT_MORE.id(),
+                    option: "Combos".into(),
+                });
+            }
+        });
         let count = core::with(|c| c.shell.model.options(&ids::SELECT_COMBO_LESSON.id()).len());
         assert!(count > 1);
         for lesson in 0..count {
@@ -3624,7 +3633,12 @@ fn phone_anvil_shows_both_prices_inside_their_combo_cards() {
                 &bevy::text::TextLayoutInfo,
             )>();
             let mut seen = 0;
+            let mut help = None;
             for (text, parent, node, xf, info) in texts.iter(app.world()) {
+                let line = Rect::from_center_size(xf.translation, node.size().max(info.size));
+                if text.0.starts_with("Tap a row") {
+                    help = Some(line);
+                }
                 let Some(card) = app
                     .world()
                     .get::<ChildOf>(parent.parent())
@@ -3645,7 +3659,6 @@ fn phone_anvil_shows_both_prices_inside_their_combo_cards() {
                     app.world().get::<ComputedNode>(card).unwrap(),
                     app.world().get::<UiGlobalTransform>(card).unwrap(),
                 );
-                let line = Rect::from_center_size(xf.translation, node.size().max(info.size));
                 if !bounds.inflate(-1.).contains(line.max)
                     || !bounds.inflate(-1.).contains(line.min)
                     || bounds.max.y > size.y - safe.bottom
@@ -3657,7 +3670,22 @@ fn phone_anvil_shows_both_prices_inside_their_combo_cards() {
                 }
             }
             assert_eq!(seen, 2, "{size} {lesson}");
-            core::with(|c| c.act(UiAction::Click(ids::BTN_COMBO_NEXT.id())));
+            core::with(|c| {
+                let rule = c.bounds[&ids::READOUT_COMBO_RULE.id()];
+                let cavern = c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()];
+                let card = c.bounds[&ids::BTN_COMBO_B.id()];
+                let hint = help.unwrap();
+                if rule.y < c.bounds[&ids::BTN_COMBO_PREV.id()].y
+                    || rule.y + rule.h > cavern.y
+                    || hint.min.y < (cavern.y + cavern.h) as f32
+                    || hint.min.x < (card.x + card.w) as f32
+                    || hint.max.x > size.x - safe.right
+                    || hint.max.y > size.y - safe.bottom
+                {
+                    errors.insert(format!("{size} cut {} lesson {lesson} rule {rule:?} cavern {cavern:?} hint {hint:?}", safe.left));
+                }
+                c.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+            });
         }
     }
     assert!(

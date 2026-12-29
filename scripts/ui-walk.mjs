@@ -3851,6 +3851,11 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await shoot('swift');
     await runStep({do:'drag',from:'slot.craft.rune.0',to:'slot.craft.rune.1'});
     await shoot('dropped');
+    const afterDrop = (await ui('snapshot')).nodes;
+    if (!afterDrop['slot.craft.rune.1'].selected || afterDrop['btn.craft.util.gust_wave']) throw Error('wrong selection after reordering');
+    await tap('btn.craft.paint_item');
+    if (!(await ui('snapshot')).nodes['canvas.anvil.grid']) throw Error('missing painting grid');
+    await shoot('paint');
     await reset();
     await tap('input.craft.book_name');
     await evaluate("(() => {const e=document.getElementById('artificers-kb-input');e.setSelectionRange(0,e.value.length)})()");
@@ -3868,6 +3873,10 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await shoot('combo-b');
     await tap('btn.combo.next');
     await shoot('next');
+    for (let i=3; i<=27; ++i) {
+      await tap('btn.combo.next');
+      if ([6,11,16,21,27].includes(i)) await shoot('lesson-'+i);
+    }
     console.log('pass Phone Anvil');
     results.push({suite: 'books', pass: true});
   } catch (e) {

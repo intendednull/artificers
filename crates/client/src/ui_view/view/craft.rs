@@ -1148,7 +1148,13 @@ pub(super) fn name_field<'a>(
                 174.
             }),
             min_width: Val::Px(if compact {
-                if spell { PHONE_SPELL_W } else { 52. }
+                if spell {
+                    // After the toolbar folds, let the spell wrap a little earlier on
+                    // a 568 px phone with two large cutouts. Keep Book and Save in reach.
+                    (ctx.usable_viewport().x - 400.).clamp(44., PHONE_SPELL_W)
+                } else {
+                    52.
+                }
             } else {
                 112.
             }),

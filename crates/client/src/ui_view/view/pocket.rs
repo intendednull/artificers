@@ -82,7 +82,13 @@ pub(super) fn button(
         }
         row.spawn((
             Text::new(text.to_owned()),
-            t.body_font_px(if text.len() > 11 { 12.0 } else { 13.0 }),
+            t.body_font_px(if text.lines().count() >= 3 {
+                11.
+            } else if text.len() > 11 {
+                12.0
+            } else {
+                13.0
+            }),
             TextColor(if anvil && primary && n.enabled {
                 t.void
             } else if anvil && n.selected {
