@@ -95,7 +95,12 @@ pub fn see_through(
     rig: Option<Res<CameraRig>>,
     actors: Option<Res<Actors>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut panels: Query<(&Panel, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor)>,
+    mut panels: Query<(
+        &Panel,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &mut BackgroundColor,
+    )>,
     mut rows: Query<(&Highlight, &mut BackgroundColor, &mut BorderColor), Without<Panel>>,
     mut fade: Local<Fade>,
 ) {

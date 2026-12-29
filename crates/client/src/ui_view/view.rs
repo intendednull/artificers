@@ -5828,7 +5828,9 @@ impl SlimRow {
                 bottom: if self.is_active { glow } else { t.ink_border },
             },
         ))
-        .insert_if(super::roster::Highlight, || self.is_active && live.is_some())
+        .insert_if(super::roster::Highlight, || {
+            self.is_active && live.is_some()
+        })
         .with_children(|row| {
             if self.is_active {
                 row.spawn((
