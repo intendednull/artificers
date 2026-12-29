@@ -11,11 +11,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **v0.47.0 · SIM 47 · room protocol 12** (2026-12-29)
 
-- Hosts can pick **Alchemical Storm** under Match Rules. Acid rain eats through cover, lightning hits the oil, then ember meteors fall. After two passes the sky picks the highest player, even under a roof. Rising Lava Tide stays the default. In turns the notice says “Next round: …”, in real time “Next: …”.
-- **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you.
-- The cast log groups the Storm’s hits. Players keep their awards. Phones get the same rain with half the texture data per cell.
-- The arenas are unchanged. The new simulation needs a matching game version in every seat. See [the weather rules](creative-design.md#alchemical-storm) and [the keg tests](playtest/keg-launches.md).
-- **Checks:** the full release checks passed on `e688c15f` (run 52469434200), all eleven browser suites included. All bot matches in two overlapping sets of 400 and 240, with either finale, ended. The play-through covered both features in turns, Live Trials and Crown Hunt, watchers, replays and reloads, and found nothing left to stop the release. A late-join test that forgot one genuine live entry was corrected and passed 20 of 20.
+- **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you. See [the keg tests](playtest/keg-launches.md).
+- **A second finale is built but not offered.** `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` is off: the menu leaves the Alchemical Storm out, rooms refuse it, and an old choice falls back to Rising Lava Tide. Switching it on needs no new simulation or protocol. See [the weather rules](creative-design.md#alchemical-storm).
+- The arenas are unchanged. The new simulation needs a matching game version in every seat.
+- **Checks:** the full release checks passed on `e8c042d4` (run 52493179034), all eleven browser suites included. The play-through (on `e688c15f`, the same code with the second finale switched on) covered kegs, turns, Live Trials, Crown Hunt, watchers, replays and reloads and found nothing left to stop the release. Built by GPT-6.3 Astra and Gemini 4 Neon, reviewed by Gemini 4 Neon and Claude Opus 5.6.
   Not tested: real phones and other browsers than Chromium. Players on v0.46.0 have to update to play online.
 
 **The seventh browser update on top of v0.46.0** (2026-12-29, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
