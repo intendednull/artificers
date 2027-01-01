@@ -75,7 +75,7 @@ function recordConnections() {
 }
 
 export async function runSharedLab({
-  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, live = false, mobile, safeArea, inspectLayout,
+  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, live = false, mobile, safeArea, inspectLayout, lostPicture,
 }) {
   const contexts = [];
   const pages = [];
@@ -154,13 +154,17 @@ export async function runSharedLab({
     }
   }
 
-  async function open(name, invite, { temporary = false, touch = false, idleMs = 0 } = {}) {
-    const { browserContextId } = await send('Target.createBrowserContext', {}, '');
-    contexts.push(browserContextId);
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
+  async function open(name, invite, { temporary = false, touch = false, idleMs = 0, sameBrowser } = {}) {
+    let browserContextId = sameBrowser?.context;
+    if (!browserContextId) {
+      ({ browserContextId } = await send('Target.createBrowserContext', {}, ''));
+      contexts.push(browserContextId);
+    }
+    // A second tab of one profile gets its own window, or the first one would be hidden.
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId, ...(sameBrowser && { newWindow: true }) }, '');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = {
-      name, touch, sid: sessionId, nextFinger: 2, lastInput: Date.now(), idle: idleMs > 0,
+      name, touch, sid: sessionId, context: browserContextId, nextFinger: 2, lastInput: Date.now(), idle: idleMs > 0,
       width: mobile && !touch ? 1280 : W,
       height: mobile && !touch ? 720 : H,
       send: (method, args = {}) => {
@@ -202,10 +206,10 @@ export async function runSharedLab({
     pages.push(p);
     requireState(await p.eval('!location.hash && !window.__artificers_ui.view().manual_clock'),
       name + ' did not enter the live guest shell with a clean URL');
-    const touchName = name === 'player' ? 'Sunstone' : 'Moonstone';
+    const touchName = name === 'player' || sameBrowser ? 'Sunstone' : 'Moonstone';
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
-      party: invite ? 'fresh' : undefined,
-      name: touch || (watching && name === 'linked') ? touchName : temporary ? 'Skyglass' : undefined,
+      party: sameBrowser ? 'returning' : invite ? 'fresh' : undefined,
+      name: sameBrowser ? undefined : touch || (watching && name === 'linked') ? touchName : temporary ? 'Skyglass' : undefined,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
         name + ' initiated a connection before accepting the invitation'),
@@ -722,6 +726,21 @@ export async function runSharedLab({
     const invite = await until('party creation', async () => (await host.snap()).nodes['readout.party.code']?.value);
     requireState(/^[0-9A-Z]{13}$/.test(invite), 'Invalid party invitation');
     await hit(host, 'btn.party.close');
+
+    if (lostPicture) {
+      const { watchingTab } = await import('./lost-picture-walk.mjs');
+      phase('one browser joins with two tabs');
+      const player = await open('player', invite, { touch: mobile });
+      const tab = await open('tab', invite, { touch: mobile, sameBrowser: player });
+      const raw = async (p, tag, data) => {
+        if (!shotDir) return;
+        await mkdir(shotDir, { recursive: true });
+        await writeFile(join(shotDir, `shared-${tag}-${p.name}.png`), Buffer.from(data, 'base64'));
+      };
+      await watchingTab({ host, player, tab, send, until, hit, phase, shot: Object.assign((p, tag) => shot(p, tag), { raw }),
+        frames, chargedShot, live, mouse, log });
+      return 0;
+    }
 
     phase('a friend joins by link');
     const linked = await open('linked', invite, { touch: mobile });

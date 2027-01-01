@@ -80,10 +80,10 @@ function diag(s) {
   return parts.join(' ');
 }
 
-export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false, newcomer = false, stallProxy = null }) {
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false, newcomer = false, stallProxy = null, lostPicture, phone = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
-  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
+  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full || lostPicture ? 600 : 240));
   const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
   // Opt-in live backlog measurement. Keep the normal single-drop walk
   // unchanged. A guest in the log window can replay missed bundles.
@@ -115,14 +115,16 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
       await send('Runtime.enable', {}, sessionId);
       await send('Page.enable', {}, sessionId);
-      const mobile = finalTide && name === 'guest';
+      const mobile = (finalTide || phone) && name === 'guest';
+      const [width, height] = finalTide && mobile ? [800, 360] : phone && !mobile ? [1280, 720] : [W, H];
       const url = new URL(pageUrl);
       if (stallProxy && name === 'guest') url.port = stallProxy.port;
+      if (phone && !mobile) url.searchParams.delete('layout');
       if (mobile) {
         url.searchParams.set('layout','compact_touch');
         await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5},sessionId);
       }
-      await send('Emulation.setDeviceMetricsOverride', { width: mobile ? 800 : W, height: mobile ? 360 : H, deviceScaleFactor: 1, mobile }, sessionId);
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }, sessionId);
       await send('Page.addScriptToEvaluateOnNewDocument', { source: TRACK_WS }, sessionId);
       if (ownBody && name === 'guest') {
         const { recorderSource } = await import('./own-body-walk.mjs');
@@ -130,7 +132,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       }
       await send('Page.navigate', { url: url.href }, sessionId);
       const p = {
-        name,
+        name, width, height, touch: mobile,
         sid: sessionId,
         eval: (e) => evaluate(e, sessionId),
         ui: (m, a) => evaluate(`window.__artificers_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
@@ -157,7 +159,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         if (await p.eval('window.__sockets.length')) throw Error('Relay opened before choosing a name');
       } });
       await p.ui('cmd', {reset: {real: true, ...(mobile ? {layout:'compact_touch'} : {})}});
-      if (mobile) await p.ui('cmd',{safe_area:{top:0,right:44,bottom:16,left:44}});
+      if (finalTide && mobile) await p.ui('cmd',{safe_area:{top:0,right:44,bottom:16,left:44}});
       await assertNoWelcome({send, evaluate, sid:sessionId, mobile});
       return p;
     }
@@ -235,7 +237,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (finalTide) {
       const {enableReducedFlash} = await import('./final-tide.mjs');
       await enableReducedFlash(guest, until);
-    } else if (!ownBody && !newcomer && !stallProxy) {
+    } else if (!ownBody && !newcomer && !stallProxy && !lostPicture) {
       // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
       for (let i = 0; i < 3; i++) {
         await host.click('btn.lobby.add_bot');
@@ -285,7 +287,14 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (live) {
       await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
       await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
-      if (!finalTide && !ownBody) {
+      if (lostPicture) {
+        for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
+        await host.act({ Select: { id: 'select.lobby.sudden_death', option: 'Off' } });
+        await until(guest, 'Sudden Death off', 10, (s) => val(s, 'select.lobby.sudden_death') === 'Off');
+        for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
+      }
+      // Only the part about the page that drives a bot has one: nobody else disturbs the measurements.
+      if (!finalTide && !ownBody && (!lostPicture || lostPicture === 'host')) {
         await host.click('btn.lobby.add_bot');
         await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
       }
@@ -326,6 +335,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (newcomer) {
       const { walkNewcomer } = await import('./newcomer-walk.mjs');
       return walkNewcomer({ host, guest, openPage, until, play, code, live, consoleErrors, log });
+    }
+    if (lostPicture) {
+      const { walkLostPicture } = await import('./lost-picture-walk.mjs');
+      return walkLostPicture({ host, guest, send, shotDir, live, part: lostPicture, consoleErrors, checkDeadline, log });
     }
     if (stallProxy) {
       const { walkStall } = await import('./stall-walk.mjs');

@@ -26,6 +26,8 @@
 //   scripts/ui-walk.mjs --e2e --own-body --hidden-page [--shots DIR] the guest's page is hidden for 30 s instead
 //   scripts/ui-walk.mjs --e2e --newcomer [--live] [--shots DIR] somebody new enters the code of a running match
 //   scripts/ui-walk.mjs --e2e --stall [--shots DIR]     the guest's network stands still for 7.8 s in its own turn
+//   scripts/ui-walk.mjs --e2e --lost-picture PART [--live] [--mobile]   the browser takes the WebGL picture away mid-match
+//                                                       (lost-picture-walk.mjs; scripts/lost-picture.sh runs every part)
 //   ... --query 'blit=sprite&fx=0'                      extra page options (crates/client/src/config.rs)
 //   scripts/ui-walk.mjs --welcome [--mobile]            first visit, saved name, invitation and temporary guest
 //   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
@@ -132,6 +134,15 @@ if (finalTide) {
     throw Error('--final-tide uses --e2e, one local relay, Gallows Bridges and two fixed layouts');
 }
 const ownBody = !!opt['own-body'];
+const lostPicture = opt['lost-picture'];
+if (lostPicture) {
+  const { PARTS } = await import('./lost-picture-walk.mjs');
+  if (!PARTS.includes(lostPicture)) throw Error('--lost-picture takes one of ' + PARTS.join(', '));
+  if (lostPicture === 'watching' ? !opt.watching || e2e : !e2e || ownBody || finalTide || opt.newcomer || opt.stall || opt.arena)
+    throw Error('--lost-picture goes with --e2e, or with --watching for the part watching');
+  if (lostPicture === 'late' && !opt.live) throw Error('--lost-picture late needs --live');
+  if (new URL(RELAY).hostname !== '127.0.0.1') throw Error('--lost-picture uses the local relay');
+}
 if (opt['hidden-host'] && !p2p) throw Error('--hidden-host goes with --p2p');
 if (opt['hidden-page'] && !ownBody) throw Error('--hidden-page goes with --own-body');
 if ((opt.newcomer || opt.stall) && (!e2e || ownBody || finalTide || mobile || (opt.newcomer && opt.stall))) throw Error('--newcomer and --stall go with --e2e');
@@ -401,7 +412,7 @@ if (e2e) {
   try {
     code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H,
       live: !!opt.live || finalTide || ownBody, arena: finalTide ? 'Gallows Bridges' : opt.arena, finalTide, ownBody, hiddenPage: !!opt['hidden-page'],
-      newcomer: !!opt.newcomer, stallProxy });
+      newcomer: !!opt.newcomer, stallProxy, lostPicture, phone: !!lostPicture && mobile });
   } finally {
     ws.close();
     proc.kill();
@@ -417,7 +428,7 @@ if (partyWalk) {
   let code = 1;
   try {
     code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
-      W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, live: !!opt.live, mobile, safeArea, inspectLayout });
+      W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, live: !!opt.live, mobile, safeArea, inspectLayout, lostPicture });
     // Both release friends walks also watch a Live Trial in three fresh profiles.
     if (!code && opt.meet && opt.watching && !opt.live) {
       code = await run({ send, evaluate, pageUrl: baseUrl, shotDir: shotDir && join(shotDir, 'live'), consoleErrors,
