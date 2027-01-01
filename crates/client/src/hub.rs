@@ -792,4 +792,571 @@ mod tests {
         assert_eq!(nearest(me.pos.x, me.pos.y).unwrap().id, "simulator");
         assert!(nearest(232, 160).is_none());
     }
+
+    /// Sentinel clear colour used to detect any sky spill outside the Lab or bare clip gaps inside
+    /// windows / doorway openings.
+    const SENTINEL_BG: [u8; 4] = [0xFE, 0x01, 0xFE, 0xFF];
+
+    #[derive(Clone, Copy, Debug)]
+    struct SkyPlacement {
+        rect: Rect,
+        tx: f32,
+        ty: f32,
+    }
+
+    struct LabArt {
+        sky: Vec<u8>,
+        arch: Vec<u8>,
+        floor: Vec<u8>,
+        /// True for every Lab cell inside one of the four animated station sprite bounding boxes.
+        station_mask: Vec<bool>,
+    }
+
+    impl LabArt {
+        fn build() -> Self {
+            let mut station_mask = vec![false; art::W * art::H];
+            for s in STATIONS {
+                let (w, h, _) = art::station(s.id, 0);
+                let x0 = (s.x - (w as i32) / 2).max(0) as usize;
+                let x1 = (s.x + (w as i32 + 1) / 2).min(art::W as i32) as usize;
+                let y0 = (STAGE as i32 - h as i32).max(0) as usize;
+                let y1 = (STAGE as i32).min(art::H as i32) as usize;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        station_mask[y * art::W + x] = true;
+                    }
+                }
+            }
+            Self {
+                sky: art::backdrop(),
+                arch: art::architecture(),
+                floor: art::foundation(),
+                station_mask,
+            }
+        }
+    }
+
+    fn blend_over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
+        let a = u32::from(src[3]);
+        if a == 0 {
+            return dst;
+        }
+        if a == 255 {
+            return src;
+        }
+        let inv = 255 - a;
+        [
+            ((u32::from(src[0]) * a + u32::from(dst[0]) * inv + 127) / 255) as u8,
+            ((u32::from(src[1]) * a + u32::from(dst[1]) * inv + 127) / 255) as u8,
+            ((u32::from(src[2]) * a + u32::from(dst[2]) * inv + 127) / 255) as u8,
+            255,
+        ]
+    }
+
+    /// Cell-resolution framebuffer size produced by `camera::place_world` for the Lab at `view`.
+    fn lab_world_target_size(view: Vec2) -> UVec2 {
+        let ppc = fit(view).max(0.01);
+        let even = |v: f32| ((v.ceil() as u32 + 2).div_ceil(2) * 2).max(2);
+        UVec2::new(even(view.x / ppc), even(view.y / ppc))
+    }
+
+    /// Software composite of the Lab's static + sky layers into the `WorldCamera` cell target
+    /// (`cam` at `Vec2::ZERO`, `target` even × even), returning RGBA8 pixels (top row first).
+    fn composite_lab_target(art: &LabArt, sky: SkyPlacement, target: UVec2) -> Vec<u8> {
+        let tw = target.x as usize;
+        let th = target.y as usize;
+        let mut out = vec![0u8; tw * th * 4];
+        for px in out.chunks_exact_mut(4) {
+            px.copy_from_slice(&SENTINEL_BG);
+        }
+
+        // Bevy `Sprite` centered at `(sky.tx, sky.ty)` with size `sky.rect.size()`.
+        let sky_w = sky.rect.width();
+        let sky_h = sky.rect.height();
+        let sky_min_x = sky.tx - sky_w * 0.5;
+        let sky_max_x = sky.tx + sky_w * 0.5;
+        let sky_min_y = sky.ty - sky_h * 0.5;
+        let sky_max_y = sky.ty + sky_h * 0.5;
+
+        let half_tw = tw as f32 * 0.5;
+        let half_th = th as f32 * 0.5;
+
+        for row in 0..th {
+            // World Y runs upward: top row (`row = 0`) has center `half_th - 0.5`.
+            let wy = half_th - (row as f32 + 0.5);
+            for col in 0..tw {
+                let wx = (col as f32 + 0.5) - half_tw;
+                let mut dst = SENTINEL_BG;
+
+                // Layer 1: `Part::Sky` (z = -5).
+                if wx >= sky_min_x && wx < sky_max_x && wy >= sky_min_y && wy < sky_max_y {
+                    let u = (sky.rect.min.x + (wx - sky_min_x)).floor() as i32;
+                    let v = (sky.rect.min.y + (sky_max_y - wy)).floor() as i32;
+                    if (0..art::W as i32).contains(&u) && (0..art::H as i32).contains(&v) {
+                        let i = (v as usize * art::W + u as usize) * 4;
+                        dst = [art.sky[i], art.sky[i + 1], art.sky[i + 2], art.sky[i + 3]];
+                    }
+                }
+
+                // Layers 2 & 3: stationary `Part::Frame` (`architecture` z = -4, `foundation` z = 1).
+                let lx = (wx + WIDTH * 0.5).floor() as i32;
+                let ly = (HEIGHT * 0.5 - wy).floor() as i32;
+                if (0..art::W as i32).contains(&lx) && (0..art::H as i32).contains(&ly) {
+                    let i = (ly as usize * art::W + lx as usize) * 4;
+                    let arch = [
+                        art.arch[i],
+                        art.arch[i + 1],
+                        art.arch[i + 2],
+                        art.arch[i + 3],
+                    ];
+                    let floor = [
+                        art.floor[i],
+                        art.floor[i + 1],
+                        art.floor[i + 2],
+                        art.floor[i + 3],
+                    ];
+                    dst = blend_over(dst, arch);
+                    dst = blend_over(dst, floor);
+                }
+
+                let o = (row * tw + col) * 4;
+                out[o..o + 4].copy_from_slice(&dst);
+            }
+        }
+        out
+    }
+
+    /// Validates one rendered Lab frame against the idle (`offset = 0`) reference across one
+    /// viewport: sky stays inside the Lab, covers every window opening, shifts by the expected
+    /// integer cell offset, and leaves every stationary non-station pixel aligned.
+    fn validate_lab_parallax_frame(
+        art: &LabArt,
+        sky: SkyPlacement,
+        expected_offset: i32,
+        idle_fb: &[u8],
+        view: Vec2,
+        safe_area: crate::shell::SafeAreaInsets,
+    ) -> Result<usize, String> {
+        let target = lab_world_target_size(view);
+        let tw = target.x as usize;
+        let th = target.y as usize;
+        let ppc = fit(view);
+
+        // Screen-space projection of the Lab and the sky sprite (with insets verified separately).
+        let lab_screen_left = view.x * 0.5 - WIDTH * 0.5 * ppc;
+        let lab_screen_right = view.x * 0.5 + WIDTH * 0.5 * ppc;
+        let sky_world_left = sky.tx - sky.rect.width() * 0.5;
+        let sky_world_right = sky.tx + sky.rect.width() * 0.5;
+        let sky_screen_left = view.x * 0.5 + sky_world_left * ppc;
+        let sky_screen_right = view.x * 0.5 + sky_world_right * ppc;
+        if sky_screen_left < lab_screen_left - 1e-3 || sky_screen_right > lab_screen_right + 1e-3 {
+            return Err(format!(
+                "sky protrudes outside Lab at {}x{} (insets {:?}): sky_x=[{:.2}, {:.2}] lab_x=[{:.2}, {:.2}]",
+                view.x,
+                view.y,
+                safe_area,
+                sky_screen_left,
+                sky_screen_right,
+                lab_screen_left,
+                lab_screen_right
+            ));
+        }
+        // On phone viewports with side insets, confirm the Lab stays centered and insets don't
+        // clip the Lab or shift its margins asymmetrically.
+        if safe_area.left > 0.0 || safe_area.right > 0.0 {
+            let margin_left = lab_screen_left;
+            let margin_right = view.x - lab_screen_right;
+            if (margin_left - margin_right).abs() > 1e-3 {
+                return Err(format!(
+                    "asymmetric Lab margins at {}x{}: left={margin_left:.2} right={margin_right:.2}",
+                    view.x, view.y
+                ));
+            }
+        }
+
+        let fb = composite_lab_target(art, sky, target);
+        let half_tw = tw as i32 / 2;
+        let half_th = th as i32 / 2;
+        let lab_col0 = half_tw - (art::W as i32 / 2);
+        let lab_row0 = half_th - (art::H as i32 / 2);
+
+        let mut window_changed = 0usize;
+        for row in 0..th {
+            for col in 0..tw {
+                let o = (row * tw + col) * 4;
+                let got = [fb[o], fb[o + 1], fb[o + 2], fb[o + 3]];
+                let idle = [idle_fb[o], idle_fb[o + 1], idle_fb[o + 2], idle_fb[o + 3]];
+
+                let lx = col as i32 - lab_col0;
+                let ly = row as i32 - lab_row0;
+                let in_lab = (0..art::W as i32).contains(&lx) && (0..art::H as i32).contains(&ly);
+
+                if !in_lab {
+                    // Outside the Lab: moving sky must never spill into letterbox margins.
+                    if got != SENTINEL_BG {
+                        return Err(format!(
+                            "moving layer spilled outside Lab at {}x{} target ({col},{row}) lab ({lx},{ly}): got={got:?}",
+                            view.x, view.y
+                        ));
+                    }
+                    continue;
+                }
+
+                let lx_u = lx as usize;
+                let ly_u = ly as usize;
+                if art.station_mask[ly_u * art::W + lx_u] {
+                    // Exclude animated station pixels.
+                    continue;
+                }
+
+                let i = (ly_u * art::W + lx_u) * 4;
+                let arch_a = art.arch[i + 3];
+                let floor_a = art.floor[i + 3];
+                let opaque_static = arch_a == 255 || floor_a == 255;
+
+                if opaque_static {
+                    // Stationary masonry, arches, and edges must match the idle frame pixel-for-pixel.
+                    if got != idle {
+                        return Err(format!(
+                            "stationary edge moved at ({lx},{ly}) offset={expected_offset}: got={got:?} idle={idle:?}"
+                        ));
+                    }
+                } else {
+                    // Open window / doorway pixel: sky must cover it completely (never sentinel).
+                    if got == SENTINEL_BG {
+                        return Err(format!(
+                            "uncovered window pixel at ({lx},{ly}) offset={expected_offset} (sky rect={:?} tx={})",
+                            sky.rect, sky.tx
+                        ));
+                    }
+                    // Verify the exact expected shifted backdrop pixel under architecture alpha.
+                    let src_x = lx - expected_offset;
+                    if !(0..art::W as i32).contains(&src_x) {
+                        return Err(format!(
+                            "window pixel ({lx},{ly}) maps outside backdrop at offset={expected_offset}"
+                        ));
+                    }
+                    let si = (ly_u * art::W + src_x as usize) * 4;
+                    let expected_sky = [
+                        art.sky[si],
+                        art.sky[si + 1],
+                        art.sky[si + 2],
+                        art.sky[si + 3],
+                    ];
+                    let arch = [art.arch[i], art.arch[i + 1], art.arch[i + 2], arch_a];
+                    let floor = [art.floor[i], art.floor[i + 1], art.floor[i + 2], floor_a];
+                    let expected = blend_over(blend_over(expected_sky, arch), floor);
+                    if got != expected {
+                        return Err(format!(
+                            "sky pixel mismatch at ({lx},{ly}) offset={expected_offset}: got={got:?} expected={expected:?}"
+                        ));
+                    }
+                    if got != idle {
+                        window_changed += 1;
+                    }
+                }
+            }
+        }
+        Ok(window_changed)
+    }
+
+    fn parallax_test_app(data: &GameData) -> App {
+        let mut app = App::new();
+        let level = map(data);
+        let mut lab = Lab {
+            level,
+            state: default(),
+            practice_target: default(),
+            sand: data.mat("Sand"),
+            skin: None,
+            shared: false,
+            shared_skins: Vec::new(),
+            art_revision: 0,
+            skin_doc: None,
+            last_request: 0,
+            practice: false,
+            arrived: false,
+            through_door: false,
+            door: Door::default(),
+            frozen: false,
+            visible: true,
+            ui_only: false,
+        };
+        lab.state.active = true;
+        lab.state.lab_loaded = true;
+        app.insert_resource(crate::config::Config::defaults())
+            .insert_resource(Time::<Real>::default())
+            .insert_resource(Actors::default())
+            .insert_resource(crate::input::LocalInput::default())
+            .insert_resource(SimClock::default())
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<CellMaterial>>()
+            .insert_resource(lab)
+            .add_systems(Startup, decorate)
+            .add_systems(Update, present);
+        app
+    }
+
+    #[test]
+    fn lab_parallax_covers_windows_stays_inside_lab_and_keeps_edges_across_viewports() {
+        let data = GameData::load().unwrap();
+        let art = LabArt::build();
+        let room = map(&data);
+        let mut source = sandbox(&data, &room, data.tables.default_spellbook.clone()).unwrap();
+        let mut app = parallax_test_app(&data);
+
+        let viewports = [
+            (
+                Vec2::new(1280., 720.),
+                crate::shell::SafeAreaInsets::default(),
+            ),
+            (
+                Vec2::new(844., 390.),
+                crate::shell::SafeAreaInsets::default(),
+            ),
+            (
+                Vec2::new(800., 360.),
+                crate::shell::SafeAreaInsets {
+                    top: 0.,
+                    right: 44.,
+                    bottom: 16.,
+                    left: 44.,
+                },
+            ),
+        ];
+
+        // Idle reference frames (offset = 0) for each viewport.
+        let idle_sky = SkyPlacement {
+            rect: Rect::new(0., 0., WIDTH, HEIGHT),
+            tx: 0.,
+            ty: 0.,
+        };
+        let idle_fbs: Vec<Vec<u8>> = viewports
+            .iter()
+            .map(|(v, _)| composite_lab_target(&art, idle_sky, lab_world_target_size(*v)))
+            .collect();
+
+        // Prime initial frame at spawn (offset = 0).
+        app.world_mut().resource_mut::<Actors>().artificers = source.artificers();
+        app.update();
+        app.update();
+
+        let mut seen_offsets = std::collections::BTreeSet::new();
+        let mut reversals = 0usize;
+        let mut last_offset = 0i32;
+        let mut last_dir = 0i32;
+        let mut frames_checked = 0usize;
+        let mut events = Vec::new();
+
+        // Walk script: left to west wall (offset +5) -> reverse right to east doorway (offset -5)
+        // -> reverse left back across spawn (offset +2) -> reverse right back to spawn (offset 0).
+        let legs: [(u8, Box<dyn Fn(i32) -> bool>); 4] = [
+            (sim::buttons::LEFT, Box::new(|x| x <= 14)),
+            (sim::buttons::RIGHT, Box::new(|x| x >= 470)),
+            (sim::buttons::LEFT, Box::new(|x| x <= 145)),
+            (sim::buttons::RIGHT, Box::new(|x| x >= i32::from(SPAWN))),
+        ];
+
+        for (buttons, done) in legs {
+            for _ in 0..240 {
+                let prev_feet = app.world().resource::<Lab>().state.feet;
+                let expected_offset = prev_feet.map_or(0, |(x, _)| {
+                    ((f32::from(SPAWN) - x as f32) * 0.025)
+                        .round()
+                        .clamp(-5., 5.) as i32
+                });
+
+                {
+                    let WorldSource::Sim { sim, .. } = &mut source else {
+                        unreachable!()
+                    };
+                    sim.tick(
+                        TickInput {
+                            buttons,
+                            ..default()
+                        },
+                        &mut events,
+                    );
+                }
+                app.world_mut().resource_mut::<Actors>().artificers = source.artificers();
+                app.update();
+
+                // Inspect the live `Part::Sky`, `Part::Frame`, and `Part::Beyond` components
+                // written by `present`.
+                let mut sky_state = None;
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Part, &Visibility, &Sprite, &Transform)>();
+                for (part, vis, sprite, tf) in q.iter(app.world()) {
+                    match part {
+                        Part::Sky => {
+                            assert_eq!(*vis, Visibility::Visible);
+                            sky_state = Some(SkyPlacement {
+                                rect: sprite.rect.expect("Part::Sky sets sprite.rect"),
+                                tx: tf.translation.x,
+                                ty: tf.translation.y,
+                            });
+                        }
+                        Part::Frame => {
+                            assert_eq!(*vis, Visibility::Visible);
+                            assert_eq!(sprite.rect, None, "stationary frame must never crop");
+                            assert_eq!(
+                                tf.translation.truncate(),
+                                Vec2::ZERO,
+                                "stationary frame must never translate"
+                            );
+                        }
+                        Part::Beyond(_) => {
+                            let [left, right, top, bottom] = sluice::DOORWAY.map(|v| v as f32);
+                            let size = sprite.custom_size.expect("Beyond custom_size");
+                            let min_x = tf.translation.x - size.x * 0.5 + WIDTH * 0.5;
+                            let max_x = tf.translation.x + size.x * 0.5 + WIDTH * 0.5;
+                            let min_y = HEIGHT * 0.5 - (tf.translation.y + size.y * 0.5);
+                            let max_y = HEIGHT * 0.5 - (tf.translation.y - size.y * 0.5);
+                            assert!(
+                                (min_x - left).abs() < 1e-3
+                                    && (max_x - right).abs() < 1e-3
+                                    && (min_y - top).abs() < 1e-3
+                                    && (max_y - bottom).abs() < 1e-3,
+                                "doorway view shifted outside DOORWAY"
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                let sky = sky_state.expect("Part::Sky spawned");
+                assert_eq!(sky.ty, 0.0, "sky must never drift vertically");
+
+                let dir = (expected_offset - last_offset).signum();
+                if dir != 0 && last_dir != 0 && dir != last_dir {
+                    reversals += 1;
+                }
+                if dir != 0 {
+                    last_dir = dir;
+                }
+                last_offset = expected_offset;
+                let first_time = seen_offsets.insert(expected_offset);
+                frames_checked += 1;
+
+                // Validate every frame on desktop (`1280×720`) and every newly-reached or extreme
+                // offset across all three viewports (`1280×720`, `844×390`, `800×360` with insets).
+                let check_all = first_time || expected_offset.abs() == 5 || expected_offset == 0;
+                for (idx, &(view, safe)) in viewports.iter().enumerate() {
+                    if idx > 0 && !check_all {
+                        continue;
+                    }
+                    let changed = validate_lab_parallax_frame(
+                        &art,
+                        sky,
+                        expected_offset,
+                        &idle_fbs[idx],
+                        view,
+                        safe,
+                    )
+                    .unwrap_or_else(|e| panic!("frame {frames_checked}: {e}"));
+                    if expected_offset == 0 {
+                        assert_eq!(
+                            changed, 0,
+                            "returning to offset 0 must match idle frame bit-for-bit"
+                        );
+                    } else {
+                        assert!(
+                            changed > 1_000,
+                            "expected visible sky motion inside windows at offset {expected_offset}, got {changed} changed pixels"
+                        );
+                    }
+                }
+
+                let cur_x = app
+                    .world()
+                    .resource::<Lab>()
+                    .state
+                    .feet
+                    .expect("player feet")
+                    .0;
+                if done(cur_x) {
+                    break;
+                }
+            }
+        }
+
+        // Must have traversed the entire [-5, +5] range in both directions with multiple reversals.
+        for o in -5..=5 {
+            assert!(
+                seen_offsets.contains(&o),
+                "walk never reached parallax offset {o}: saw {seen_offsets:?}"
+            );
+        }
+        assert!(
+            reversals >= 2,
+            "walk must test direction reversals, saw {reversals}"
+        );
+    }
+
+    #[test]
+    fn lab_parallax_validator_fails_on_a_two_pixel_layer_shift() {
+        let art = LabArt::build();
+        let view = Vec2::new(800., 360.);
+        let safe = crate::shell::SafeAreaInsets {
+            top: 0.,
+            right: 44.,
+            bottom: 16.,
+            left: 44.,
+        };
+        let idle_sky = SkyPlacement {
+            rect: Rect::new(0., 0., WIDTH, HEIGHT),
+            tx: 0.,
+            ty: 0.,
+        };
+        let idle_fb = composite_lab_target(&art, idle_sky, lab_world_target_size(view));
+
+        for offset in [-5i32, 0, 5] {
+            let f = offset as f32;
+            let left = (-f).max(0.);
+            let rect = Rect::new(left, 0., left + WIDTH - f.abs(), HEIGHT);
+            let good = SkyPlacement {
+                rect,
+                tx: f * 0.5,
+                ty: 0.,
+            };
+            validate_lab_parallax_frame(&art, good, offset, &idle_fb, view, safe)
+                .expect("unshifted sky passes");
+
+            // Shifting the sky layer by ±2 pixels in transform OR crop rect must fail.
+            for shift in [-2.0f32, 2.0] {
+                let shifted_tx = SkyPlacement {
+                    tx: good.tx + shift,
+                    ..good
+                };
+                assert!(
+                    validate_lab_parallax_frame(&art, shifted_tx, offset, &idle_fb, view, safe)
+                        .is_err(),
+                    "validator missed {shift}px transform shift at offset {offset}"
+                );
+                let shifted_rect = SkyPlacement {
+                    rect: Rect::new(
+                        (good.rect.min.x + shift).clamp(0., WIDTH - 1.),
+                        0.,
+                        (good.rect.max.x + shift).clamp(1., WIDTH),
+                        HEIGHT,
+                    ),
+                    ..good
+                };
+                if shifted_rect.rect != good.rect {
+                    assert!(
+                        validate_lab_parallax_frame(
+                            &art,
+                            shifted_rect,
+                            offset,
+                            &idle_fb,
+                            view,
+                            safe
+                        )
+                        .is_err(),
+                        "validator missed {shift}px crop shift at offset {offset}"
+                    );
+                }
+            }
+        }
+    }
 }
