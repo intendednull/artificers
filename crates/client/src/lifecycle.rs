@@ -3,8 +3,8 @@
 //! - **WebGL context loss (`webglcontextlost` on `#artificers`):** shows the Runic Artifice DOM
 //!   overlay `data-qa="overlay.shell.context_lost"` with one reload button (CLIP's
 //!   `artificers.seat.v1` rejoins relay rooms; local/P2P matches note that they do not survive a
-//!   reload). Auto-reloads on `visibilitychange -> visible` with context lost at most once per
-//!   30 s (`sessionStorage`).
+//!   reload). The idle Lab and saved relay seats can retry on prompt restoration or return
+//!   to the foreground, at most once per two minutes per tab.
 //! - **Reconnect:** when the visible page regains its network or returns to the foreground,
 //!   [`crate::play`] asks the relay session to reset its backoff and retry immediately.
 //! - **Screen wake lock:** requested while in a lobby room or match, re-requested on `visible`,
