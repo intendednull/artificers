@@ -139,7 +139,13 @@ fn hud_app(size: Vec2, safe: SafeAreaInsets) -> App {
     )
     .add_systems(
         PostUpdate,
-        (notices::place, roster::clear_health, measure, hover_style)
+        (
+            notices::place,
+            tooltip::place,
+            roster::clear_health,
+            measure,
+            hover_style,
+        )
             .chain()
             .after(UiSystems::PostLayout)
             .after(UiSystems::Stack)
