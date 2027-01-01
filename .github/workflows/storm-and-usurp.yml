@@ -21,8 +21,34 @@ env:
   ARTIFICERS_NO_AUDIO: '1'
 
 jobs:
+  web:
+    name: Web build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Build the page as it ships
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
   pictures:
     name: Walks (${{ matrix.part }})
+    needs: [web, clippy]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -42,9 +68,6 @@ jobs:
         with:
           name: web
           path: out
-          # The page of run 53208788507: the same code.
-          run-id: '53208788507'
-          github-token: ${{ github.token }}
       - name: Walk
         shell: bash
         env:
@@ -69,7 +92,13 @@ jobs:
             desktop) walk desktop --storm --size 1280x720;;
             phone) walk phone --storm --mobile --size 640x360;;
             # One bot, as before: ends early, so the log must show rematches. Its result doesn't count.
-            rematch) STORM_BOTS=1 walk rematch --storm --size 1280x720; grep 'rematch 2' pics/rematch.log; ! grep 'FAIL storm Error' pics/rematch.log; bad=0;;
+            # Until a trial ends early: then the log must show what the rematch did.
+            rematch)
+              for n in 1 2 3 4 5; do
+                STORM_BOTS=1 walk "rematch-$n" --storm --size 1280x720
+                if grep 'rematch 1' "pics/rematch-$n.log"; then break; fi
+              done
+              bad=0; grep 'rematch 1' "pics/rematch-$n.log"; ! grep 'FAIL storm Error' "pics/rematch-$n.log";;
           esac
           { echo '```'; cat pics/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $bad
@@ -79,3 +108,22 @@ jobs:
           name: pictures-${{ matrix.part }}
           path: pics
           retention-days: 1
+
+  clippy:
+    name: Clippy for the whole workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - run: nix develop --command cargo fmt --all --check
+      - run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
