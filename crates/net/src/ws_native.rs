@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::{
     self, ClientHandshake, HandshakeError, Message, WebSocket,
     client::{IntoClientRequest, client_with_config},
     handshake::{MidHandshake, client::Request},
+    http::header::{HeaderName, HeaderValue},
     protocol::WebSocketConfig,
     stream::MaybeTlsStream,
 };
@@ -63,13 +64,19 @@ impl WsNative {
     /// `host[:port]/path?query`). Never fails: errors surface as
     /// `TransportEvent::Closed(CloseReason::Error(_))` from [`Transport::poll`].
     pub fn connect(url: &str) -> WsNative {
+        WsNative::connect_with_headers(url, &[])
+    }
+
+    /// Like [`WsNative::connect`], adding extra HTTP upgrade headers (e.g. `Fly-Client-IP` in
+    /// localhost tests).
+    pub fn connect_with_headers(url: &str, headers: &[(&str, &str)]) -> WsNative {
         let mut ws = WsNative {
             state: State::Done,
             pending: VecDeque::new(),
             events: VecDeque::new(),
             closed: false,
         };
-        match start(url) {
+        match start(url, headers) {
             Ok(Ok(open)) => {
                 ws.state = State::Open(open);
                 ws.events.push_back(TransportEvent::Open);
@@ -78,6 +85,13 @@ impl WsNative {
             Err(e) => ws.fail(e),
         }
         ws
+    }
+
+    /// Drops the underlying socket immediately without sending a WebSocket close frame.
+    pub fn abort(mut self) {
+        self.closed = true;
+        self.state = State::Done;
+        self.events.clear();
     }
 
     fn fail(&mut self, why: String) {
@@ -291,8 +305,13 @@ pub(crate) fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<Tc
     Err(last_err.map_or_else(|| "connect failed".into(), |e| e.to_string()))
 }
 
-fn start(url: &str) -> Result<Started, String> {
-    let (req, t) = target(url)?;
+fn start(url: &str, headers: &[(&str, &str)]) -> Result<Started, String> {
+    let (mut req, t) = target(url)?;
+    for &(name, val) in headers {
+        let k = HeaderName::from_bytes(name.as_bytes()).map_err(|e| e.to_string())?;
+        let v = HeaderValue::from_str(val).map_err(|e| e.to_string())?;
+        req.headers_mut().insert(k, v);
+    }
     let tcp = connect_tcp(&t.host, t.port, CONNECT_TIMEOUT)?;
     tcp.set_nodelay(true).map_err(|e| e.to_string())?;
     tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
