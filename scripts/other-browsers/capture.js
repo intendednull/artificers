@@ -33,3 +33,23 @@
     },2000);
   }
 })();
+
+// Safari's WebDriver screenshot can omit WebGL surfaces. Read one requested
+// frame at the end of the drawing task, before the compositor clears it.
+(() => {
+  const proto=WebGL2RenderingContext.prototype;
+  for (const name of ['drawElements','drawElementsInstanced','drawArrays','drawArraysInstanced','blitFramebuffer']) {
+    const original=proto[name];
+    proto[name]=function(...args) {
+      const result=original.apply(this,args);
+      if (window.takeFrame && this.canvas.id==='artificers') {
+        window.takeFrame=false;
+        queueMicrotask(()=>{
+          const png=this.canvas.toDataURL('image/png');
+          window.frameData=png.split(',')[1];
+        });
+      }
+      return result;
+    };
+  }
+})();

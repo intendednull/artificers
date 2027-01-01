@@ -1,4 +1,5 @@
 // W3C WebDriver, shared by the four engines. The only game origin is loopback.
+import {materials} from './visual.mjs';
 import {writeFileSync, appendFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -7,9 +8,9 @@ const caps = {
   safari: {browserName:'safari'},
   ios: {browserName:'safari', platformName:'iOS', 'safari:useSimulator':true, 'safari:deviceUDID':UDID},
   firefox: {browserName:'firefox', 'moz:firefoxOptions':{prefs:{
-    'media.volume_scale':'0.0', 'webgl.force-enabled':true, 'gfx.webrender.software':true,
+    'webgl.force-enabled':true, 'gfx.webrender.software':true,
   }}},
-  chromium: {browserName:'chrome', 'goog:chromeOptions':{args:['--mute-audio','--enable-unsafe-swiftshader']}},
+  chromium: {browserName:'chrome', 'goog:chromeOptions':{args:['--mute-audio','--ignore-gpu-blocklist','--use-gl=angle','--use-angle=gl','--disable-gpu-compositing']}},
 };
 let session = '';
 async function wd(path, body, method = body ? 'POST' : 'GET') {
@@ -40,6 +41,11 @@ async function shot(name) {
   const logs = await js('window.walkLogs');
   if (logs) appendFileSync(out+'console.txt', name+'\n'+logs.join('\n')+'\n');
   writeFileSync(out+name+'.png',Buffer.from(await wd('/screenshot'),'base64'));
+  if (BROWSER==='safari' && await js('!!window.__artificers_ui && !'+lost)) {
+    await js('(window.frameData=null, window.takeFrame=true)');
+    const data=await until('WebGL frame',()=>js('window.frameData'),5000);
+    writeFileSync(out+name+'-frame.png',Buffer.from(data,'base64'));
+  }
   if (!logs || logs.some(l=>/^(error|webglcontext)/.test(l))) {
     console.log(name,'see console errors');
     process.exitCode = 1;
@@ -112,7 +118,7 @@ async function book() {
   await click('station.hub.crafting');
   await shot('anvil');
   await click('canvas.craft.testbox');
-  console.log('preview', (await node('canvas.craft.testbox')).value);
+  await until('preview',async()=>/^fired /.test((await node('canvas.craft.testbox')).value));
   await shot('preview');
   await click('btn.craft.books');
   await type('input.codex.name','nightbird');
@@ -212,7 +218,7 @@ try {
     await until('120 frames',()=>js('window.framesOK===120'));
     await shot('triangle');
   });
-  if (BROWSER!=='firefox') {
+  if (process.env.LADDER==='1') {
     for (const [name,opts] of [['minimal','fx=0&blit=sprite'],['mesh','fx=0'],['effects','blit=sprite']]) {
       await check(name,async()=>{await open(name,opts); await sleep(2500); await shot(name+'-settled');});
     }
@@ -226,14 +232,46 @@ try {
     }
     await lab();
     await shot('lab');
+    console.log('audio after tap',await js('JSON.parse(window.__artificers_audio.snapshot()).ctx'));
     await until('audio running',()=>js('JSON.parse(window.__artificers_audio.snapshot()).ctx==="running"'));
     console.log('audio running',await js('JSON.parse(window.__artificers_audio.snapshot()).errors'));
   });
-  if (BROWSER==='firefox') {
-    await check('book',book);
-    for (const style of ['duel','live']) await check(style,()=>match(style));
-    await check('room',room);
-  }
+  await check('book',book);
+  await check('materials',async()=>{
+    await open('practice-home');
+    await lab();
+    await materials({click,select,node,game,actions,point,shot,until});
+  });
+  for (const style of ['duel','live']) await check(style,()=>match(style));
+  await check('touch',async()=>{
+    await open('compact','layout=compact_touch');
+    await lab();
+    await click('station.hub.simulator');
+    await click('btn.title.sandbox');
+    await until('sandbox',async()=> (await game()).sandbox);
+    const before=await game();
+    const [w,h]=await js('[innerWidth,innerHeight]');
+    const x=Math.round(w*.65),y=Math.round(h*.42);
+    await wd('/actions',{actions:[{type:'pointer',id:'finger',parameters:{pointerType:'touch'},actions:[
+      {type:'pointerMove',x,y,duration:0},{type:'pointerDown',button:0},{type:'pause',duration:250},
+      {type:'pointerMove',x:x-72,y:y+28,duration:350},{type:'pause',duration:250},{type:'pointerUp',button:0},
+    ]}]});
+    await until('touch cast',async()=> (await game()).cast_seq>before.cast_seq,5000);
+    await shot('touch');
+  });
+  await check('restore',async()=>{
+    await open('before-loss');
+    await lab();
+    const old=await js('performance.timeOrigin');
+    await js(`(()=>{const ext=document.getElementById('artificers').getContext('webgl2').getExtension('WEBGL_lose_context');
+      ext.loseContext();setTimeout(()=>ext.restoreContext(),2000);})()`);
+    await until('recovery dialog',()=>js('!!'+lost));
+    writeFileSync(out+'restoring.png',Buffer.from(await wd('/screenshot'),'base64'));
+    await until('automatic reload',()=>js('performance.timeOrigin!==arguments[0]',old));
+    await ready('restored');
+    await lab();
+  });
+  await check('room',room);
 } finally {
   if (session) await wd('',undefined,'DELETE');
 }
