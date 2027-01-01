@@ -2366,6 +2366,73 @@ mod tests {
         assert_eq!(*shell.model.forge_preview().0, original);
     }
 
+    /// Compare the rendered cavern only, so a different name, price or
+    /// selected card cannot make two identical shots pass.
+    #[test]
+    fn the_first_swap_looks_different_on_every_starter_shortcut() {
+        use ui::{UiAction, ids};
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let mut weak = Vec::new();
+        for book in 0..5 {
+            shell.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(book).unwrap()));
+            for slot in 0..7 {
+                shell.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(slot).unwrap()));
+                let mut tb = LiveTestbox::default();
+                tb.update(
+                    &shell.model,
+                    shell.sim.preview_op.take(),
+                    0.,
+                    &theme,
+                    &mut images,
+                );
+                let source = shell.model.forge_preview().0.name.clone();
+                shell.act(UiAction::Click(ids::BTN_CRAFT_TRY_SWAP.id()));
+                let offer = shell.model.combo().unwrap().recipes[1]
+                    .iter()
+                    .map(|g| g.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut draw = |model: &ui::UiModel, op| {
+                    tb.update(model, op, 0., &theme, &mut images);
+                    assert!(tb.spell_valid);
+                    assert!(tb.events.iter().any(|e| matches!(e, SimEvent::Cast { .. })));
+                    let mut frames = Vec::new();
+                    for tick in 1..=120 {
+                        tb.step_one_tick();
+                        if [2, 5, 10, 15, 20, 30, 45, 60, 90, 120].contains(&tick) {
+                            frames.push(tb.render_rgba(&theme));
+                        }
+                    }
+                    (tb.last_aim, tb.last_power, frames)
+                };
+                let (aim, power, b) = draw(&shell.model, shell.sim.preview_op.take());
+                shell.act(UiAction::Click(ids::BTN_COMBO_A.id()));
+                let (a_aim, a_power, a) = draw(&shell.model, shell.sim.preview_op.take());
+                assert_eq!((aim, power), (a_aim, a_power));
+                let changes: Vec<_> = a
+                    .iter()
+                    .zip(&b)
+                    .map(|(a, b)| {
+                        a.chunks_exact(4)
+                            .zip(b.chunks_exact(4))
+                            .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) >= 48))
+                            .count()
+                    })
+                    .collect();
+                println!("SWAP {source} {} {changes:?} {offer}", slot + 1);
+                if changes.iter().filter(|&&n| n >= 32).count() < 2 {
+                    weak.push((source, slot + 1, offer));
+                }
+                shell.act(UiAction::Click(ids::BTN_COMBO_BACK.id()));
+            }
+        }
+        assert!(weak.is_empty(), "indistinguishable starter swaps: {weak:?}");
+    }
+
     #[test]
     fn emitter_lessons_fire_two_distinct_casts_from_the_same_aim() {
         use ui::{UiAction, ids};
