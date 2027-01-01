@@ -373,6 +373,8 @@ pub struct UiModel {
     view_gen: Cell<u64>,
     view_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
     screen_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
+    /// Cached static spellbook HUD tooltips (keyed by `(Spellbook, live)`).
+    hud_tooltip_cache: RefCell<Option<hud::HudBookTooltips>>,
 }
 
 /// What a player reads wherever the server speaks another version than this page.
@@ -453,6 +455,7 @@ impl UiModel {
             view_gen: Cell::new(0),
             view_cache: RefCell::new(None),
             screen_cache: RefCell::new(None),
+            hud_tooltip_cache: RefCell::new(None),
         }
     }
 
@@ -657,6 +660,7 @@ impl UiModel {
             | "slider.settings.ambience"
             | "slider.settings.ui" => nums(0, 100, 10),
             "slider.settings.outline_width" => nums(1, 2, 1),
+            "select.combo.lesson" | "select.combo.rune" if self.swapping() => self.swap_options(id),
             "select.combo.lesson" => self.lesson_options(),
             "select.settings.scale" => s(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => s(docs::COLORBLIND_OPTIONS),
@@ -689,7 +693,7 @@ impl UiModel {
                 if self.actionable(&id) {
                     self.click(&id)
                 } else {
-                    self.disabled_cast_selection(&id);
+                    self.disabled_button(&id);
                     Vec::new()
                 }
             }
@@ -929,6 +933,9 @@ impl UiModel {
             self.bump_view();
         }
         if self.screen != screen_before {
+            if screen_before == Screen::Spellcraft && self.swapping() {
+                self.cancel_swap();
+            }
             if self.profile.session_only
                 && matches!(
                     self.screen,
@@ -970,6 +977,16 @@ impl UiModel {
 
     fn visible_node(&self, id: &QaId) -> Option<UiNode> {
         self.view().nodes.get(id).cloned()
+    }
+
+    /// Some disabled controls can explain what the player can do next.
+    /// This never dispatches the disabled action.
+    fn disabled_button(&mut self, id: &QaId) {
+        if *id == ids::BTN_COMBO_USE.id() && self.modals.is_empty() && self.swapping() {
+            self.explain_swap_cost();
+        } else {
+            self.disabled_cast_selection(id);
+        }
     }
 
     fn actionable(&self, id: &QaId) -> bool {
@@ -1435,6 +1452,9 @@ impl UiModel {
             s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
                 return self.lobby_select(id, option);
             }
+            "select.combo.lesson" | "select.combo.rune" if self.swapping() => {
+                return self.swap_select(id, option);
+            }
             "select.combo.lesson" => self.choose_lesson(option),
             "select.craft.more" => return self.pick_tool(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
@@ -1519,7 +1539,7 @@ impl UiModel {
             // A tool behind More has no button to click, but its shortcut goes on working.
             Some(id) if self.actionable(&id) || self.folded_tool_works(&id) => self.click(&id),
             Some(id) => {
-                self.disabled_cast_selection(&id);
+                self.disabled_button(&id);
                 Vec::new()
             }
             None => Vec::new(),
@@ -1608,6 +1628,7 @@ impl UiModel {
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
+            Screen::Spellcraft if self.swapping() => self.swap_key(key),
             Screen::Spellcraft if self.combo().is_some() => None,
             Screen::Spellcraft => self.forge_key(key),
             Screen::WorldCanvas => self.canvas_key(key),

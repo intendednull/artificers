@@ -66,6 +66,7 @@ pub(super) fn render(
 ) {
     let t = ctx.theme;
     let size = ctx.usable_viewport();
+    let swap = snap.nodes.get(&SELECT_COMBO_RUNE.id());
     let compact = ctx.compact() || size.y < 580.0;
     let gap = if compact { COMPACT_GAP } else { 14.0 };
     let pad = if compact { COMPACT_PAD } else { 22.0 };
@@ -94,7 +95,15 @@ pub(super) fn render(
             } else {
                 17.
             }),
-            TextColor(t.ash),
+            TextColor(if swap.is_some() {
+                if snap.nodes[&BTN_COMBO_USE.id()].enabled {
+                    t.brass_bright
+                } else {
+                    t.amber
+                }
+            } else {
+                t.ash
+            }),
             TextLayout::justify(Justify::Center),
             Node {
                 align_self: AlignSelf::Center,
@@ -138,7 +147,9 @@ pub(super) fn render(
                 })
                 .with_children(|header| {
                     draw(header, BTN_COMBO_BACK);
-                    if top.as_ref().is_none_or(|r| r.title) {
+                    if let Some(rune)=swap {
+                        picker(header,ctx,SELECT_COMBO_RUNE,rune,compact,layer);
+                    } else if top.as_ref().is_none_or(|r| r.title) {
                         header.spawn((
                             Text::new(if pair.shared {
                                 "Shared spell"
@@ -153,10 +164,12 @@ pub(super) fn render(
                             },
                         ));
                     }
-                    header.spawn(Node {
-                        flex_grow: 1.,
-                        ..default()
-                    });
+                    if swap.is_none(){
+                        header.spawn(Node {
+                            flex_grow: 1.,
+                            ..default()
+                        });
+                    }
                     // Keep Feedback in the row. A centered overlay covers
                     // the My spell control on short landscape screens.
                     if size.x >= 480. {
@@ -165,7 +178,7 @@ pub(super) fn render(
                     draw(header, BTN_COMBO_MINE);
                     draw(header, BTN_SHARE_SPELL);
                     let party = snap.nodes.get(&BTN_PARTY_OPEN.id());
-                    let crowded = top.as_ref().is_some_and(|r| !r.party_value);
+                    let crowded = top.as_ref().is_some_and(|r| !r.party_value || swap.is_some());
                     if let Some(n) = party.filter(|_| crowded) {
                         let mut n = n.clone();
                         n.value = None;
@@ -204,7 +217,7 @@ pub(super) fn render(
                             .with_children(|top| {
                                 draw(top, BTN_COMBO_PREV);
                                 if let Some(n) = snap.nodes.get(&SELECT_COMBO_LESSON.id()) {
-                                    lesson_title(top, ctx, n, compact, layer);
+                                    picker(top, ctx, SELECT_COMBO_LESSON, n, compact, layer);
                                 } else {
                                     top.spawn((
                                         Text::new(pair.title.clone()),
@@ -269,16 +282,25 @@ pub(super) fn render(
                                     t.metal.plate(Finish::Inset),
                                 ))
                                 .with_children(|help| {
-                                    help.spawn((
-                                        Text::new(if ctx.compact() {
+                                    let why = snap.nodes.get(&ERR_CRAFT_BUDGET.id())
+                                        .and_then(|n| n.error_text.as_deref());
+                                    let mut hint = help.spawn((
+                                        Text::new(if let Some(msg) = why {
+                                            msg
+                                        } else if ctx.compact() {
                                             "Tap a row to fire · aim inside the cavern"
+                                        } else if swap.is_some() {
+                                            "A or B to fire · Arrow keys to swap · K to keep B · Esc to put back"
                                         } else {
                                             "Click either row to fire · aim inside the cavern"
                                         }),
                                         t.body_font_px(if compact { 11.5 } else { 15. }),
-                                        TextColor(t.cyan),
+                                        TextColor(if why.is_some() { t.amber } else { t.cyan }),
                                         TextLayout::justify(Justify::Center),
                                     ));
+                                    if why.is_some() && let Some(layer) = layer {
+                                        hint.insert((QaTag(ERR_CRAFT_BUDGET.id()), layer));
+                                    }
                                     if layer.is_some() {
                                         caption_notices(help, t, snap);
                                     }
@@ -535,15 +557,16 @@ fn choice(
     });
 }
 
-fn lesson_title(
+fn picker(
     row: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
+    key: FixedId,
     n: &UiNode,
     compact: bool,
     layer: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let id = SELECT_COMBO_LESSON.id();
+    let id = key.id();
     let edge = if ctx.focus == Some(&id) {
         t.cyan
     } else {
@@ -697,4 +720,106 @@ pub(super) fn lesson_grid(
                 }
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_view::{core, layout_check::phone};
+
+    #[test]
+    fn swap_controls_and_budget_fit_beside_the_live_preview() {
+        for (w, h, side, bottom) in [
+            (568., 320., 0., 0.),
+            (640., 360., 59., 16.),
+            (667., 375., 0., 0.),
+            (844., 390., 0., 0.),
+            (1280., 720., 0., 0.),
+        ] {
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                bottom,
+                top: 0.,
+            };
+            let mut core = core::Core::with_mode(crate::play::Mode::Real);
+            core.layout_override = Some(if w < 1000. {
+                LayoutMode::CompactTouch
+            } else {
+                LayoutMode::Desktop
+            });
+            core.manual_clock = true;
+            core.safe_area = safe;
+            core.act(ui::UiAction::Click(STATION_HUB_CRAFTING.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(Vec2::new(w, h), safe);
+            let check = |app: &mut App, ids: &[FixedId]| {
+                for _ in 0..3 {
+                    app.update();
+                }
+                core::with(|c| {
+                    let mut occupied = Vec::new();
+                    for id in ids {
+                        let r = c.bounds[&id.id()];
+                        let rect = Rect::new(
+                            r.x as f32,
+                            r.y as f32,
+                            (r.x + r.w) as f32,
+                            (r.y + r.h) as f32,
+                        );
+                        assert!(
+                            rect.min.x >= side - 1.
+                                && rect.min.y >= -1.
+                                && rect.max.x <= w - side + 1.
+                                && rect.max.y <= h - bottom + 1.,
+                            "{w} {id:?} {rect:?}"
+                        );
+                        if w < 1000. && *id != READOUT_COMBO_RULE {
+                            assert!(r.w >= 44 && r.h >= 44, "{w} {id:?} {r:?}");
+                        }
+                        for (other, that) in &occupied {
+                            assert!(
+                                rect.inflate(-1.).intersect(*that).is_empty(),
+                                "{w} {id:?} {rect:?} over {other:?} {that:?}"
+                            );
+                        }
+                        occupied.push((*id, rect));
+                    }
+                });
+            };
+            check(&mut app, &[BTN_CRAFT_TRY_SWAP, BTN_CRAFT_PAINT_ITEM]);
+            let controls = [
+                BTN_COMBO_BACK,
+                BTN_COMBO_USE,
+                SELECT_COMBO_RUNE,
+                SELECT_COMBO_LESSON,
+                BTN_COMBO_A,
+                BTN_COMBO_B,
+                BTN_COMBO_PREV,
+                BTN_COMBO_NEXT,
+                CANVAS_CRAFT_TESTBOX,
+                READOUT_COMBO_RULE,
+            ];
+            core::with(|c| c.act(ui::UiAction::Key("KeyS".into())));
+            check(&mut app, &controls);
+            core::with(|c| {
+                c.act(ui::UiAction::Select {
+                    id: SELECT_COMBO_LESSON.id(),
+                    option: "Explode".into(),
+                })
+            });
+            check(&mut app, &controls);
+            core::with(|c| {
+                let snap = c.snapshot();
+                assert!(!snap.nodes[&BTN_COMBO_USE.id()].enabled);
+                assert!(
+                    snap.nodes[&READOUT_COMBO_RULE.id()]
+                        .value
+                        .as_deref()
+                        .unwrap()
+                        .contains("Over by")
+                );
+            });
+        }
+    }
 }

@@ -57,6 +57,9 @@ const byId = new Map([
 ]);
 
 const winListeners = new Map();
+const docListeners = new Map();
+let computedStyleCalls = 0;
+let mockSafePadding = { paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px' };
 globalThis.window = {
   innerWidth: 844,
   innerHeight: 390,
@@ -66,7 +69,8 @@ globalThis.window = {
     winListeners.get(type).push(fn);
   },
   getComputedStyle() {
-    return { paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px' };
+    computedStyleCalls++;
+    return mockSafePadding;
   },
   matchMedia() {
     return { matches: true, addEventListener() {} };
@@ -78,7 +82,10 @@ globalThis.document = {
   visibilityState: 'visible',
   getElementById(id) { return byId.get(id) ?? null; },
   createElement(tag) { return makeElement(tag); },
-  addEventListener() {},
+  addEventListener(type, fn) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  },
 };
 let nowMs = 1000;
 Object.defineProperty(globalThis, 'performance', {
@@ -156,4 +163,108 @@ for (const fragment of [
   ]);
 }
 
-console.log('PASS test-shell-kb.mjs: burst coalescing, final-value flush and spell link limits');
+// Test 4: env/safe-area measures in shell_env_json() (never in event handlers), emits JSON only
+// when values change, reacts immediately to resize/orientation/fullscreen/pageshow/visibility
+// events, and always re-checks within 250 ms so late or eventless inset updates never stick.
+assert.equal(computedStyleCalls, 0, 'shell_init defers measurement to shell_env_json()');
+assert.equal(shell.shell_env_dirty(), true, 'env starts due for initial sync');
+const env0 = JSON.parse(shell.shell_env_json());
+assert.deepEqual(env0.safe_area, { top: 0, right: 0, bottom: 0, left: 0 });
+assert.equal(computedStyleCalls, 1);
+assert.equal(shell.shell_env_dirty(), false, 'env_json clears due flag');
+
+// Idle frames under 250 ms do not check or call getComputedStyle.
+for (let i = 0; i < 10; i++) {
+  nowMs += 20;
+  assert.equal(shell.shell_env_dirty(), false);
+}
+assert.equal(computedStyleCalls, 1, 'idle frames under 250 ms must not call getComputedStyle');
+
+// At >= 250 ms with unchanged insets: re-measures, but emits empty string (no JSON to Rust).
+nowMs += 50; // total +250 ms since last measure
+assert.equal(shell.shell_env_dirty(), true);
+assert.equal(shell.shell_env_json(), '', 'unchanged env must not send JSON to Rust');
+assert.equal(computedStyleCalls, 2);
+assert.equal(shell.shell_env_dirty(), false);
+
+// Event handlers mark due without calling getComputedStyle inside the handler.
+mockSafePadding = { paddingTop: '0px', paddingRight: '44px', paddingBottom: '21px', paddingLeft: '44px' };
+for (const fn of winListeners.get('resize') ?? []) fn();
+assert.equal(computedStyleCalls, 2, 'resize handler must not call getComputedStyle directly');
+assert.equal(shell.shell_env_dirty(), true);
+assert.deepEqual(JSON.parse(shell.shell_env_json()).safe_area, { top: 0, right: 44, bottom: 21, left: 44 });
+assert.equal(computedStyleCalls, 3);
+
+// fullscreenchange, webkitfullscreenchange, pageshow, and visibilitychange (visible) all trigger re-check.
+for (const [label, fire, pad, expected] of [
+  [
+    'fullscreenchange',
+    () => (docListeners.get('fullscreenchange') ?? []).forEach((fn) => fn()),
+    { paddingTop: '10px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px' },
+    { top: 10, right: 0, bottom: 0, left: 0 },
+  ],
+  [
+    'webkitfullscreenchange',
+    () => (docListeners.get('webkitfullscreenchange') ?? []).forEach((fn) => fn()),
+    { paddingTop: '0px', paddingRight: '20px', paddingBottom: '0px', paddingLeft: '20px' },
+    { top: 0, right: 20, bottom: 0, left: 20 },
+  ],
+  [
+    'pageshow',
+    () => (winListeners.get('pageshow') ?? []).forEach((fn) => fn()),
+    { paddingTop: '0px', paddingRight: '34px', paddingBottom: '0px', paddingLeft: '34px' },
+    { top: 0, right: 34, bottom: 0, left: 34 },
+  ],
+]) {
+  mockSafePadding = pad;
+  const beforeCalls = computedStyleCalls;
+  fire();
+  assert.equal(computedStyleCalls, beforeCalls, `${label} handler must not call getComputedStyle`);
+  assert.equal(shell.shell_env_dirty(), true, `${label} must mark env due`);
+  assert.deepEqual(JSON.parse(shell.shell_env_json()).safe_area, expected, `${label} updates safe area`);
+  assert.equal(computedStyleCalls, beforeCalls + 1);
+}
+
+// Hiding tab must not trigger env check; returning to visible does.
+document.visibilityState = 'hidden';
+for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), false, 'hiding tab must not mark env due');
+shell.shell_drain_events();
+mockSafePadding = { paddingTop: '0px', paddingRight: '48px', paddingBottom: '0px', paddingLeft: '48px' };
+document.visibilityState = 'visible';
+for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), true);
+assert.deepEqual(JSON.parse(shell.shell_env_json()).safe_area, { top: 0, right: 48, bottom: 0, left: 48 });
+
+// Late inset update after orientationchange: orientationchange fires before browser updates CSS
+// insets; the immediate check sees old values (no JSON), then the browser updates insets 100 ms
+// later with no second event -> arrives within 250 ms.
+for (const fn of winListeners.get('orientationchange') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), true);
+nowMs += 16;
+assert.equal(shell.shell_env_json(), '', 'pre-update orientationchange check sends no JSON');
+assert.equal(shell.shell_env_dirty(), false);
+nowMs += 100;
+mockSafePadding = { paddingTop: '0px', paddingRight: '59px', paddingBottom: '12px', paddingLeft: '59px' };
+assert.equal(shell.shell_env_dirty(), false, 'still within 250 ms window');
+nowMs += 150; // 250 ms after the last measurement (150 ms after the late inset change)
+assert.equal(shell.shell_env_dirty(), true, 'periodic 250 ms recheck catches late orientationchange insets');
+assert.deepEqual(
+  JSON.parse(shell.shell_env_json()).safe_area,
+  { top: 0, right: 59, bottom: 12, left: 59 },
+  'late orientationchange insets arrive within 250 ms',
+);
+
+// Eventless inset change: insets change with no DOM event at all -> arrives within 250 ms.
+nowMs += 50;
+mockSafePadding = { paddingTop: '6px', paddingRight: '18px', paddingBottom: '6px', paddingLeft: '18px' };
+assert.equal(shell.shell_env_dirty(), false);
+nowMs += 200; // 250 ms since last measurement (200 ms after the eventless change)
+assert.equal(shell.shell_env_dirty(), true, 'periodic 250 ms recheck catches eventless inset change');
+assert.deepEqual(
+  JSON.parse(shell.shell_env_json()).safe_area,
+  { top: 6, right: 18, bottom: 6, left: 18 },
+  'eventless inset change arrives within 250 ms',
+);
+
+console.log('PASS test-shell-kb.mjs: burst coalescing, final-value flush, spell links and env caching');

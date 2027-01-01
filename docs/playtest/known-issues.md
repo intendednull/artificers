@@ -30,6 +30,10 @@ points in the scores. Check the log heading against the sum across players, incl
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
 
+**Try swap.** The first preview could lose a custom spell title until the next click.
+`a_trial_changes_only_the_selected_element_and_put_back_preserves_an_unsaved_edit`
+checks the temporary title and the draft. Recheck a full book with the last shortcut selected.
+
 **First shots.** Check that a wall or a displaced rival retires the opening advice. The cross
 belongs at the first projectile's terrain impact and the plate on the incoming side when free.
 After a knockout check a phone pick in both Live modes. The suggestion must go on a tap or

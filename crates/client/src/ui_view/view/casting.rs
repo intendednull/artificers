@@ -27,22 +27,168 @@ fn slot_ink(t: &Theme, selected: bool, apex: bool, dim: bool) -> Color {
     }
 }
 
-fn small_image(
+/// Persistent entity handles for an in-place refreshable match-HUD dock button.
+#[derive(Component, Clone, Debug)]
+pub struct HudDockSlot {
+    pub id: QaId,
+    pub index: Option<usize>,
+    pub compact: bool,
+    pub dim: bool,
+    pub apex: bool,
+    pub two_lines: bool,
+    pub slot_w: f32,
+    pub element: Color,
+    pub keycap_text: Option<Entity>,
+    pub icon_row: Entity,
+    pub socket: Entity,
+    pub icon: Option<Entity>,
+    pub icon_is_utility: bool,
+    pub compact_cd_icon: Option<Entity>,
+    pub compact_cd_text: Option<Entity>,
+    pub desktop_used: Option<Entity>,
+    pub desktop_cd_icon: Option<Entity>,
+    pub desktop_cd_text: Option<Entity>,
+    pub desktop_apex: Option<Entity>,
+    pub desktop_ready: Option<Entity>,
+    pub down_arrow: Entity,
+    pub title_text: Entity,
+    pub accent_bar: Entity,
+}
+
+/// Persistent entity handles for the Power gauge and selected-spell caption above the dock.
+#[derive(Component, Clone, Debug)]
+pub struct HudSelectionBar {
+    pub compact: bool,
+    pub usable_x: f32,
+    pub power_gauge: Option<Entity>,
+    pub caption_plate: Entity,
+    pub stats_container: Entity,
+    pub caption_text: Entity,
+    pub last_selected: Option<QaId>,
+    pub last_stats: Option<String>,
+}
+
+pub(super) struct SlotLook {
+    pub alpha: f32,
+    pub ready: bool,
+    pub selected: bool,
+    pub spent: bool,
+    pub cooling: bool,
+    pub ink: Color,
+    pub edge: Color,
+    pub icon_alpha: f32,
+    pub frame: Finish,
+    pub tight: bool,
+    pub bare: bool,
+    pub icon_size: f32,
+    pub socket_size: f32,
+    pub wait_text: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn slot_look(
+    t: &Theme,
+    button: &UiNode,
+    index: Option<usize>,
+    waits: ui::model::DockCooldowns,
+    compact: bool,
+    dim: bool,
+    apex: bool,
+    two_lines: bool,
+    slot_w: f32,
+) -> SlotLook {
+    let utility = index.is_none();
+    let alpha = if dim { 0.68 } else { 1. };
+    let ready = button.enabled && !dim;
+    let selected = button.selected && !dim;
+    let wait = index
+        .and_then(|i| waits.spells.get(i).copied())
+        .unwrap_or(waits.swift);
+    let spent = utility && waits.swift_used;
+    let cooling = wait > 0 || spent;
+    let ink = slot_ink(t, selected, apex, dim);
+    let edge = if selected {
+        if apex { t.brass_bright } else { t.cyan }
+    } else {
+        Color::NONE
+    };
+    let icon_alpha = if dim {
+        0.61
+    } else if cooling {
+        0.7
+    } else {
+        1.
+    };
+    let frame = button_frame(apex, selected, cooling);
+    let tight = compact && cooling && slot_w < 54.;
+    let icon_size = if tight {
+        11.
+    } else if two_lines {
+        15.
+    } else if compact {
+        if cooling { 15. } else { 18. }
+    } else {
+        22.
+    };
+    let socket_size = if tight {
+        13.
+    } else if two_lines {
+        20.
+    } else if compact {
+        if cooling { 22. } else { 24. }
+    } else {
+        30.
+    };
+    let wait_text = if cooling && !spent {
+        short_wait(wait, waits.live)
+    } else {
+        String::new()
+    };
+    let bare =
+        tight && cooling && (13. + 1. + 7. + 1. + name_width(&wait_text).ceil() > slot_w - 2.);
+    SlotLook {
+        alpha,
+        ready,
+        selected,
+        spent,
+        cooling,
+        ink,
+        edge,
+        icon_alpha,
+        frame,
+        tight,
+        bare,
+        icon_size,
+        socket_size,
+        wait_text,
+    }
+}
+
+fn small_image_id(
     parent: &mut ChildSpawnerCommands,
     image: &Handle<Image>,
     w: f32,
     h: f32,
     tint: Color,
-) {
-    parent.spawn((
-        Node {
-            width: Val::Px(w),
-            height: Val::Px(h),
-            flex_shrink: 0.,
-            ..default()
-        },
-        ImageNode::new(image.clone()).with_color(tint),
-    ));
+    shown: bool,
+) -> Entity {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(w),
+                height: Val::Px(h),
+                flex_shrink: 0.,
+                display: if shown { Display::Flex } else { Display::None },
+                ..default()
+            },
+            ImageNode::new(image.clone()).with_color(tint),
+            if shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        ))
+        .id()
 }
 
 /// Keep the instrument synchronized with the world-space aim marker.
@@ -115,20 +261,40 @@ pub(super) fn short_wait(count: u8, live: bool) -> String {
 }
 
 /// The same hourglass marks a wait on both clocks, including Swift.
-pub(super) fn countdown(
+pub(super) fn countdown_ids(
     row: &mut ChildSpawnerCommands,
     t: &Theme,
     text: &str,
     px: f32,
     alpha: f32,
-) {
-    small_image(row, &t.small_clock, 7., 9., t.amber.with_alpha(alpha));
-    row.spawn((
-        Text::new(text),
-        TextLayout::no_wrap(),
-        t.body_font_px(px),
-        TextColor(t.brass_bright.with_alpha(alpha)),
-    ));
+    shown: bool,
+) -> (Entity, Entity) {
+    let icon = small_image_id(
+        row,
+        &t.small_clock,
+        7.,
+        9.,
+        t.amber.with_alpha(alpha),
+        shown,
+    );
+    let label = row
+        .spawn((
+            Node {
+                display: if shown { Display::Flex } else { Display::None },
+                ..default()
+            },
+            Text::new(text),
+            TextLayout::no_wrap(),
+            t.body_font_px(px),
+            TextColor(t.brass_bright.with_alpha(alpha)),
+            if shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        ))
+        .id();
+    (icon, label)
 }
 
 /// The bottom row of a phone's match screen in CSS px: the seven spells between the stick and Swift.
@@ -278,31 +444,28 @@ pub(super) fn dock(
                     widget_styled(rail, ctx, id, button, live, dim);
                     continue;
                 }
-                let ready = button.enabled && !dim;
                 let apex = !utility && ultimate(button);
-                let selected = button.selected && !dim;
-                let wait = index
-                    .and_then(|i| ctx.waits.spells.get(i).copied())
-                    .unwrap_or(ctx.waits.swift);
-                let spent = utility && ctx.waits.swift_used;
-                let cooling = wait > 0 || spent;
-                let ink = slot_ink(t, selected, apex, dim);
                 let element = index
                     .and_then(|i| ctx.spell_colors.get(i).copied())
                     .unwrap_or(t.cyan);
-                let edge = if selected {
-                    if apex { t.brass_bright } else { t.cyan }
+                let label = strip_key_prefix(&button.label);
+                let others = items
+                    .iter()
+                    .filter(|(_, key, _)| key != id)
+                    .map(|(_, _, node)| strip_key_prefix(&node.label));
+                let name = if let Some(name) = index.and_then(|i| phone.as_ref()?.get(i)) {
+                    name.clone()
                 } else {
-                    Color::NONE
+                    dial_name(
+                        label,
+                        ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize,
+                        others,
+                    )
                 };
-                let icon_alpha = if dim {
-                    0.61
-                } else if cooling {
-                    0.7
-                } else {
-                    1.
-                };
-                let frame = button_frame(apex, selected, cooling);
+                let two_lines = compact && name.contains('\n');
+                let look = slot_look(
+                    t, button, index, ctx.waits, compact, dim, apex, two_lines, slot_w,
+                );
                 let mut slot = rail.spawn((
                     Node {
                         flex_grow: if utility { 0.92 } else { 1. },
@@ -318,10 +481,10 @@ pub(super) fn dock(
                         ..default()
                     },
                     metal
-                        .plate(frame)
-                        .with_color(Color::WHITE.with_alpha(alpha)),
-                    BaseBorder::all(edge),
-                    BorderColor::all(edge),
+                        .plate(look.frame)
+                        .with_color(Color::WHITE.with_alpha(look.alpha)),
+                    BaseBorder::all(look.edge),
+                    BorderColor::all(look.edge),
                 ));
                 if let Some(layer) = live {
                     slot.insert((
@@ -332,6 +495,20 @@ pub(super) fn dock(
                         Hit::Node((*id).clone()),
                     ));
                 }
+                let mut keycap_text = None;
+                let mut icon_row_e = Entity::PLACEHOLDER;
+                let mut socket_e = Entity::PLACEHOLDER;
+                let mut icon_e = None;
+                let mut compact_cd_icon = None;
+                let mut compact_cd_text = None;
+                let mut desktop_used = None;
+                let mut desktop_cd_icon = None;
+                let mut desktop_cd_text = None;
+                let mut desktop_apex = None;
+                let mut desktop_ready = None;
+                let mut down_arrow_e = Entity::PLACEHOLDER;
+                let mut title_text_e = Entity::PLACEHOLDER;
+                let mut accent_bar_e = Entity::PLACEHOLDER;
                 slot.with_children(|face| {
                     let hint = shortcut(&button.label);
                     if !compact && !hint.is_empty() {
@@ -349,107 +526,96 @@ pub(super) fn dock(
                             },
                             metal
                                 .plate(Finish::Keycap)
-                                .with_color(Color::WHITE.with_alpha(alpha)),
+                                .with_color(Color::WHITE.with_alpha(look.alpha)),
                         ))
                         .with_children(|key| {
-                            key.spawn((
-                                Text::new(hint),
-                                TextLayout::no_wrap(),
-                                t.mono_font(11.5),
-                                TextColor(ink),
-                            ));
+                            keycap_text = Some(
+                                key.spawn((
+                                    Text::new(hint),
+                                    TextLayout::no_wrap(),
+                                    t.mono_font(11.5),
+                                    TextColor(look.ink),
+                                ))
+                                .id(),
+                            );
                         });
                     }
-                    let label = strip_key_prefix(&button.label);
-                    let others = items
-                        .iter()
-                        .filter(|(_, key, _)| key != id)
-                        .map(|(_, _, node)| strip_key_prefix(&node.label));
-                    let name = if let Some(name) = index.and_then(|i| phone.as_ref()?.get(i)) {
-                        name.clone()
-                    } else {
-                        dial_name(
-                            label,
-                            ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize,
-                            others,
-                        )
-                    };
-                    let two_lines = compact && name.contains('\n');
-                    // On a phone with cutouts even "60s" fits beside the socket.
-                    let tight = compact && cooling && slot_w < 54.;
-                    let icon_size = if tight {
-                        11.
-                    } else if two_lines {
-                        15.
-                    } else if compact {
-                        if cooling { 15. } else { 18. }
-                    } else {
-                        22.
-                    };
-                    let socket_size = if tight {
-                        13.
-                    } else if two_lines {
-                        20.
-                    } else if compact {
-                        if cooling { 22. } else { 24. }
-                    } else {
-                        30.
-                    };
-                    face.spawn(Node {
+                    let mut row_cmd = face.spawn(Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(if tight { 1. } else { 2. }),
+                        column_gap: Val::Px(if look.tight { 1. } else { 2. }),
                         ..default()
-                    })
-                    .with_children(|row| {
-                        let waiting =
-                            (compact && cooling).then(|| short_wait(wait, ctx.waits.live));
-                        // Narrower than a full target, the hourglass and the seconds go first.
-                        // The name below still tells the spell.
-                        let bare = tight
-                            && waiting.as_deref().is_some_and(|text| {
-                                13. + 1. + 7. + 1. + name_width(text).ceil() > slot_w - 2.
-                            });
+                    });
+                    icon_row_e = row_cmd.id();
+                    row_cmd.with_children(|row| {
                         let custom = index.and_then(|i| ctx.anvil_textures.item(i));
                         let regular = index
                             .and_then(|i| ctx.spell_icons.get(i))
                             .and_then(|i| i.as_ref());
-                        if !bare {
-                            row.spawn((
-                                Node {
-                                    width: Val::Px(socket_size),
-                                    height: Val::Px(socket_size),
-                                    align_items: AlignItems::Center,
-                                    justify_content: JustifyContent::Center,
-                                    ..default()
+                        let show_socket = !look.bare;
+                        let mut sock_cmd = row.spawn((
+                            Node {
+                                width: Val::Px(look.socket_size),
+                                height: Val::Px(look.socket_size),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                display: if show_socket {
+                                    Display::Flex
+                                } else {
+                                    Display::None
                                 },
-                                ImageNode::new(metal.socket.clone())
-                                    .with_color(Color::WHITE.with_alpha(icon_alpha)),
-                            ))
-                            .with_children(|ring| {
-                                if utility {
-                                    small_image(
-                                        ring,
-                                        &t.swift,
-                                        21.,
-                                        16.,
-                                        t.cyan.with_alpha(icon_alpha),
-                                    );
-                                } else if let Some(icon) = custom {
-                                    item_image(ring, icon, icon_size, icon_alpha);
-                                } else if let Some(icon) = regular {
-                                    small_image(
-                                        ring,
-                                        icon,
-                                        icon_size,
-                                        icon_size,
-                                        Color::WHITE.with_alpha(icon_alpha),
-                                    );
-                                }
-                            });
-                        }
-                        if let Some(text) = waiting {
-                            countdown(row, t, &text, if tight { 11. } else { 13. }, alpha);
+                                ..default()
+                            },
+                            ImageNode::new(metal.socket.clone())
+                                .with_color(Color::WHITE.with_alpha(look.icon_alpha)),
+                            if show_socket {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ));
+                        socket_e = sock_cmd.id();
+                        sock_cmd.with_children(|ring| {
+                            if utility {
+                                icon_e = Some(small_image_id(
+                                    ring,
+                                    &t.swift,
+                                    21.,
+                                    16.,
+                                    t.cyan.with_alpha(look.icon_alpha),
+                                    true,
+                                ));
+                            } else if let Some(icon) = custom {
+                                icon_e = Some(small_image_id(
+                                    ring,
+                                    icon,
+                                    look.icon_size,
+                                    look.icon_size,
+                                    Color::WHITE.with_alpha(look.icon_alpha),
+                                    true,
+                                ));
+                            } else if let Some(icon) = regular {
+                                icon_e = Some(small_image_id(
+                                    ring,
+                                    icon,
+                                    look.icon_size,
+                                    look.icon_size,
+                                    Color::WHITE.with_alpha(look.icon_alpha),
+                                    true,
+                                ));
+                            }
+                        });
+                        if compact {
+                            let (ci, ct) = countdown_ids(
+                                row,
+                                t,
+                                if look.cooling { &look.wait_text } else { "" },
+                                if look.tight { 11. } else { 13. },
+                                look.alpha,
+                                look.cooling,
+                            );
+                            compact_cd_icon = Some(ci);
+                            compact_cd_text = Some(ct);
                         }
                     });
                     if !compact {
@@ -462,48 +628,93 @@ pub(super) fn dock(
                             ..default()
                         })
                         .with_children(|state| {
-                            if spent {
-                                state.spawn((
-                                    Text::new("USED"),
-                                    t.body_font_px(11.),
-                                    TextColor(t.amber.with_alpha(alpha)),
-                                ));
-                            } else if cooling {
-                                countdown(state, t, &short_wait(wait, ctx.waits.live), 15., alpha);
-                            } else if apex {
-                                small_image(
+                            if utility {
+                                desktop_used = Some(
+                                    state
+                                        .spawn((
+                                            Node {
+                                                display: if look.spent {
+                                                    Display::Flex
+                                                } else {
+                                                    Display::None
+                                                },
+                                                ..default()
+                                            },
+                                            Text::new("USED"),
+                                            t.body_font_px(11.),
+                                            TextColor(t.amber.with_alpha(look.alpha)),
+                                            if look.spent {
+                                                Visibility::Inherited
+                                            } else {
+                                                Visibility::Hidden
+                                            },
+                                        ))
+                                        .id(),
+                                );
+                            }
+                            let show_cd = !look.spent && look.cooling;
+                            let (ci, ct) = countdown_ids(
+                                state,
+                                t,
+                                if show_cd { &look.wait_text } else { "" },
+                                15.,
+                                look.alpha,
+                                show_cd,
+                            );
+                            desktop_cd_icon = Some(ci);
+                            desktop_cd_text = Some(ct);
+                            if apex {
+                                desktop_apex = Some(small_image_id(
                                     state,
                                     &t.rune_apex,
                                     15.,
                                     15.,
-                                    t.brass_bright.with_alpha(alpha),
-                                );
-                            } else if ready {
-                                small_image(state, &t.rune_delivery, 9., 9., element);
+                                    t.brass_bright.with_alpha(look.alpha),
+                                    !look.spent && !look.cooling,
+                                ));
+                            } else {
+                                desktop_ready = Some(small_image_id(
+                                    state,
+                                    &t.rune_delivery,
+                                    9.,
+                                    9.,
+                                    element,
+                                    !look.spent && !look.cooling && look.ready,
+                                ));
                             }
                         });
                     }
-                    if selected {
-                        // A raised pointer makes selection independent of hue.
-                        face.spawn((
+                    // A raised pointer makes selection independent of hue.
+                    down_arrow_e = face
+                        .spawn((
                             Node {
                                 position_type: PositionType::Absolute,
                                 top: Val::Px(-6.),
                                 height: Val::Px(8.),
                                 width: Val::Px(11.),
+                                display: if look.selected {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                },
                                 ..default()
                             },
-                            ImageNode::new(t.down_arrow.clone()).with_color(edge),
-                        ));
-                    }
+                            ImageNode::new(t.down_arrow.clone()).with_color(look.edge),
+                            if look.selected {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
                     let mut title = face.spawn((
                         Text::new(name),
                         TextLayout::no_wrap().with_justify(Justify::Center),
                         t.body_font_px(if compact { 11. } else { 13. }),
-                        TextColor(if cooling && !dim {
-                            t.ash.mix(&ink, 0.5)
+                        TextColor(if look.cooling && !dim {
+                            t.ash.mix(&look.ink, 0.5)
                         } else {
-                            ink
+                            look.ink
                         }),
                         Node {
                             max_width: Val::Percent(96.),
@@ -517,28 +728,68 @@ pub(super) fn dock(
                     if two_lines {
                         title.insert(bevy::text::LineHeight::Px(11.));
                     }
-                    face.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            bottom: Val::Px(if two_lines { 0. } else { 3. }),
-                            width: Val::Percent(if selected { 58. } else { 24. }),
-                            height: Val::Px(2.),
-                            ..default()
-                        },
-                        BackgroundColor(element.with_alpha(if ready { 0.85 } else { 0.28 })),
-                    ));
+                    title_text_e = title.id();
+                    accent_bar_e = face
+                        .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                bottom: Val::Px(if two_lines { 0. } else { 3. }),
+                                width: Val::Percent(if look.selected { 58. } else { 24. }),
+                                height: Val::Px(2.),
+                                ..default()
+                            },
+                            BackgroundColor(element.with_alpha(if look.ready {
+                                0.85
+                            } else {
+                                0.28
+                            })),
+                        ))
+                        .id();
                 });
+                if live.is_some() {
+                    slot.insert(HudDockSlot {
+                        id: (*id).clone(),
+                        index,
+                        compact,
+                        dim,
+                        apex,
+                        two_lines,
+                        slot_w,
+                        element,
+                        keycap_text,
+                        icon_row: icon_row_e,
+                        socket: socket_e,
+                        icon: icon_e,
+                        icon_is_utility: utility,
+                        compact_cd_icon,
+                        compact_cd_text,
+                        desktop_used,
+                        desktop_cd_icon,
+                        desktop_cd_text,
+                        desktop_apex,
+                        desktop_ready,
+                        down_arrow: down_arrow_e,
+                        title_text: title_text_e,
+                        accent_bar: accent_bar_e,
+                    });
+                }
             }
         });
 }
 
 /// The two small gauges sit above the sockets. Their fill is bound to the
 /// real aim and hover facts so it also tracks a pull-back gesture.
-fn gauge(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, value: f32) {
+fn gauge(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    value: f32,
+    shown: bool,
+) -> Entity {
     let compact = ctx.compact();
     let t = ctx.theme;
     let color = t.brass_bright;
-    row.spawn((
+    let mut g_cmd = row.spawn((
         Node {
             width: Val::Px(if compact { 86. } else { 145. }),
             height: Val::Px(if compact { 21. } else { 27. }),
@@ -546,11 +797,18 @@ fn gauge(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, value: f32) 
             padding: UiRect::horizontal(Val::Px(if compact { 5. } else { 8. })),
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 4. } else { 6. }),
+            display: if shown { Display::Flex } else { Display::None },
             ..default()
         },
         t.metal.plate(Finish::Inset),
-    ))
-    .with_children(|g| {
+        if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        },
+    ));
+    let id_entity = g_cmd.id();
+    g_cmd.with_children(|g| {
         g.spawn((
             Text::new("Power"),
             TextLayout::no_wrap(),
@@ -607,6 +865,7 @@ fn gauge(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, value: f32) 
             }
         });
     });
+    id_entity
 }
 
 pub(super) fn gauges(
@@ -616,16 +875,17 @@ pub(super) fn gauges(
     items: &[(Placement, &QaId, &UiNode)],
     live: Option<Layer>,
 ) {
-    if ctx.my_turn
-        && let Some((_, spell)) = snap
+    if ctx.my_turn {
+        let selected_spell = snap
             .nodes
             .iter()
-            .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected)
-    {
-        if snap.nodes.contains_key(&ids::HUD_AIM_POWER.id()) {
-            gauge(parent, ctx, &ids::HUD_AIM_POWER.id(), power(ctx.hud));
-        }
-        spawn_spell_caption(parent, ctx, spell);
+            .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected);
+        let shown = selected_spell.is_some();
+        let power_gauge = snap
+            .nodes
+            .contains_key(&ids::HUD_AIM_POWER.id())
+            .then(|| gauge(parent, ctx, &ids::HUD_AIM_POWER.id(), power(ctx.hud), shown));
+        spawn_spell_caption(parent, ctx, selected_spell, power_gauge, live.is_some());
     }
     for (_, id, n) in items {
         // The gauge is drawn over the Artificer's head (`juice/hover.rs`). The node keeps its
