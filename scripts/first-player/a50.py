@@ -19,10 +19,11 @@ if (b === 'Your Turn') say('turn', 'turn', b, [a, nm], mine); else if (/['’]s 
 if (o?.spells && g.your_seats?.length) { const me = +String(o.you).slice(1) - 1, mySeat = g.rendered_wands.find(w => w.id === me)?.seat; if (mySeat === a || g.your_seats.length === 1) { for (const q of o.spells) { const c = v(`btn.hud.spell.${q.slot - 1}`); if (c === undefined) continue; const k = c === 'ready' ? 0 : parseInt(c); say('cd.' + (q.slot - 1), 'cd', c, q.cd, k === q.cd); }
 const w = v('btn.hud.utility'); if (w !== undefined && w !== 'USED' && o.swift) say('swift', 'swift', w, o.swift.cd, (w === 'ready' ? 0 : parseInt(w)) === o.swift.cd); } } }
 const sel = v('hud.selected_spell'), on = []; for (let i = 0; i < 7; i++) if (n[`btn.hud.spell.${i}`]?.selected) on.push(String(i + 1)); if (n['btn.hud.utility']?.selected) on.push('Swift'); if (sel !== undefined) say('selected', 'sel', on.join(), sel, (on.join() || 'None') === sel);
+const hk = JSON.stringify([0,1,2,3,4,5,6,7].map(i => [v(`hud.artificer.${i}.hp`) ?? null, v(`hud.artificer.${i}.lives`) ?? null, v(`hud.artificer.${i}.stain`) ?? null])); const HL = window.__hps ??= []; if (hk !== window.__hk && HL.length < 4000) { window.__hk = hk; HL.push([g.tick, JSON.parse(hk)]); }
 const cds = []; for (let i = 0; i < 7; i++) cds.push(v(`btn.hud.spell.${i}`) ?? null); cds.push(v('btn.hud.utility') ?? null); const k = JSON.stringify(cds); if (k !== lastcd && C.length < 3000) { lastcd = k; C.push([g.tick, ...cds]); }
 for (const [w, x] of Object.entries(wrong)) { const e = open[w] ??= {what: w, from: now, tick: g.tick, shown: x[0], real: x[1], phase: g.phase}; e.ms = Math.round(now - e.from); e.last = x; if (e.ms > 700 && !e.told && B.length < 300) { e.told = true; B.push(e); } } for (const w of Object.keys(open)) if (!wrong[w]) delete open[w]; }, 150); })()"""
 # One frame that differs from the one before and the one after, which are alike: small grey copies of the page, frame by frame.
-FLASH="""(() => { const X = window.__flash = {on: false, frames: 0, hits: [], pics: [], empty: 0}; let T = [], c2, ctx; const W = 160, H = 90, BW = 4;
+FLASH="""(() => { const gc = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, o) { return gc.call(this, k, /^webgl/.test(k) ? {...(o ?? {}), preserveDrawingBuffer: true} : o); }; const X = window.__flash = {on: false, frames: 0, hits: [], pics: [], empty: 0}; let T = [], c2, ctx; const W = 160, H = 90, BW = 4;
 const go = () => { requestAnimationFrame(go); if (!X.on) { T = []; return; } const c = document.getElementById('artificers'); if (!c) return; if (!c2) { c2 = document.createElement('canvas'); c2.width = W * 2; c2.height = H * 2; ctx = c2.getContext('2d', {willReadFrequently: true}); }
 ctx.drawImage(c, 0, 0, W * 2, H * 2); const d = ctx.getImageData(0, 0, W * 2, H * 2).data, a = new Float32Array((W * 2 / BW) * (H * 2 / BW)); for (let y = 0; y < H * 2; y++) for (let x = 0; x < W * 2; x++) { const q = (y * W * 2 + x) * 4; a[((y / BW) | 0) * (W * 2 / BW) + ((x / BW) | 0)] += (d[q] + d[q + 1] + d[q + 2]) / 3 / BW / BW; }
 if (a.every(z => z < 2)) { X.empty++; return; } X.frames++; T.push({a, t: performance.now(), url: X.keep ? c2.toDataURL('image/jpeg', .8) : null}); if (T.length > 3) T.shift(); if (T.length < 3) return; const [p, m, n] = T, hit = [];
@@ -50,7 +51,7 @@ def truth(p,tag):
     after=pic(p,b+'-b.png'); json.dump(dict(before=before,after=after,size=[W,H]),open(b+'.json','w'))
 def bad(p,tag):
     """What the page found out about itself since the last time."""
-    b=js(p,'window.__bad.splice(0)') or []; n=js(p,'window.__seen'); c=js(p,'window.__cds.splice(0)') or []; tell(p.name,'CHECKED '+tag,times=n,wrong=b[:12]); json.dump(dict(tag=tag,bad=b,seen=n,cds=c),open(f'{p.d}/check-{tag}.json','w'))
+    b=js(p,'window.__bad.splice(0)') or []; n=js(p,'window.__seen'); c=js(p,'window.__cds.splice(0)') or []; hp=js(p,'window.__hps?.splice(0)') or []; tell(p.name,'CHECKED '+tag,times=n,wrong=b[:12]); json.dump(dict(tag=tag,bad=b,seen=n,cds=c,hps=hp),open(f'{p.d}/check-{tag}.json','w'))
     if b: p.problem(f'{tag}: the display and the match differed {len(b)} times: '+json.dumps(b[:3])[:400])
 def flash(p,tag,do,keep=True):
     """Does this, and looks at every frame meanwhile."""

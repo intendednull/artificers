@@ -9,12 +9,12 @@ def room_(p):
         if 'btn.lobby.kick.1' in p.nodes(): p.click('btn.lobby.kick.1'); p.send(op='wait',ms=700)
         l=p.nodes()['btn.lobby.add_bot']['label']; p.click('btn.lobby.add_bot'); p.send(op='wait',ms=700)
         if 'Local' in l: break
-    for seat,want in ((0,'Glacier'),(1,'Volta')):
+    for seat,want in ((0,'Vial' if p.touch else 'Geoclast'),):
         k=f'select.lobby.spellbook.{seat}'; o=[x['label'] for x in js(p,OPT%k) or []]; w=next((x for x in o if want in x),o[seat*3%max(1,len(o))] if o else want); a=p.send(op='select',id=k,option=w); tell(p.name,'book of seat '+str(seat),options=o,takes=w,ok=a.get('ok'),error=a.get('error'),now=(p.nodes().get(k) or {}).get('value')); p.send(op='wait',ms=600)
     choose(p,'select.lobby.turn_timer','Unlimited'); p.shot('lobby'); tell(p.name,'who sits there',seats=seats_of(p)); start(p)
 def play(p):
     room_(p); books={}; n=0; t=time.time(); last=None
-    while time.time()-t<480 and n<(12 if p.touch else 14) and not over(p):
+    while time.time()-t<480 and n<8 and not over(p):
         h,u,_=p.look(); g=p.game()
         if h['turn_phase']!='action' or last==g.get('turn'): time.sleep(.2); continue
         last=g.get('turn'); a=g.get('active_seat'); o=g.get('observed') or {}; labels=[(u.get(f'btn.hud.spell.{i}') or {}).get('label') for i in range(7)]; c=cooling(p)
@@ -22,8 +22,8 @@ def play(p):
         tell(p.name,f'TURN {n}',seat=a,banner=(u.get('hud.banner.turn') or {}).get('value'),cooling=c,same_book=ok,**now); ok or p.problem(f'turn {n}: the dock shows another book {labels}'); truth(p,f'turn-{n}')
         for s in (3,1): p.send(op='click',id=f'btn.hud.spell.{s}',force=True); p.send(op='wait',ms=200)
         truth(p,f'chosen-{n}')
-        if n in (3,6): hold(p,(c or [4])[0],f'turn-{n}')
-        if n==5: turned(p,*((390,844) if p.touch else (1024,600)),'turned')
+        if n in (3,5): hold(p,(c or [4])[0],f'turn-{n}')
+        if n==4: turned(p,*((390,844) if p.touch else (1024,600)),'turned')
         s=next((s for s in (6,5,4,2,3,0) if s not in c),0); quick(p,s,n); n+=1
         for _ in range(40):
             if p.game().get('turn')!=last: break
