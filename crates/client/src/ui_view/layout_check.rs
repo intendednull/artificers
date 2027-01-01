@@ -6020,3 +6020,191 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
     core::with(|c| *c = core::Core::new());
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+#[test]
+fn phone_live_overflowing_spell_keeps_shortened_text_on_next_frame_status_change() {
+    use super::tooltip::{
+        TooltipRoot, TooltipState, TooltipSummary, setup as setup_tip, update as update_tip,
+    };
+    use bevy::input::touch::{TouchInput, TouchPhase};
+
+    let size = Vec2::new(568., 320.);
+    let safe = SafeAreaInsets::default();
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.manual_clock = true;
+    c.safe_area = safe;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+
+    let huge_spell = {
+        let tables = &c.shell.model.catalog().tables;
+        let m = |name: &str| {
+            let idx = tables
+                .modules
+                .iter()
+                .position(|r| r.id == name)
+                .unwrap_or_else(|| panic!("missing module {name}")) as u8;
+            sim::ModuleRef {
+                module: idx,
+                material: None,
+            }
+        };
+        let mut rail = Vec::new();
+        for _ in 0..6 {
+            rail.extend([
+                m("ball"),
+                m("straight"),
+                m("explosive"),
+                m("trail"),
+                m("size_up"),
+                m("on_impact"),
+            ]);
+        }
+        rail.push(m("gas"));
+        sim::SpellRef(rail)
+    };
+    let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+    ui::model::live_mode::WORDS[0].mode.set(&mut lobby.config);
+    let mut book = c.shell.model.hud_book_ref().clone();
+    book.spells[0] = huge_spell;
+    lobby.seats[0].spellbook = Some(book);
+    c.act(UiAction::RoomJoined {
+        lobby,
+        seat: Some(sim::SeatId(0)),
+    });
+    let set_live_status = |c: &mut core::Core, cd: u8, recovery_ticks: u16| {
+        let mut f = c.shell.model.hud_facts().clone();
+        f.phase = Some(sim::TurnPhase::Sandbox);
+        f.spell_cooldowns[0] = cd;
+        f.live = Some(HudLive {
+            lives: 3,
+            recovery_ticks,
+            ..Default::default()
+        });
+        c.act(UiAction::HudFacts(Box::new(f)));
+    };
+    set_live_status(&mut c, 4, 0);
+    core::with(|slot| *slot = c);
+
+    let mut app = phone(size, safe);
+    app.init_resource::<TooltipState>()
+        .add_systems(Update, update_tip.after(sync));
+    app.world_mut().run_system_cached(setup_tip).unwrap();
+    for _ in 0..3 {
+        app.update();
+    }
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap();
+    let spell_id = ids::BTN_HUD_SPELL.at(0).unwrap();
+    let sb = core::with(|c| c.bounds[&spell_id]);
+
+    app.world_mut().write_message(TouchInput {
+        phase: TouchPhase::Started,
+        position: Vec2::new(
+            sb.x as f32 + sb.w as f32 * 0.5,
+            sb.y as f32 + sb.h as f32 * 0.5,
+        ),
+        window,
+        force: None,
+        id: 1,
+    });
+    for _ in 0..45 {
+        app.update();
+    }
+
+    let read_strip = |world: &mut World| {
+        let (root, vis, strip) = {
+            let (e, cn, xf, vis) = world
+                .query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform, &Visibility), With<TooltipRoot>>()
+                .single(world)
+                .unwrap();
+            (e, *vis, rect_of(cn, xf))
+        };
+        let summary = world
+            .query_filtered::<&Text, With<TooltipSummary>>()
+            .single(world)
+            .expect("summary text exists")
+            .0
+            .clone();
+        let mut texts = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(t) = world.get::<Text>(e) {
+                texts.push(t.0.clone());
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        (vis, strip, summary, texts)
+    };
+
+    let (vis0, strip0, sum0, texts0) = read_strip(app.world_mut());
+    assert_eq!(vis0, Visibility::Visible);
+    assert!(
+        sum0.ends_with("..."),
+        "full spell text must overflow and shorten on 568x320: {sum0:?}"
+    );
+    assert!(
+        strip0.max.y <= sb.y as f32 - 6.0,
+        "initial strip {strip0:?} must stay clear of held spell {sb:?}"
+    );
+    assert!(
+        texts0.iter().any(|t| t == "Ready in 4 seconds"),
+        "{texts0:?}"
+    );
+
+    // Change live status and inspect the VERY NEXT FRAME (1 update, not 5):
+    // must keep the shortened summary and never flash full text over the held spell.
+    for (cd, recovery, expected) in [
+        (3, 0, "Ready in 3 seconds"),
+        (0, 24, "Recovering 0.4s"),
+        (0, 18, "Recovering 0.3s"),
+        (0, 0, "Ready"),
+    ] {
+        core::with(|c| set_live_status(c, cd, recovery));
+        app.update();
+        let (vis, strip, sum, texts) = read_strip(app.world_mut());
+        assert_eq!(vis, Visibility::Visible, "{expected}");
+        assert!(
+            texts.iter().any(|t| t == expected),
+            "{expected}: missing updated status chip on very next frame: {texts:?}"
+        );
+        assert!(
+            sum.ends_with("..."),
+            "{expected}: status change dropped shortened summary on very next frame: {sum:?}"
+        );
+        assert!(
+            strip.max.y <= sb.y as f32 - 6.0,
+            "{expected}: strip {strip:?} flickered over held spell {sb:?} on very next frame"
+        );
+    }
+
+    // Longer status after Ready must still keep shortened text on Frame 1 and stay clear after re-measure.
+    core::with(|c| set_live_status(c, 15, 0));
+    app.update();
+    let (_, strip_f1, sum_f1, texts_f1) = read_strip(app.world_mut());
+    assert!(
+        texts_f1.iter().any(|t| t == "Ready in 15 seconds"),
+        "{texts_f1:?}"
+    );
+    assert!(
+        sum_f1.ends_with("..."),
+        "must keep shortened form on longer status frame 1: {sum_f1:?}"
+    );
+    assert!(
+        strip_f1.max.y <= sb.y as f32 - 6.0,
+        "longer status frame 1 {strip_f1:?} covered held spell {sb:?}"
+    );
+    app.update();
+    let (_, strip_f2, _, _) = read_strip(app.world_mut());
+    assert!(
+        strip_f2.max.y <= sb.y as f32 - 6.0,
+        "longer status after re-measure {strip_f2:?} covered held spell {sb:?}"
+    );
+
+    core::with(|c| *c = core::Core::new());
+}
