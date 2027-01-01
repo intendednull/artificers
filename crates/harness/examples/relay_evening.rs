@@ -487,7 +487,9 @@ fn join_party_member(
         name: name.to_string(),
     }))?;
     let (id, tok) = recv_party(&mut ws, IO_TIMEOUT, |m| match m {
-        PartyServerMsg::Welcome { me, token, .. } => Some((me, token)),
+        PartyServerMsg::Welcome {
+            member_id, token, ..
+        } => Some((member_id, token)),
         _ => None,
     })?;
     Ok(PartyMemberConn {
@@ -722,7 +724,7 @@ fn run_single_match(
     }
 
     match mode {
-        MatchMode::TurnBased => {
+        MatchMode::Duel | MatchMode::Squad | MatchMode::FreeForAll => {
             let active = (match_seed % seats as u64) as usize;
             let aim = (rng.range(10, 4000)) as u16;
             let t0 = Instant::now();
@@ -986,7 +988,7 @@ fn run_evening_cycle(
     }
     members[0]
         .ws
-        .send_binary(&encode(&PartyClientMsg::SetPresence(Presence::Lab)))?;
+        .send_binary(&encode(&PartyClientMsg::SetPresence(Presence::InLab)))?;
     // Member reload on the party socket.
     if members.len() >= 2 && rng.chance(1, 2) {
         let old = members.remove(1);
@@ -1011,7 +1013,7 @@ fn run_evening_cycle(
     let rematches = rng.range(1, 3);
     for r in 0..=rematches {
         let mode = match rng.range(0, 5) {
-            0 | 1 => MatchMode::TurnBased,
+            0 | 1 => MatchMode::FreeForAll,
             2 | 3 => MatchMode::Live,
             _ => MatchMode::Sandbox,
         };
