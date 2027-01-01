@@ -1,4 +1,4 @@
-# Knock out the leader: the second way to play a Live Trial
+# Usurp: knock out the leader, the second way to play a Live Trial
 
 2026-12-27, `sim::LiveRules::Leader`, chosen by the host. The standard rules stay the default and play exactly as before (120 of 120 trials identical). The question was why standing still wins and what would make taking part pay.
 

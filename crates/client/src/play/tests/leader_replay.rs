@@ -427,7 +427,7 @@ fn a_leader_trial_of_bots_is_the_same_in_a_saved_replay() {
 }
 
 #[test]
-fn crown_hunt_storm_replays_weather_damage_without_crediting_a_bystander() {
+fn usurp_storm_replays_weather_damage_without_crediting_a_bystander() {
     let played = play_with("gallows_bridges", 11, [0, 1, 2], true, |_, _| {
         vec![TickInput::default(); 3]
     });
