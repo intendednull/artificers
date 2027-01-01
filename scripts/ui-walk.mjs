@@ -1114,6 +1114,32 @@ if (hub) {
   }
   await finishWalk();
 }
+if (opt['lab-parallax']) {
+  try {
+    await acceptWelcome({send, evaluate, mobile, checkpoint: maybeShot});
+    const first = await synced();
+    if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
+    const {walkLabParallax} = await import('./lab-parallax-walk.mjs');
+    const r = await walkLabParallax({
+      ui, send, evaluate, keyEvent, touchDispatch, nextFinger: () => nextTouchId++,
+      synced, sleep, mobile, W, H, safeArea, shotDir,
+      log: (m) => console.log('  lab-parallax: ' + m),
+    });
+    if (consoleErrors.length) throw Error('Console errors: ' + consoleErrors.join(' '));
+    console.log(`pass Lab parallax (${r.tag}, ${r.frames} frames, maxShiftErr=${r.maxShiftErr}px)`);
+    results.push({suite: 'lab_parallax', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Lab parallax: ' + error.stack);
+    results.push({suite: 'lab_parallax', pass: false, failure: error.message});
+    if (shotDir) {
+      await mkdir(shotDir, {recursive: true});
+      const {data} = await send('Page.captureScreenshot', {format: 'png'});
+      await writeFile(join(shotDir, `FAIL-lab-parallax-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+  }
+  await finishWalk();
+}
 const SUPPRESSED_AUDIO_BEDS = new Set([
   'rain',
   'cellar_wind',
@@ -1494,32 +1520,6 @@ if (opt['bot-think']) {
     failed++;
     console.log('FAIL Bot thinking: ' + error.stack);
     results.push({suite: 'bot-think', pass: false, failure: error.message});
-  }
-  await finishWalk();
-}
-if (opt['lab-parallax']) {
-  try {
-    await acceptWelcome({send, evaluate, mobile, checkpoint: maybeShot});
-    const first = await synced();
-    if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
-    const {walkLabParallax} = await import('./lab-parallax-walk.mjs');
-    const r = await walkLabParallax({
-      ui, send, evaluate, keyEvent, touchDispatch, nextFinger: () => nextTouchId++,
-      synced, sleep, mobile, W, H, safeArea, shotDir,
-      log: (m) => console.log('  lab-parallax: ' + m),
-    });
-    if (consoleErrors.length) throw Error('Console errors: ' + consoleErrors.join(' '));
-    console.log(`pass Lab parallax (${r.tag}, ${r.frames} frames, maxShiftErr=${r.maxShiftErr}px)`);
-    results.push({suite: 'lab_parallax', pass: true});
-  } catch (error) {
-    failed++;
-    console.log('FAIL Lab parallax: ' + error.stack);
-    results.push({suite: 'lab_parallax', pass: false, failure: error.message});
-    if (shotDir) {
-      await mkdir(shotDir, {recursive: true});
-      const {data} = await send('Page.captureScreenshot', {format: 'png'});
-      await writeFile(join(shotDir, `FAIL-lab-parallax-${W}x${H}.png`), Buffer.from(data, 'base64'));
-    }
   }
   await finishWalk();
 }
