@@ -4000,10 +4000,25 @@ impl ClientRooms {
         });
     }
 
-    /// Drops the current real room (and any pending P2P guest handshake) and clears stored seat
-    /// credentials.
+    /// Whether the stored seat is this page's to forget. Tabs of one browser share the storage: a page that
+    /// watches, plays alone or never got a seat must leave the one that another tab is playing in.
+    fn stored_seat_is_ours(&self) -> bool {
+        let seated = self.online.as_ref().is_some_and(|r| {
+            r.kind == OnlineKind::Relay
+                && matches!(r.phase, OnlinePhase::Rejoining | OnlinePhase::InRoom)
+        });
+        let (watching, token) =
+            with_net(|n| (n.session.watching(), n.session.token().cloned())).unwrap_or_default();
+        let others = token.is_some_and(|mine| {
+            crate::seat_storage::load().is_some_and(|(_, stored)| stored != mine)
+        });
+        seated && !watching && !others
+    }
+
+    /// Drops the current real room (and any pending P2P guest handshake) and clears this page's
+    /// stored seat credentials.
     fn close_room(&mut self) {
-        if !self.outdated {
+        if !self.outdated && self.stored_seat_is_ours() {
             crate::seat_storage::clear();
         }
         self.preserve_storage = false;
