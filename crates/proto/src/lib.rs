@@ -111,8 +111,9 @@ pub const MIN_LLM_THINK_S: u16 = 15;
 pub const MAX_SEATS: u8 = 6;
 pub const MAX_SPECTATORS: u8 = 8;
 
-/// Alchemical Storm is finished, not offered yet.
-pub const ALCHEMICAL_STORM_OFFERED: bool = false;
+/// Hosts can choose the Alchemical Storm as a finale; Rising Lava Tide stays the default. `false` takes it out of the
+/// menu and out of every room again. Neither needs a new simulation or protocol.
+pub const ALCHEMICAL_STORM_OFFERED: bool = true;
 
 /// Whether a lobby may choose `calamity` when `storm_offered` controls Alchemical Storm.
 pub const fn calamity_offered(calamity: Option<sim::Calamity>, storm_offered: bool) -> bool {
