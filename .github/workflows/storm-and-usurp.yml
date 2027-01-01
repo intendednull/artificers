@@ -1,0 +1,81 @@
+name: Storm and Usurp pictures
+
+# Throwaway: pictures and walks of feat/storm-and-usurp. Runs only on pushes to its own branches; read-only, no secrets,
+# no cache saving.
+on:
+  push:
+    branches: ['wip/storm-and-usurp-*']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  pictures:
+    name: Walks (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [desktop, phone, rematch]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          # The page of run 53208788507: the same code.
+          run-id: '53208788507'
+          github-token: ${{ github.token }}
+      - name: Walk
+        shell: bash
+        env:
+          DISPLAY: ':91'
+          UI_WALK_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '3'
+          PART: ${{ matrix.part }}
+        run: |
+          mkdir -p pics
+          "$XVFB" :91 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 2
+          bad=0
+          walk() { # name, then the walk's arguments
+            local name=$1; shift
+            if timeout 15m nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shots "pics/$name" "$@" >"pics/$name.log" 2>&1
+            then echo "pass $name" | tee -a pics/summary.txt
+            else echo "FAIL $name" | tee -a pics/summary.txt; tail -30 "pics/$name.log"; bad=1; fi
+          }
+          export LIVE_MODE=Usurp
+          case "$PART" in
+            desktop) walk desktop --storm --size 1280x720;;
+            phone) walk phone --storm --mobile --size 640x360;;
+            # One bot, as before: ends early, so the log must show rematches. Its result doesn't count.
+            rematch) STORM_BOTS=1 walk rematch --storm --size 1280x720; grep 'rematch 1' pics/rematch.log; bad=0;;
+          esac
+          { echo '```'; cat pics/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $bad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.part }}
+          path: pics
+          retention-days: 1
