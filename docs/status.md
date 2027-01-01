@@ -12,7 +12,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 **v0.48.0 · SIM 47 · room protocol 12** (built, not released; the simulation and the protocol are those of v0.47.0):
 
 - **Hosts can choose a second finale, the Alchemical Storm,** under Match Rules → Sudden Death, in turns and in both Live modes. Rising Lava Tide stays the default in every new room and one-tap fight; a rematch keeps what its host chose. `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` takes it out again. See [the weather rules](creative-design.md#alchemical-storm).
-  A desktop game of v0.47.0 can join and plays the host's storm tick for tick, because every page builds its match from the start that the room sends. Only its lobby says Rising Lava Tide. If that player runs the lobby and changes a rule there, the room goes back to the tide, for everybody.
+  A browser tab still open on v0.47.0 can join and plays the host's storm tick for tick, because every page builds its match from the start that the room sends. Only its lobby says Rising Lava Tide. If that player runs the lobby and changes a rule there, the room goes back to the tide, for everybody.
 - **Crown Hunt is now called Usurp.** The rules are the same. Older entries below keep the old name.
 - **The lobby's map box ends with its column on phones.** With cutouts at 640x360 it stood up to 20 px past it, beside either Live mode.
 - **A new room no longer inherits an old match.** When New Room failed and the player gave it up, the next Quick Duel with a party took that match's finale, rules and map. Retry still keeps them.
@@ -37,7 +37,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **A second finale is built but not offered.** `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` is off: the menu leaves the Alchemical Storm out, rooms refuse it, and an old choice falls back to Rising Lava Tide. Switching it on needs no new simulation or protocol. See [the weather rules](creative-design.md#alchemical-storm).
 - The arenas are unchanged. The new simulation needs a matching game version in every seat.
 - **Checks:** the full release checks passed on `e8c042d4` (run 52493179034), all eleven browser suites included. The play-through (on `e688c15f`, the same code with the second finale switched on) covered kegs, turns, Live Trials, Crown Hunt, watchers, replays and reloads and found nothing left to stop the release. A second walk on this exact build (run 52499835729) checked the menu and matches that end in lava. Built by GPT-6.3 Astra and Gemini 4 Neon, reviewed by Gemini 4 Neon and Claude Opus 5.6.
-  Not tested: real phones and other browsers than Chromium. Players on v0.46.0 have to update to play online.
+  Not tested: real phones and other browsers than Chromium. Browser tabs on v0.46.0 have to reload to play online (the desktop app has no online rooms).
 
 **The seventh browser update on top of v0.46.0** (2026-12-29, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
