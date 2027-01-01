@@ -24,7 +24,7 @@ fn main() {
         .map(|x| x.parse().unwrap())
         .collect();
     // A third argument requests ordinary Live trials, alternating 4/6 seats.
-    // 1 = standard, 2 = Crown Hunt. This set isolates the timing experiment.
+    // 1 = standard, 2 = Usurp. This set isolates the timing experiment.
     let suite = args.get(2).copied().unwrap_or_default();
     let (tables, books) = harness::play::content().unwrap();
     let levels = content::builtin::levels().unwrap();

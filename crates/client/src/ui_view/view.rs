@@ -8604,8 +8604,10 @@ fn select<'a>(
     }
     let lobby_row = id.as_str().starts_with("select.lobby.spellbook.");
     let split = id.as_str() == "select.craft.mat_param" && n.label == "Split";
-    // Half a column on the smallest phone, and the mode's name stays on one line.
-    let narrow = id.as_str() == "select.lobby.play_style";
+    // The two share a narrow column: half of it has to do on the smallest phone. The mode's name stays on one line, and
+    // the map's wraps between its words.
+    let one_line = id.as_str() == "select.lobby.play_style";
+    let narrow = one_line || id.as_str() == "select.lobby.map";
     if compact || split {
         let short_label = match id.as_str() {
             "select.create.visibility" => "Visibility",
@@ -8621,7 +8623,11 @@ fn select<'a>(
         };
         let mut outer = p.spawn((
             Node {
-                min_width: Val::Px(if lobby_row { 54.0 } else { 88.0 }),
+                min_width: Val::Px(match (lobby_row, narrow) {
+                    (true, _) => 54.0,
+                    (_, true) => 76.0,
+                    _ => 88.0,
+                }),
                 min_height: Val::Px(44.0),
                 width: if compact {
                     Val::Percent(100.)
@@ -8665,7 +8671,7 @@ fn select<'a>(
             .with_children(|b| {
                 b.spawn((
                     Text::new(truncate_chars(&value_text(id, n), 16)),
-                    if narrow {
+                    if one_line {
                         TextLayout::no_wrap()
                     } else {
                         TextLayout::default()

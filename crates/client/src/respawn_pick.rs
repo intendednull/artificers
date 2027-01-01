@@ -387,7 +387,7 @@ fn landing_room(view: Vec2, ppc: f32, safe: crate::shell::SafeAreaInsets) -> Rec
     }
 }
 
-/// Live Trial and Crown Hunt use the same pick window. This is only a
+/// Live Trial and Usurp use the same pick window. This is only a
 /// drawing: it neither queues a choice nor changes the idle drop.
 fn suggest(
     mut commands: Commands,

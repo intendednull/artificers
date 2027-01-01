@@ -3321,7 +3321,7 @@ impl Net {
             });
         let score = &ls.sim().score;
         let highlight = Some(highlight(&rows, &cast_log));
-        // Keep Crown Hunt's explanation if it has one.
+        // Keep Usurp's explanation if it has one.
         let why = why.or_else(|| {
             (score.storm_kos > 0).then(|| {
                 format!(
