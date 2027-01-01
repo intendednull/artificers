@@ -16,6 +16,10 @@ on:
         type: choice
         options: [headless, default]
         default: headless
+      lint:
+        description: "Also fmt, dependency table and clippy for the whole workspace, as in the release checks"
+        type: boolean
+        default: false
 
 run-name: ${{ inputs.args }} (${{ inputs.branch }})
 
@@ -67,3 +71,36 @@ jobs:
           code=${PIPESTATUS[0]}
           { echo '```'; grep -aE '^ +(FAIL|TIMEOUT|SIG[A-Z]+) |Summary|^.{0,9}error' out.txt | sed 's/\x1b\[[0-9;]*m//g' | sort -u | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+
+  # On its own machine beside the tests, so that it costs no extra time.
+  lint:
+    name: Format and clippy
+    if: inputs.lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v0-rust-release-client-client
+          add-job-id-key: false
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Format, dependency table, clippy
+        run: |
+          nix develop --command bash -euo pipefail -c '
+            cargo fmt --all --check
+            scripts/check-deps.sh
+            cargo clippy --workspace --all-targets -- -D warnings
+            cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
+            cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings
+          '

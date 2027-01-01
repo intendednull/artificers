@@ -37,7 +37,7 @@ model the operator names.
 - **Project lead:** `67258b75-035b-4817-936d-609c149ad75c` (Claude Opus 5.6, from 2026-12-21). Also holds
   the PM, technical design and creative lead duties named in this file until they are delegated:
   sequencing, worktrees, QA gates, contract types, architecture, look, feel and fun.
-- **Concierge:** `eadf3396-3800-46b6-b53a-f17fe37633e7`. The route to the operator for one-way doors,
+- **Concierge:** `8dda1dc0-f1e0-49fa-939d-b3304a10b949`. The route to the operator for one-way doors,
   money, security and renames.
 - **Workers:** started by the lead for one unit each. `docs/status.md` lists who is active.
 - **Earlier team (historical ids in older docs):** leads GPT-6.3 Astra `e62f213c`, `21870d87`, then Neon
