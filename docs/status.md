@@ -9,6 +9,16 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The first browser update on top of v0.47.0** (2027-01-01, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Less work per picture in a match.** Cooldowns, the selected spell and status badges change in place; the page no longer rebuilds the whole display for them. With six players on an emulated slow phone, a typical frame (the median) took 8.9% less time and the slow ones (99th percentile) 11.2% less.
+- **On phones the explanation of a spell follows the match** while you hold the button. It keeps its place and its short form while the spell cools down.
+- **At the Runic Anvil on a desktop, notices stay off the rune cards, prices and the test cavern.** That closes the note under the sixth update below.
+- For the team: the release checks run every test and no longer stop at the first failure.
+- **Checks:** the full release checks passed on `fa13c104` (run 53199607395), all eleven browser suites included. Built by Gemini 4 Neon, reviewed by Gemini 4 Neon and Claude Opus 5.6. Played by Claude Opus 5.6 on a desktop and at 667×375 in turns, Live Trial and Crown Hunt, with rematch, reloads, watchers, rotation and two books on one screen. About 2,700 places in pictures from before and after a full redraw were compared, and nothing stayed old.
+- **Known, as in v0.47.0:** on a desktop, the card of a spell under the resting pointer jumps for one frame each time its countdown changes. The fix comes with the next version.
+  Not tested: real phones and other browsers than Chromium.
+
 **v0.47.0 · SIM 47 · room protocol 12** (2027-01-01)
 
 - **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you. See [the keg tests](playtest/keg-launches.md).
