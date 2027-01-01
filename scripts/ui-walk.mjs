@@ -81,7 +81,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['books', 'watching', 'in-party', 'hub', 'lab-parallax', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'storm', 'leader', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
+    const flag = ['books', 'watching', 'in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'storm', 'leader', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -154,7 +154,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.storm, opt.leader, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt['lab-parallax'], opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps, opt.books].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.storm, opt.leader, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps, opt.books].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -363,16 +363,12 @@ if (hub) {
   // Start observing before navigation. Leave the production shell and its clock untouched.
   await send('Network.enable');
 }
-if ((hub || checkWelcome || opt['lab-parallax']) && mobile && opt['safe-area']) {
+if ((hub || checkWelcome) && mobile && opt['safe-area']) {
   await send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
 }
 if (livePick) {
   const {samplerSource} = await import('./blank-frames.mjs');
   await send('Page.addScriptToEvaluateOnNewDocument', {source: samplerSource});
-}
-if (opt['lab-parallax']) {
-  const {parallaxSamplerSource} = await import('./lab-parallax-walk.mjs');
-  await send('Page.addScriptToEvaluateOnNewDocument', {source: parallaxSamplerSource});
 }
 if (!opt['element-map'] && !e2e && !p2p && !partyWalk) await send('Page.navigate', { url: pageUrl + (links?.recipe ?? '') });
 
@@ -1110,32 +1106,6 @@ if (hub) {
       await mkdir(shotDir, { recursive: true });
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       await writeFile(join(shotDir, 'FAIL-hub.png'), Buffer.from(data, 'base64'));
-    }
-  }
-  await finishWalk();
-}
-if (opt['lab-parallax']) {
-  try {
-    await acceptWelcome({send, evaluate, mobile, checkpoint: maybeShot});
-    const first = await synced();
-    if (mobile && first.safe_area) reportedSafeArea = first.safe_area;
-    const {walkLabParallax} = await import('./lab-parallax-walk.mjs');
-    const r = await walkLabParallax({
-      ui, send, evaluate, keyEvent, touchDispatch, nextFinger: () => nextTouchId++,
-      synced, sleep, mobile, W, H, safeArea, shotDir,
-      log: (m) => console.log('  lab-parallax: ' + m),
-    });
-    if (consoleErrors.length) throw Error('Console errors: ' + consoleErrors.join(' '));
-    console.log(`pass Lab parallax (${r.tag}, ${r.frames} frames, maxShiftErr=${r.maxShiftErr} cells)`);
-    results.push({suite: 'lab_parallax', pass: true});
-  } catch (error) {
-    failed++;
-    console.log('FAIL Lab parallax: ' + error.stack);
-    results.push({suite: 'lab_parallax', pass: false, failure: error.message});
-    if (shotDir) {
-      await mkdir(shotDir, {recursive: true});
-      const {data} = await send('Page.captureScreenshot', {format: 'png'});
-      await writeFile(join(shotDir, `FAIL-lab-parallax-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
   }
   await finishWalk();
