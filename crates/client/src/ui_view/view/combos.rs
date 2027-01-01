@@ -286,7 +286,7 @@ pub(super) fn render(
                                         Text::new(if ctx.compact() {
                                             "Tap a row to fire · aim inside the cavern"
                                         } else if swap.is_some() {
-                                            "A / B to fire · ← → to swap · K to keep B · Esc to put back"
+                                            "A or B to fire · Arrow keys to swap · K to keep B · Esc to put back"
                                         } else {
                                             "Click either row to fire · aim inside the cavern"
                                         }),

@@ -97,14 +97,21 @@ impl Swap {
                 });
             }
         }
-        // Lead with an affordable change. Prefer a new material for an
-        // existing material rune and Bounce for the starter's Straight.
+        // A different element is immediately visible on the starter's Trail.
+        // Keep the many Create and Transmute colours together below the other
+        // choices, so ordinary runes are still easy to find on short phones.
+        let trail = original.0.iter().any(|r| rail::id(t, r) == "trail");
         choices.sort_by_key(|c| {
             let new = c.spell.0[start];
-            let related = new.module == old.module
-                || (rail::id(t, &old) == "straight" && rail::id(t, &new) == "bounce");
-            (!c.fits, !related)
+            let key = rail::id(t, &new);
+            let related = new.module == old.module || (trail && key == "element");
+            let many = new.material.is_some() && key != "element";
+            (!related, many)
         });
+        // Keep currently unaffordable swaps in the list for practice.
+        if let Some(i) = choices.iter().position(|c| c.fits) {
+            choices[..=i].rotate_right(1);
+        }
         choices
     }
 
@@ -343,10 +350,18 @@ mod tests {
         try_action(&mut m, UiAction::Key("KeyS".into()));
         assert_eq!(
             m.view().nodes[&SELECT_COMBO_LESSON.id()].value.as_deref(),
-            Some("Bounce")
+            Some("Acid")
         );
-        let bounce = m.active_book().slot(0).unwrap().0.clone();
-        assert_ne!(&bounce, original.slot(0).unwrap().0);
+        assert!(m.view().nodes[&BTN_COMBO_USE.id()].enabled);
+        try_action(
+            &mut m,
+            UiAction::Select {
+                id: SELECT_COMBO_LESSON.id(),
+                option: "Bounce".into(),
+            },
+        );
+        let alternate = m.active_book().slot(0).unwrap().0.clone();
+        assert_ne!(&alternate, original.slot(0).unwrap().0);
         try_action(
             &mut m,
             UiAction::Select {
