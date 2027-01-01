@@ -58,7 +58,10 @@ const dbg = {
 // the player could be editing a book over a relay lobby.
 function safeToReload() {
   try {
-    if (document.getElementById('artificers-loading')) return false;
+    // Feedback is a native dialog outside the game's modal stack.
+    if (document.getElementById('artificers-loading') || document.querySelector('dialog[open]')) {
+      return false;
+    }
     const {active_screen: screen, open_modals: modals} = window.__artificers_ui.snapshot();
     if (screen === 'screen.title') return overlayMode === 0 && modals.length === 0;
     return overlayMode === 1 && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');

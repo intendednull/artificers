@@ -48,7 +48,7 @@ globalThis.setTimeout = (callback, delay) => { timer = {callback, delay}; };
 Date.now = () => time;
 const values = new Map();
 const storage = {getItem: key => values.get(key) ?? null, setItem: (key, v) => values.set(key, v)};
-async function lose(screen, mode, {hidden=false, modal=false, loading=false, store=storage}={}) {
+async function lose(screen, mode, {hidden=false, modal=false, feedback=false, loading=false, store=storage}={}) {
   const canvas = new Element();
   const body = new Element();
   let reloads = 0;
@@ -58,6 +58,7 @@ async function lose(screen, mode, {hidden=false, modal=false, loading=false, sto
     __artificers_ui: {snapshot: () => ({active_screen:screen,open_modals:modal?['modal.welcome']:[]})},
   });
   globalThis.document = Object.assign(new EventTarget(), {
+    querySelector:selector=>selector==='dialog[open]' && feedback ? new Element() : null,
     body, visibilityState:hidden?'hidden':'visible', createElement:()=>new Element(),
     getElementById:id=>id==='artificers' || (loading && id==='artificers-loading') ? canvas : null,
   });
@@ -105,6 +106,7 @@ for (const [screen, mode] of [['screen.title',0],['screen.lobby_room',1],['scree
   assert.equal(phone.count(),1);
 }
 for (const args of [
+  ['screen.title',0,{feedback:true}],['screen.match_hud',1,{feedback:true}],
   ['screen.title',0,{loading:true}],['screen.spellcraft',0],['screen.spellcraft',1],['screen.match_hud',2],
   ['screen.match_hud',0],['screen.title',0,{modal:true}],['screen.unknown',0],
   ['screen.title',0,{store:{getItem(){throw Error('blocked');}}}],
