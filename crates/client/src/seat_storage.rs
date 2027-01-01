@@ -129,10 +129,10 @@ mod web {
 #[cfg(target_arch = "wasm32")]
 pub use web::{clear, gave_up, load, mark_gave_up, save};
 
-/// Whether a valid stored relay seat record exists for this page origin (never exposes the token).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn has_stored_seat() -> bool {
-    load().is_some()
+/// A different tab can replace the stored seat even while this page is hidden.
+pub fn matches_session(room: &str, token: Option<&SeatToken>, watching: bool) -> bool {
+    !watching
+        && load().is_some_and(|(saved_room, saved)| saved_room == room && Some(&saved) == token)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -195,6 +195,21 @@ pub use memory::{clear, gave_up, load, mark_gave_up, save};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn recovery_requires_this_tabs_playing_seat() {
+        let mine = SeatToken([1; 16]);
+        let other = SeatToken([2; 16]);
+        save("ABC234", &mine);
+        assert!(matches_session("ABC234", Some(&mine), false));
+        assert!(!matches_session("ABC234", Some(&mine), true));
+        assert!(!matches_session("DEF567", Some(&mine), false));
+        assert!(!matches_session("ABC234", Some(&other), false));
+        assert!(!matches_session("ABC234", None, false));
+        clear();
+        assert!(!matches_session("ABC234", Some(&mine), false));
+    }
 
     #[test]
     fn stored_seat_round_trips_and_checks_origin() {

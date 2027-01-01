@@ -39,6 +39,7 @@ let gpuDebugPre = null;
 let gpuDebugCollapsed = false;
 let lastGpuDebugText = '';
 let cachedGlInfo = null;
+let ownsSeatFn = null;
 let onVisibleFn = null;
 let onContextLostFn = null;
 let onCopyFn = null;
@@ -63,7 +64,16 @@ function safeToReload() {
       return false;
     }
     const {active_screen: screen, open_modals: modals} = window.__artificers_ui.snapshot();
-    if (screen === 'screen.title') return overlayMode === 0 && modals.length === 0;
+    if (screen === 'screen.title') {
+      if (overlayMode !== 0 || modals.length) return false;
+      // A reload would adopt another tab's seat, including after a replacement.
+      try {
+        return window.localStorage.getItem('artificers.seat.v1') === null;
+      } catch {
+        return true; // Storage is unavailable to the boot-time rejoin too.
+      }
+    }
+    if (!ownsSeatFn?.()) return false;
     return overlayMode === 1 && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');
   } catch {
     return false;
@@ -93,7 +103,7 @@ function recover() {
   if (!recoverable || reloading || document.visibilityState !== 'visible') return;
   recoverable = false;
   waitingUntil = 0;
-  if (!retryAllowed(true)) {
+  if (!safeToReload() || !retryAllowed(true)) {
     syncOverlayCopy();
     return;
   }
@@ -598,7 +608,8 @@ function releaseWakeLock() {
   }
 }
 
-export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContextLost, onCopy) {
+export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContextLost, onCopy, ownsSeat) {
+  ownsSeatFn = ownsSeat;
   window.__artificers_lifecycle = dbg;
   onVisibleFn = onVisible;
   onContextLostFn = onContextLost;

@@ -48,12 +48,13 @@ globalThis.setTimeout = (callback, delay) => { timer = {callback, delay}; };
 Date.now = () => time;
 const values = new Map();
 const storage = {getItem: key => values.get(key) ?? null, setItem: (key, v) => values.set(key, v)};
-async function lose(screen, mode, {hidden=false, modal=false, feedback=false, loading=false, store=storage}={}) {
+async function lose(screen, mode, {hidden=false, modal=false, feedback=false, loading=false, seat=null, owns=()=>mode===1, store=storage}={}) {
   const canvas = new Element();
   const body = new Element();
   let reloads = 0;
   globalThis.window = Object.assign(new EventTarget(), {
     sessionStorage: store,
+    localStorage: {getItem:()=>seat},
     location: {reload() { reloads++; }},
     __artificers_ui: {snapshot: () => ({active_screen:screen,open_modals:modal?['modal.welcome']:[]})},
   });
@@ -63,7 +64,7 @@ async function lose(screen, mode, {hidden=false, modal=false, feedback=false, lo
     getElementById:id=>id==='artificers' || (loading && id==='artificers-loading') ? canvas : null,
   });
   const api = await import('../crates/client/src/lifecycle.js?page='+ ++page);
-  api.lifecycle_init(false,false);
+  api.lifecycle_init(false,false,null,null,null,owns);
   api.lifecycle_set_state(false,mode);
   const loss = new Event('webglcontextlost',{cancelable:true});
   canvas.dispatchEvent(loss);
@@ -105,7 +106,20 @@ for (const [screen, mode] of [['screen.title',0],['screen.lobby_room',1],['scree
   phone.restore();
   assert.equal(phone.count(),1);
 }
+values.clear();
+let stillMine = true;
+const replaced = await lose('screen.match_hud',1,{owns:()=>stillMine});
+stillMine = false;
+replaced.restore();
+replaced.foreground();
+assert.equal(replaced.count(),0,'seat changed while graphics were lost');
+const idle = await lose('screen.title',0);
+window.localStorage.getItem = ()=>'occupied';
+idle.foreground();
+assert.equal(idle.count(),0,'another tab entered a room while the Lab was hidden');
 for (const args of [
+  ['screen.title',0,{seat:'occupied'}],['screen.lobby_room',1,{owns:()=>false}],
+  ['screen.match_hud',1,{owns:()=>false}],
   ['screen.title',0,{feedback:true}],['screen.match_hud',1,{feedback:true}],
   ['screen.title',0,{loading:true}],['screen.spellcraft',0],['screen.spellcraft',1],['screen.match_hud',2],
   ['screen.match_hud',0],['screen.title',0,{modal:true}],['screen.unknown',0],

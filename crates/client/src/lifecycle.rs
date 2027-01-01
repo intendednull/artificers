@@ -231,7 +231,7 @@ fn sync_lifecycle(
     });
     let info = crate::play::lifecycle_info();
     let want_wake_lock = info.in_room || screen_in_room;
-    let overlay_mode: u8 = if info.is_relay && crate::seat_storage::has_stored_seat() {
+    let overlay_mode: u8 = if info.is_relay && crate::play::owns_saved_relay_seat() {
         1
     } else if info.in_match && !info.is_relay {
         2
@@ -461,6 +461,7 @@ mod web {
             on_visible: &Closure<dyn FnMut()>,
             on_context_lost: &Closure<dyn FnMut()>,
             on_copy: &Closure<dyn FnMut(String)>,
+            owns_seat: &Closure<dyn Fn() -> bool>,
         );
         fn lifecycle_set_state(wake_lock: bool, overlay_mode: u8);
         #[allow(clippy::too_many_arguments)]
@@ -530,13 +531,16 @@ mod web {
         let on_copy = Closure::<dyn FnMut(String)>::new(|text: String| {
             crate::clipboard::write_text(&text);
         });
+        let owns_seat = Closure::<dyn Fn() -> bool>::new(crate::play::owns_saved_relay_seat);
         lifecycle_init(
             perf_enabled,
             gpu_debug_enabled,
             &on_visible,
             &on_lost,
             &on_copy,
+            &owns_seat,
         );
+        owns_seat.forget();
         on_visible.forget();
         on_lost.forget();
         on_copy.forget();
