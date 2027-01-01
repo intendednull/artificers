@@ -96,14 +96,16 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const w = window.__walk = { blocks: [], stages: [], origin: performance.timeOrigin, longest: 0 };
   // The first backing store can be much larger than the final one.
   const gl = WebGL2RenderingContext.prototype;
-  const allocate = gl.renderbufferStorage;
-  gl.renderbufferStorage = function (...args) {
-    if (this.canvas.id === 'artificers') {
-      const size = [this.canvas.width, this.canvas.height];
-      if (!w.largest || size[0]*size[1] > w.largest[0]*w.largest[1]) w.largest = size;
-    }
-    return allocate.apply(this, args);
-  };
+  for (const method of ['renderbufferStorage', 'renderbufferStorageMultisample', 'texStorage2D']) {
+    const allocate = gl[method];
+    gl[method] = function (...args) {
+      if (this.canvas.id === 'artificers') {
+        const size = [this.canvas.width, this.canvas.height];
+        if (!w.largest || size[0] * size[1] > w.largest[0] * w.largest[1]) w.largest = size;
+      }
+      return allocate.apply(this, args);
+    };
+  }
   // The longest wait for a frame once the game is on its own.
   let last = 0;
   requestAnimationFrame(function frame() {

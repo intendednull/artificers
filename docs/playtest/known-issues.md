@@ -12,6 +12,13 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**WebGL startup and recovery.** The phone case in `scripts/loading-walk.mjs` checks
+the initial backing size. `node scripts/test-lifecycle.mjs` covers foreground return,
+prompt restoration, the retry guard, blocked storage, editors and match modes.
+The [cross-browser walk](coverage-map.md#cross-browser-walk) forces a loss in the Lab.
+Simulator context loss remains open even after eliminating oversized startup targets.
+Recheck a running relay game after restoration and preserve manual Reload in editors.
+
 **Copy and save notices.** In both Anvils and the Wardrobe, copy and immediately close the share window.
 Check Mirror, the last inks and the test cavern on phones. A long notice in a desktop match must clear the dock
 and the first cast hint. In a six-seat Powder Mill match on a phone, look for the player behind the fifth health

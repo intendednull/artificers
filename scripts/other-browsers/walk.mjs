@@ -41,8 +41,12 @@ async function shot(name) {
   if (logs) appendFileSync(out+'console.txt', name+'\n'+logs.join('\n')+'\n');
   writeFileSync(out+name+'.png',Buffer.from(await wd('/screenshot'),'base64'));
   if (BROWSER==='safari') {
-    const data=await js('window.readFrame?.()').catch(()=>null);
+    const data=await js('window.readFrame?.()').catch(error=>{
+      console.log('Frame read failed',error.message.slice(0,160));
+      return null;
+    });
     if (data) writeFileSync(out+name+'-frame.png',Buffer.from(data,'base64'));
+    else if (name==='lab') console.log('::warning::No direct Safari frame. Visual comparison remains open.');
     else console.log(name,'no direct frame');
   }
   if (!logs || logs.some(l=>/^(error|webglcontext)/.test(l))) {
