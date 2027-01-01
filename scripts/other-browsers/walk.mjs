@@ -1,7 +1,6 @@
 // W3C WebDriver, shared by the four engines. The only game origin is loopback.
 import {writeFileSync, appendFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {execFileSync} from 'node:child_process';
 
 const {BROWSER, UDID} = process.env;
 const caps = {
@@ -32,42 +31,194 @@ async function until(description, read, ms=20000) {
   } while (Date.now()<end);
   throw Error('Timed out waiting for '+description);
 }
+const out = 'pictures/'+BROWSER+'/';
+const origin = 'http://127.0.0.1:18080';
+const node = id => js('window.__artificers_ui.snapshot().nodes[arguments[0]]',id);
+const game = () => js('window.__artificers_game.state()');
+const lost = 'document.querySelector(\'[data-qa="overlay.shell.context_lost"]\')';
 async function shot(name) {
-  writeFileSync('pictures/'+name+'.png',Buffer.from(await wd('/screenshot'),'base64'));
-  if (UDID) execFileSync('xcrun',['simctl','io',UDID,'screenshot','pictures/'+name+'-device.png']);
-  const logs = await js('window.__artificers_gpu_logs || []');
-  appendFileSync('pictures/console.txt', name+'\n'+logs.join('\n')+'\n');
+  const logs = await js('window.walkLogs');
+  if (logs) appendFileSync(out+'console.txt', name+'\n'+logs.join('\n')+'\n');
+  writeFileSync(out+name+'.png',Buffer.from(await wd('/screenshot'),'base64'));
+  if (!logs || logs.some(l=>/^(error|webglcontext)/.test(l))) {
+    console.log(name,'see console errors');
+    process.exitCode = 1;
+  }
+}
+async function check(name, run) {
+  console.log('start',name);
+  try {
+    await run();
+    console.log('pass',name);
+  } catch (error) {
+    console.log('FAIL',name,error.message);
+    process.exitCode = 1;
+    await shot(name+'-failure').catch(console.error);
+  }
+}
+const actions = (type, steps) => wd('/actions',{actions:[{type,id:type,
+  ...(type==='pointer'?{parameters:{pointerType:UDID?'touch':'mouse'}}:{}),actions:steps}]});
+async function point(b, dx=0, dy=0) {
+  const x=Math.round(b.x+b.w/2), y=Math.round(b.y+b.h/2);
+  await actions('pointer',[
+    {type:'pointerMove',x,y,duration:100},
+    {type:'pause',duration:250},{type:'pointerDown',button:0},{type:'pause',duration:200},
+    ...(dx||dy?[{type:'pointerMove',x:x+dx,y:y+dy,duration:300},{type:'pause',duration:150}]:[]),
+    {type:'pointerUp',button:0},
+  ]);
+  await sleep(250);
 }
 async function click(id) {
-  const b = await js('window.__artificers_ui.snapshot().nodes[arguments[0]]?.bounds',id);
-  if (!b) throw Error('Missing '+id);
-  await wd('/actions',{actions:[{type:'pointer',id:'hand',parameters:{pointerType:UDID?'touch':'mouse'},actions:[
-    {type:'pointerMove',x:Math.round(b.x+b.w/2),y:Math.round(b.y+b.h/2),duration:100},
-    {type:'pause',duration:300},{type:'pointerDown',button:0},{type:'pause',duration:250},{type:'pointerUp',button:0},
-  ]}]});
+  const b = await until(id,async()=>{
+    const n = await node(id);
+    return n?.enabled && n.bounds;
+  });
+  await point(b);
+}
+async function type(id,text) {
+  await click(id);
+  const old = (await node(id)).value ?? '';
+  const keys = '\uE010'+'\uE003'.repeat(old.length)+text;
+  await actions('key',[...keys].flatMap(value=>[{type:'keyDown',value},{type:'keyUp',value}]));
+  await until(id+' text',async()=> (await node(id)).value===text);
+}
+async function ready(label) {
+  const result = await until(label,()=>js(`(${lost} && 'lost') ||
+    (window.__artificers_ui?.view().synced && !document.getElementById('artificers-loading') && performance.now())`),75000);
+  console.log(label,'ready ms',result,await js(`[innerWidth,innerHeight,devicePixelRatio,document.getElementById('artificers').getContext('webgl2')?.isContextLost()]`));
+  await shot(label);
+  if (result==='lost') {
+    const time = await js('performance.timeOrigin');
+    const rect = await js(lost+'.querySelector("button").getBoundingClientRect().toJSON()');
+    await point({...rect,w:rect.width,h:rect.height});
+    await until('new document',()=>js('performance.timeOrigin!==arguments[0]',time));
+    await until('reload',()=>js(`!!${lost} || (!!window.__artificers_ui && !document.getElementById('artificers-loading'))`),75000);
+    console.log('lost after reload',await js('!!'+lost));
+    await shot(label+'-reload');
+    throw Error('context lost');
+  }
+}
+async function open(label,query='',host=origin) {
+  await wd('/url',{url:host+'/index.html?bot_books=fixed&'+query});
+  await ready(label);
+}
+async function lab() {
+  if (await node('btn.welcome.guest')) await click('btn.welcome.guest');
+  await until('Lab',()=>js(`window.__artificers_ui.snapshot().nodes['station.hub.simulator']?.enabled &&
+    !window.__artificers_ui.snapshot().open_modals.length`));
+  console.log('Lab ms including input',await js('performance.now()'));
+}
+async function book() {
+  await click('station.hub.crafting');
+  await shot('anvil');
+  await click('canvas.craft.testbox');
+  await until('preview',async()=>/shots [1-9]/.test((await node('canvas.craft.testbox')).value));
+  await shot('preview');
+  await click('btn.craft.books');
+  await type('input.codex.name','nightbird');
+  await click('btn.codex.close');
+  await click('btn.craft.save_back');
+  await lab();
+  await sleep(1600);
+  await wd('/refresh',{});
+  await ready('saved');
+  await click('station.hub.crafting');
+  await click('btn.craft.books');
+  if ((await node('input.codex.name')).value!=='nightbird') throw Error('book missing');
+  await shot('found');
+}
+async function select(id,label) {
+  await click(id);
+  const rect = await until(label,()=>js('window.__artificers_ui.options(arguments[0]).find(o=>o.label===arguments[1])?.rect',id,label));
+  await point(rect);
+  await until(label,async()=> (await node(id)).value===label);
+}
+async function match(style) {
+  await open(style+'-home','timescale=4');
+  await lab();
+  await click('station.hub.simulator');
+  await click('btn.title.quick_duel');
+  await until('Easy Bot',async()=> (await node('btn.lobby.team.1'))?.label?.includes('Easy Bot'));
+  if (style==='live') await select('select.lobby.play_style','Live Trial');
+  await shot(style+'-lobby');
+  await click('btn.lobby.toggle_ready');
+  await click('btn.lobby.start_match');
+  let cast=false;
+  await until(style+' result',async()=>{
+    if (await node('readout.post.winner')) return true;
+    const g = await game();
+    if (!g.running || g.outcome || (!g.live && (g.driver!=='human'||g.phase!=='Action'))) return false;
+    const b = (await node('canvas.hud.world'))?.bounds;
+    if (!b) return false;
+    await point({x:b.x+b.w*.61,y:b.y+b.h*.36,w:0,h:0},UDID?-72:0,UDID?28:0);
+    const after = await game();
+    if (!cast && after.cast_seq>g.cast_seq && after.recent_casts.some(c=>c.artificer===0 && c.kind==='cast')) {
+      cast=true;
+      console.log(style,'player cast',after.tick);
+      await shot(style+'-cast');
+    }
+    return false;
+  },240000);
+  console.log(style,(await node('readout.post.winner')).value);
+  await shot(style+'-result');
+  if (!cast) throw Error('No player cast observed');
+}
+async function room() {
+  await open('host');
+  await lab();
+  await click('station.hub.simulator');
+  await click('btn.title.create_room');
+  await click('btn.create.confirm');
+  const code = await until('room',async()=> (await node('badge.lobby.room_code'))?.value);
+  if (!/^[A-Z0-9]{6}$/.test(code)) throw Error('bad room');
+  const host = await wd('/window');
+  const {handle} = await wd('/window/new',{type:'window'});
+  await wd('/window',{handle});
+  await open('guest','','http://localhost:18080');
+  await lab();
+  await click('station.hub.simulator');
+  await click('btn.title.join_room');
+  await type('input.join.room_code',code);
+  await click('btn.join.confirm');
+  for (const side of ['guest','host']) {
+    if (side==='host') await wd('/window',{handle:host});
+    await until(side+' two seats',async()=> (await node('badge.lobby.room_code'))?.value===code &&
+      (await node('btn.lobby.team.1')) && /Relay/.test((await node('badge.lobby.transport')).value));
+    await shot('joined-'+side);
+  }
 }
 try {
   const start = await wd('',{capabilities:{alwaysMatch:caps[BROWSER]}});
   session = '/'+start.sessionId;
   console.log(BROWSER,start.capabilities.browserVersion);
   if (!UDID) await wd('/window/rect',{width:1200,height:800,x:0,y:0});
-  await wd('/url',{url:'http://127.0.0.1:18080/index.html?debug=gpu&bot_books=fixed'});
-  console.log(await js('[innerWidth,innerHeight,devicePixelRatio,navigator.userAgent]'));
-  const ready = await until('welcome',()=>js(`window.__artificers_ui?.view().synced &&
-    !document.getElementById('artificers-loading') && window.__artificers_ui.snapshot().nodes['btn.welcome.guest'] && performance.now()`),90000);
-  console.log('Welcome ms',ready);
-  await shot('welcome');
-  await click('btn.welcome.guest');
-  const lab = await until('Lab',()=>js(`window.__artificers_ui.snapshot().nodes['station.hub.simulator']?.enabled &&
-    !window.__artificers_ui.snapshot().open_modals.length && performance.now()`));
-  console.log('Lab ms including Welcome screenshot and input',lab);
-  await shot('lab');
-  console.log(await js(`[...document.querySelectorAll('canvas')].map(c=>[c.width,c.height,!!c.getContext('webgl2')])`));
-} catch (error) {
-  console.error(error);
-  process.exitCode = 1;
-  if (session) await shot('failure').catch(console.error);
-  else if (UDID) execFileSync('xcrun',['simctl','io',UDID,'screenshot','pictures/simulator.png']);
+  await check('triangle',async()=>{
+    await wd('/url',{url:origin+'/triangle.html'});
+    await until('120 frames',()=>js('window.framesOK===120'));
+    await shot('triangle');
+  });
+  if (BROWSER!=='firefox') {
+    for (const [name,opts] of [['minimal','fx=0&blit=sprite'],['mesh','fx=0'],['effects','blit=sprite']]) {
+      await check(name,async()=>{await open(name,opts); await sleep(2500); await shot(name+'-settled');});
+    }
+  }
+  await check('default',async()=>{
+    await open('welcome');
+    if (await node('input.welcome.name')) {
+      await type('input.welcome.name','nova');
+      await shot('keyboard');
+      await click('btn.welcome.enter');
+    }
+    await lab();
+    await shot('lab');
+    await until('audio running',()=>js('window.__artificers_audio?.snapshot().ctx==="running"'));
+    console.log('audio running',await js('window.__artificers_audio.snapshot().errors'));
+  });
+  if (BROWSER==='firefox') {
+    await check('book',book);
+    for (const style of ['duel','live']) await check(style,()=>match(style));
+    await check('room',room);
+  }
 } finally {
   if (session) await wd('',undefined,'DELETE');
 }
