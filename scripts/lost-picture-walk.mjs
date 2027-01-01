@@ -391,7 +391,8 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   await all((p) => hit(p, 'btn.lobby.toggle_ready', (s) => s.nodes['btn.lobby.toggle_ready']?.selected));
   await hit(host, 'btn.lobby.start_match');
   await until('the match', async () => (await all((p) => p.game())).every((g) => g.running));
-  await until('the seat in the shared storage', () => tab.eval("localStorage.getItem('artificers.seat.v1') !== null"));
+  const owns = (p) => p.eval("localStorage.getItem('artificers.seat.v1') !== null");
+  await until('the seat in the shared storage', () => owns(tab));
   phase('watch the other tab');
   await hit(tab, 'btn.party.watch');
   const watching = () => until('the tab watching', async () => {
@@ -444,5 +445,21 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   await shot(player, 'lost-player-kept');
   await plays('after the reload');
   await kept('at the end');
+  phase('now the playing tab loses its picture');
+  assert(await owns(player), 'the seat is no longer stored: the playing tab could not come back');
+  const mine = await pic.lose(player, RESTORE_AFTER_MS);
+  await pic.reloaded(player, mine.doc);
+  await until('the player back in the same seat', async () => {
+    const [g, h] = await Promise.all([player.game().catch(() => null), host.game()]);
+    if (!g?.running || g.catching_up) return false;
+    assert.deepEqual(g.your_seats, before[1].your_seats);
+    return live ? Math.abs(g.tick - h.tick) <= 45 : g.turn === h.turn && g.hashes === h.hashes;
+  }, 90_000);
+  await frames(player, 4);
+  await shot(player, 'lost-player-back');
+  before[1].reconnects = (await player.game()).reconnects;
+  await plays('the player back');
+  await kept('after the player came back');
+  await watching();
   console.log(`lost-picture: PASS ${JSON.stringify({ part: 'watching', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}`, dialog: texts[0] })}`);
 }
