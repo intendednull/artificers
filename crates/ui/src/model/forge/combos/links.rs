@@ -305,6 +305,9 @@ impl UiModel {
     /// least that say anything.
     pub fn fit_use_label(&mut self, fits: impl Fn(&str) -> bool) {
         let Some(t) = &self.forge.trial else { return };
+        if t.swap().is_some() {
+            return;
+        }
         let mut some = (3..=NAME_LETTERS).rev();
         let letters = some.find(|&n| fits(&self.use_label(t, n))).unwrap_or(0);
         if self.forge.use_short != NAME_LETTERS - letters {

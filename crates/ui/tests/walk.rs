@@ -109,6 +109,28 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
         shell.model.fold_tools(0);
     }
     act(&mut shell, &mut cov, BTN_CRAFT_ADD_BOOK.id());
+    let original = shell.model.forge_preview().0.clone();
+    act(&mut shell, &mut cov, BTN_CRAFT_TRY_SWAP.id());
+    let rune = SELECT_COMBO_RUNE.id();
+    let option = shell.model.options(&rune)[0].0.clone();
+    cov.observe(&shell.snapshot_arc());
+    shell.act(ui::UiAction::Select {
+        id: rune.clone(),
+        option,
+    });
+    cov.activated.insert(rune);
+    shell.act(ui::UiAction::Select {
+        id: SELECT_COMBO_LESSON.id(),
+        option: "Gas".into(),
+    });
+    assert_ne!(shell.model.forge_preview().0.spells[0], original.spells[0]);
+    act(&mut shell, &mut cov, BTN_COMBO_USE.id());
+    assert_eq!(
+        shell.snapshot_arc().nodes[&BTN_CRAFT_CLEAR_SPELL.id()].label,
+        "Undo swap"
+    );
+    act(&mut shell, &mut cov, BTN_CRAFT_CLEAR_SPELL.id());
+    assert_eq!(shell.model.forge_preview().0, &original);
     let cards = shell.snapshot_arc();
     for (id, n) in &cards.nodes {
         if n.role == ui::Role::Card {

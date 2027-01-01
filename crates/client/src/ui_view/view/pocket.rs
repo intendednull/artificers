@@ -27,7 +27,8 @@ pub(super) fn button(
     let desktop_camera = !ctx.compact()
         && (id.as_str().starts_with("btn.canvas.zoom.") || id.as_str() == "tool.canvas.pan");
     let (bg, stroke) = frame_colors(t, id, n);
-    let anvil = id.as_str().contains(".anvil.") || id.as_str() == "btn.craft.paint_item";
+    let swap = id.as_str() == "btn.craft.try_swap";
+    let anvil = swap || id.as_str().contains(".anvil.") || id.as_str() == "btn.craft.paint_item";
     let edge = if anvil {
         Color::NONE
     } else if primary {
@@ -97,7 +98,7 @@ pub(super) fn button(
             ),
             TextColor(if anvil && primary && n.enabled {
                 t.void
-            } else if anvil && n.selected {
+            } else if anvil && (n.selected || (swap && n.enabled)) {
                 t.cyan
             } else if primary {
                 t.brass_bright

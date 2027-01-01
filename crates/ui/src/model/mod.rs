@@ -660,6 +660,7 @@ impl UiModel {
             | "slider.settings.ambience"
             | "slider.settings.ui" => nums(0, 100, 10),
             "slider.settings.outline_width" => nums(1, 2, 1),
+            "select.combo.lesson" | "select.combo.rune" if self.swapping() => self.swap_options(id),
             "select.combo.lesson" => self.lesson_options(),
             "select.settings.scale" => s(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => s(docs::COLORBLIND_OPTIONS),
@@ -932,6 +933,9 @@ impl UiModel {
             self.bump_view();
         }
         if self.screen != screen_before {
+            if screen_before == Screen::Spellcraft && self.swapping() {
+                self.cancel_swap();
+            }
             if self.profile.session_only
                 && matches!(
                     self.screen,
@@ -1438,6 +1442,9 @@ impl UiModel {
             s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
                 return self.lobby_select(id, option);
             }
+            "select.combo.lesson" | "select.combo.rune" if self.swapping() => {
+                return self.swap_select(id, option);
+            }
             "select.combo.lesson" => self.choose_lesson(option),
             "select.craft.more" => return self.pick_tool(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
@@ -1611,6 +1618,7 @@ impl UiModel {
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
+            Screen::Spellcraft if self.swapping() => self.swap_key(key),
             Screen::Spellcraft if self.combo().is_some() => None,
             Screen::Spellcraft => self.forge_key(key),
             Screen::WorldCanvas => self.canvas_key(key),

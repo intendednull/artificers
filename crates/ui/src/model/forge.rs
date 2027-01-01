@@ -103,7 +103,14 @@ struct ClearSnapshot {
     book: usize,
     spell: u8,
     entry: Entry,
-    combo: bool,
+    kind: UndoSpell,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum UndoSpell {
+    Clear,
+    Combo,
+    Swap,
 }
 
 impl ForgeState {
@@ -730,6 +737,8 @@ impl UiModel {
                 ids::TAB_CRAFT_SPELL.at(i)
             }
             "KeyQ" => Some(ids::TAB_CRAFT_UTILITY.id()),
+            "KeyS" => Some(ids::BTN_CRAFT_TRY_SWAP.id()),
+            "Ctrl+KeyZ" if self.forge.can_undo_clear() => Some(ids::BTN_CRAFT_CLEAR_SPELL.id()),
             "KeyR" => Some(ids::BTN_CRAFT_TESTBOX_RESET.id()),
             _ => None,
         }
@@ -843,7 +852,7 @@ impl UiModel {
             book: self.forge.sel,
             spell: self.forge.spell,
             entry: entry.clone(),
-            combo: false,
+            kind: UndoSpell::Clear,
         };
         if let Some((spell, _)) = self.edit_book().slot_mut(undo.spell) {
             spell.0.clear();
@@ -866,6 +875,9 @@ impl UiModel {
         } else {
             s
         };
+        if s == "btn.craft.try_swap" {
+            return self.begin_swap(None);
+        }
         if s == "btn.craft.combos" || self.forge.trial.is_some() {
             return self.combo_click(s);
         }
@@ -1374,7 +1386,13 @@ impl UiModel {
             .slot(f.spell.min((SLOTS - 1) as u8))
             .map_or(&[][..], |(s, _)| &s.0[..]);
         let undo = f.can_undo_clear();
-        let undo_example = undo && f.undo_clear.as_ref().is_some_and(|x| x.combo);
+        let restore = f.undo_clear.as_ref().filter(|_| undo).map(|x| x.kind);
+        if self.cat.module("ball").is_some() {
+            v.put(ids::BTN_CRAFT_TRY_SWAP,
+                UiNode::new(Role::Button, "Try swap")
+                    .on(sim::uses_emitters(&self.cat.tables, rail))
+                    .tip("Try a different rune or element in the cavern. Only Keep B edits the draft. [S]"));
+        }
         v.put(
             ids::BTN_CRAFT_COMBOS,
             UiNode::new(Role::Button, "Try combos").tip(
@@ -1392,22 +1410,23 @@ impl UiModel {
             ids::BTN_CRAFT_CLEAR_SPELL,
             UiNode::new(
                 Role::Button,
-                if undo_example {
-                    "Undo combo"
-                } else if undo {
-                    "Undo clear"
-                } else {
-                    "Clear spell"
+                match restore {
+                    Some(UndoSpell::Swap) => "Undo swap",
+                    Some(UndoSpell::Combo) => "Undo combo",
+                    Some(UndoSpell::Clear) => "Undo clear",
+                    None => "Clear spell",
                 },
             )
             .on(undo || !rail.is_empty())
-            .tip(if undo_example {
-                "Restore your spell from before the comparison."
-            } else if undo {
-                "Restore the spell you cleared."
-            } else {
-                "Remove all runes from this spell. Undo before the next edit."
-            }),
+            .tip(
+                if matches!(restore, Some(UndoSpell::Combo | UndoSpell::Swap)) {
+                    "Restore your spell from before the comparison."
+                } else if undo {
+                    "Restore the spell you cleared."
+                } else {
+                    "Remove all runes from this spell. Undo before the next edit."
+                },
+            ),
         );
         let t = &self.cat.tables;
         let targets = sim::rune_targets(t, rail);
