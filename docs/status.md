@@ -929,6 +929,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **With a mouse in a compact window, a click on a rune card at the Runic Anvil doesn't open its explanation** (2027-01-01, by reading). `input.rs` passes no touch, so `inspect_rune` isn't called and `tooltip.rs` clears the inspection on the next frame. Touch and the desktop layout are fine.
+- **Online rooms in the desktop app** are planned, not built ([native spec](handoff/native-spec.md)): its endpoint only speaks `http://` for development.
 - **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Usurp replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the
   trial ends learns only who won, which would take a protocol change. An old replay that opens as a summary has no such line. A falling piece
