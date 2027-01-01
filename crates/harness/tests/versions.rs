@@ -31,7 +31,7 @@ const PAGES: &[Pages] = &[
     },
     Pages {
         protocol: 12,
-        release: "",
+        release: "v0.47.0",
         sim_version: 47,
         content: 0xe5c8_22e7_ae4e_1d6e,
     },

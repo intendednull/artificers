@@ -69,21 +69,21 @@ step "clippy -D warnings (net on wasm32: WsWeb, RtcWeb, P2pHost, the p2p_proof e
 cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings
 
 step "tests (headless crates)"
-cargo nextest run "${HEADLESS[@]}"
+cargo nextest run --no-fail-fast "${HEADLESS[@]}"
 # The league runner and the other harness examples have tests of their own.
-cargo nextest run -p harness --examples
+cargo nextest run --no-fail-fast -p harness --examples
 # The lobby's aiming tips, fired from the maps' starting places: whoever moves one needs new tips.
-cargo nextest run -p ui --example opening_tips
+cargo nextest run --no-fail-fast -p ui --example opening_tips
 cargo test --doc "${HEADLESS[@]}"
 # WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
-cargo nextest run -p net --features wss
+cargo nextest run --no-fail-fast -p net --features wss
 # artificers-cli join / artificers-cli host over real relay processes (I2c): the tests spawn target/debug/relay.
 cargo build -q -p relay
-cargo nextest run -p harness --features online -E 'binary(join_e2e)'
+cargo nextest run --no-fail-fast -p harness --features online -E 'binary(join_e2e)'
 
 if [[ -z ${CI_HEADLESS:-} ]]; then
   step "tests (native client: view, services, local match end to end)"
-  cargo nextest run -p client
+  cargo nextest run --no-fail-fast -p client
 
   step "wasm client (trunk)"
   if [[ -n ${CI_WEB_RELEASE:-} ]]; then
