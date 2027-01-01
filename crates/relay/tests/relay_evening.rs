@@ -1,12 +1,13 @@
 //! Long-evening soak tests for one Artificers relay:
-//! - `relay_evening_short_stays_flat`: permanent ~30–60 s regression test (4 waves × 25 rooms =
-//!   100 rooms + 32 parties) verifying rooms, parties, open sockets, history bytes, Tokio live
+//! - `relay_evening_short_stays_flat`: permanent ~20–45 s regression test (6 waves × 20 cycles ≈
+//!   300 rooms + 120 parties) verifying rooms, parties, open sockets, history bytes, Tokio live
 //!   tasks, open FDs, and memory stay flat after everything closes.
-//! - `relay_evening_long_seed_1` / `relay_evening_long_seed_2` (`#[ignore]`): 12 waves × 50 rooms
-//!   (600 rooms + ~200 parties each) with two independent seeds, reporting per-100-rooms slopes.
+//! - `relay_evening_long_seed_1` / `relay_evening_long_seed_2` (`#[ignore]`): 16 waves × 60 cycles
+//!   (≈ 2,400 rooms + 960 parties each) with two independent seeds, reporting per-100-rooms slopes.
 //! - `relay_evening_child_process_isolated` (`#[ignore]`): spawns the unmodified `relay` binary on
-//!   localhost and runs 4 waves across natural 150 s idle expiry so relay child process `VmRSS`,
-//!   `VmData`, `/proc/<pid>/fd` sockets, and threads are measured in complete process isolation.
+//!   localhost and runs 4 waves × 60 cycles (≈ 600 rooms + 240 parties) across natural 150 s idle
+//!   expiry so relay child process `VmRSS`, `VmData`, `/proc/<pid>/fd` sockets, and threads are
+//!   measured in complete process isolation.
 //!
 //! Uses only existing `Relay` test clock/TTL controls (`set_party_idle_ttl_ms`,
 //! `set_party_unjoined_ttl_ms`, `set_open_session_empty_ttl_ms`, `advance_rooms_for_test`,
@@ -1334,10 +1335,10 @@ fn run_in_process_evening(
 
 #[test]
 fn relay_evening_short_stays_flat() {
-    let r = run_in_process_evening("short", 11, 4, 10);
+    let r = run_in_process_evening("short", 11, 6, 20);
     assert!(
-        r.total_rooms >= 80,
-        "expected >=80 rooms, got {}",
+        r.total_rooms >= 240,
+        "expected >=240 rooms, got {}",
         r.total_rooms
     );
     assert_eq!(r.final_history_bytes, 0);
@@ -1365,10 +1366,10 @@ fn relay_evening_short_stays_flat() {
 // Long two-seed evening measurements (run on GitHub `tests.yml` with `--run-ignored only`)
 
 #[test]
-#[ignore = "long evening soak (seed 101, ~600 rooms)"]
+#[ignore = "long evening soak (seed 101, ~2400 rooms)"]
 fn relay_evening_long_seed_1() {
-    let r = run_in_process_evening("long1", 101, 12, 20);
-    assert!(r.total_rooms >= 500, "got {} rooms", r.total_rooms);
+    let r = run_in_process_evening("long1", 101, 16, 60);
+    assert!(r.total_rooms >= 2_000, "got {} rooms", r.total_rooms);
     assert_eq!(r.final_history_bytes, 0);
     assert!(
         r.final_tasks <= r.baseline_tasks + 1,
@@ -1385,10 +1386,10 @@ fn relay_evening_long_seed_1() {
 }
 
 #[test]
-#[ignore = "long evening soak (seed 202, ~600 rooms)"]
+#[ignore = "long evening soak (seed 202, ~2400 rooms)"]
 fn relay_evening_long_seed_2() {
-    let r = run_in_process_evening("long2", 202, 12, 20);
-    assert!(r.total_rooms >= 500, "got {} rooms", r.total_rooms);
+    let r = run_in_process_evening("long2", 202, 16, 60);
+    assert!(r.total_rooms >= 2_000, "got {} rooms", r.total_rooms);
     assert_eq!(r.final_history_bytes, 0);
     assert!(
         r.final_tasks <= r.baseline_tasks + 1,
@@ -1468,7 +1469,7 @@ fn relay_evening_child_process_isolated() {
 
     let seed = 303u64;
     let waves = 4usize;
-    let cycles_per_wave = 25usize; // ~60–75 rooms + 25 parties per wave -> ~250–300 rooms total
+    let cycles_per_wave = 60usize; // ~150 rooms + 60 parties per wave -> ~600 rooms total (< max_rooms=300)
     let mut rng = Rng::new(seed);
     let mut ip_seq = 3_000_000u32;
 

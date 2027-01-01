@@ -1335,6 +1335,12 @@ impl Parties {
         }
         self.room_owners.register_watch(offer).await
     }
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.clock
+            .now()
+            .saturating_add(self.clock_offset_ms.load(Ordering::Relaxed))
+    }
+
     pub fn start(
         entropy: Entropy,
         clock: Clock,
@@ -1842,7 +1848,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         tokio::sync::oneshot::Receiver<(proto::WatchOffer, crate::rooms::WatchReply)>,
     > = None;
     host.set_unwelcomed_timeout_ms(parties.hello_timeout_ms.load(Ordering::Relaxed));
-    let started_at = parties.clock.now();
+    let started_at = parties.now_ms();
     let mut empty_since = started_at;
     let mut ever_joined = host.party().member_count() > 0;
     let mut drain_fallback = false;
@@ -1877,10 +1883,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         while let Ok(t) = joins.try_recv() {
             let _ = host.accept(t);
         }
-        let now = parties
-            .clock
-            .now()
-            .saturating_add(parties.clock_offset_ms.load(Ordering::Relaxed));
+        let now = parties.now_ms();
         if let Some(rx) = &mut pending {
             match rx.try_recv() {
                 Ok((offer, (status, age))) => {
