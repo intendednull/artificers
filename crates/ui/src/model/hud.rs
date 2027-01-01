@@ -4,6 +4,7 @@
 use sim::{Act, MatchConfig, MatchMode, MatchStart, SeatStart, TeamId, TurnPhase};
 
 use super::live_mode::LiveMode;
+use super::lobby::RoomRules;
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View};
 use crate::ids::{self, QaId};
 use crate::keys::KeyAction;
@@ -1237,23 +1238,18 @@ impl UiModel {
                                 (name, r.lobby.config.mode)
                             })
                             .unwrap_or_else(|| (self.profile_name.clone(), MatchMode::Duel));
-                        self.lobby.next_setup =
-                            self.room.take().map(|r| (r.lobby.config, r.lobby.level));
+                        let rules = match self.room.take() {
+                            Some(r) => RoomRules::Again(Box::new(r.lobby.config), r.lobby.level),
+                            None => RoomRules::Mode(0),
+                        };
                         self.modals.clear();
                         self.errs.clear();
                         self.hud = HudState::default();
                         self.screen = Screen::Title;
                         self.lobby.create_name = name.clone();
-                        self.lobby.creating = Some(crate::RoomTransport::Relay);
-                        self.set_pending(Pending::Create);
-                        return vec![
-                            UiEffect::LeaveRoom,
-                            UiEffect::CreateRoom {
-                                name,
-                                mode,
-                                transport: crate::RoomTransport::Relay,
-                            },
-                        ];
+                        let create =
+                            self.create_room(name, mode, crate::RoomTransport::Relay, rules);
+                        return vec![UiEffect::LeaveRoom, create];
                     }
                     Some(super::lobby::RoomKind::P2pHost | super::lobby::RoomKind::P2pGuest)
                     | None => {}

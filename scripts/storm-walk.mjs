@@ -48,7 +48,7 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
     const s = await game();
     if (s.outcome || !s.running) {
       if (shots.size || rematches === 3) break;
-      // Everybody fell before the first forecast. The rematch keeps the rules and the bots.
+      // Everybody fell before the first forecast. A local rematch starts at once, by the same rules with the same bots.
       rematches++;
       console.log('storm: over before the storm at tick', s.tick, 'rematch', rematches);
       for (let n = 0; n < 60 && !(await ui('snapshot')).nodes['btn.post.rematch']?.enabled; n++) {
@@ -56,8 +56,6 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
         await synced();
       }
       for (const step of [click('btn.post.rematch'), ready,
-        {expect: {screen: 'screen.lobby_room', modals: []}},
-        click('btn.lobby.toggle_ready'), click('btn.lobby.start_match'), ready,
         {expect: {screen: 'screen.match_hud', modals: []}},
       ]) await runStep(step);
       passed = -1;
@@ -83,6 +81,6 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
     }
     await ui('cmd', {advance: age == null ? (live ? 1000 : 500) : 300});
   }
-  assert(shots.has('01-acid'), 'the opening forecast was never visible');
+  assert(shots.has('01-acid'), `the opening forecast was never visible, ${rematches} rematches`);
   return [...shots];
 }
