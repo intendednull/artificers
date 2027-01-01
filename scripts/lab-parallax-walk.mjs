@@ -38,6 +38,8 @@ export const parallaxSamplerSource = `(() => {
 
   const state = {
     armed: false,
+    safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    dragRect: null,
     idle: null,
     idlePos: null,
     idleBg: null,
@@ -50,21 +52,29 @@ export const parallaxSamplerSource = `(() => {
     return Math.max(-5, Math.min(5, Math.round((SPAWN_X - x) * 0.025)));
   }
 
-  function uiRects() {
+  function uiRects(w, h, v) {
     const rects = [];
     try {
       const snap = window.__artificers_ui?.snapshot?.();
       if (snap?.nodes) {
         for (const [id, n] of Object.entries(snap.nodes)) {
-          if (id.startsWith('station.hub.')) continue;
+          if (id.startsWith('station.hub.') || id.startsWith('screen.') || id === 'canvas.hud.world') continue;
           const b = n?.bounds;
-          if (b && b.w > 0 && b.h > 0) rects.push([b.x - 4, b.y - 4, b.x + b.w + 4, b.y + b.h + 4]);
+          if (!b || b.w <= 0 || b.h <= 0 || (b.w >= w * 0.5 && b.h >= h * 0.5)) continue;
+          rects.push([b.x - 4, b.y - 4, b.x + b.w + 4, b.y + b.h + 4]);
         }
       }
-      const prompt = window.__artificers_ui?.view?.()?.station_prompt?.[1];
+      const prompt = v?.station_prompt?.[1];
       if (prompt && prompt.w > 0 && prompt.h > 0) {
         rects.push([prompt.x - 4, prompt.y - 4, prompt.x + prompt.w + 4, prompt.y + prompt.h + 4]);
       }
+      if (v?.layout === 'compact_touch') {
+        const sa = state.safeArea || { top: 0, right: 0, bottom: 0, left: 0 };
+        const rx = Math.max(sa.left + 64, Math.min(w - sa.right - 64, sa.left + 64));
+        const ry = Math.max(sa.top + 64, Math.min(h - sa.bottom - 64, h - sa.bottom - 62));
+        rects.push([rx - 72, ry - 72, rx + 72, ry + 72]);
+      }
+      if (state.dragRect) rects.push(state.dragRect);
     } catch {}
     return rects;
   }
@@ -74,34 +84,30 @@ export const parallaxSamplerSource = `(() => {
     return false;
   }
 
-  function measureCenterShift(idleData, curData, w, h, labLeft, labTop, ppc, uis) {
-    // Center window open sky patch around the moon & upper clouds: Lab x in [180..332], y in [50..112]
-    // (well above any station prompt above the Simulator).
-    const x0 = Math.round(labLeft + 180 * ppc);
-    const x1 = Math.round(labLeft + 332 * ppc);
-    const y0 = Math.round(labTop + 50 * ppc);
-    const y1 = Math.round(labTop + 112 * ppc);
-    const maxShift = Math.ceil(9 * ppc);
-    let bestShift = 0, bestErr = Infinity;
-    for (let dx = -maxShift; dx <= maxShift; dx++) {
-      let err = 0, count = 0;
-      const sx0 = Math.max(x0, x0 + dx);
-      const sx1 = Math.min(x1, x1 + dx);
-      for (let y = y0; y < y1; y += 2) {
-        for (let x = sx0; x < sx1; x += 2) {
-          if (inAny(x, y, uis) || inAny(x - dx, y, uis)) continue;
-          const ci = (y * w + x) * 4;
-          const ii = (y * w + (x - dx)) * 4;
-          err += Math.abs(curData[ci] - idleData[ii])
-               + Math.abs(curData[ci + 1] - idleData[ii + 1])
-               + Math.abs(curData[ci + 2] - idleData[ii + 2]);
+  // Moon bright-pixel horizontal centroid in Lab cells at offset=0 (verified against sky.rs &
+  // 1280x720 idle capture: 248.70 cells). Tracking absolute moon centroid catches both static
+  // layer shifts (including on 1280x720 with no letterbox) and dynamic parallax drift.
+  const IDLE_MOON_CX = 248.70;
+
+  function measureMoonCxLab(curData, w, labLeft, labTop, ppc, uis) {
+    // Pure open-sky patch around the crescent moon in the center arch: Lab x in [224..290],
+    // y in [52..106] (clear of stationary arch stone, tree leaves, lanterns, and station prompts).
+    const x0 = Math.round(labLeft + 224 * ppc);
+    const x1 = Math.round(labLeft + 290 * ppc);
+    const y0 = Math.round(labTop + 52 * ppc);
+    const y1 = Math.round(labTop + 106 * ppc);
+    let sx = 0, count = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        if (inAny(x, y, uis)) continue;
+        const i = (y * w + x) * 4;
+        if (curData[i] > 210 && curData[i + 1] > 190) {
+          sx += (x - labLeft) / ppc;
           count++;
         }
       }
-      const avg = count ? err / count : Infinity;
-      if (avg < bestErr) { bestErr = avg; bestShift = dx; }
     }
-    return { shiftPx: bestShift, meanRgbErr: +bestErr.toFixed(2) };
+    return { moonCxLab: count >= 20 ? +(sx / count).toFixed(2) : null, moonPx: count };
   }
 
   window.requestAnimationFrame = (cb) => raf((t) => {
@@ -122,26 +128,21 @@ export const parallaxSamplerSource = `(() => {
       const labLeft = (w - LAB_W * ppc) * 0.5;
       const labRight = labLeft + LAB_W * ppc;
       const labTop = (h - LAB_H * ppc) * 0.5;
-      const labBottom = labTop + LAB_H * ppc;
+      const uis = uiRects(w, h, v);
 
       if (!state.idle) {
         state.idle = new Uint8ClampedArray(data);
         state.idlePos = pos;
-        // Sample bare letterbox clear colour from top-left margin when present.
-        state.idleBg = labLeft >= 4 ? [data[0], data[1], data[2]] : null;
-        state.frames.push({
-          t, pos, offset: expectedOffset(pos[0]), ppc, w, h,
-          marginChanged: 0, edgeChanged: 0, windowChanged: 0, windowBgHits: 0,
-          shiftPx: 0, expectedShiftPx: 0, meanRgbErr: 0,
-        });
-        return;
+        // Sample bare letterbox clear colour from the bottom-right margin corner when present.
+        const br = ((h - 1) * w + (w - 1)) * 4;
+        state.idleBg = labLeft >= 4 ? [data[br], data[br + 1], data[br + 2]] : null;
       }
 
       const prev = state.frames.at(-1);
-      // Record every frame where player position or offset changed (or keep the latest rAF pass).
-      if (prev && prev.pos[0] === pos[0] && prev.pos[1] === pos[1] && state.frames.length > 1) return;
+      // Skip duplicate rAF passes where player position has not changed (except overwriting
+      // an earlier callback from the same rAF timestamp t).
+      if (prev && prev.t !== t && prev.pos[0] === pos[0] && prev.pos[1] === pos[1] && state.frames.length > 1) return;
 
-      const uis = uiRects();
       const idle = state.idle;
       const bg = state.idleBg;
       const p0x = state.idlePos[0], p1x = pos[0];
@@ -156,11 +157,14 @@ export const parallaxSamplerSource = `(() => {
       let marginChanged = 0, edgeChanged = 0, windowChanged = 0, windowBgHits = 0;
       const diffPx = (i) =>
         Math.abs(data[i] - idle[i]) + Math.abs(data[i + 1] - idle[i + 1]) + Math.abs(data[i + 2] - idle[i + 2]);
+      const diffBg = (i) =>
+        Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]);
 
       // 1. Check letterbox margins outside the Lab (moving layer must stay inside the Lab).
-      // Skip the top-left quarter on the left margin where the "Artificers" title wordmark fades
-      // out on first movement; any sky spill spans the full Lab height [0..h).
-      if (labLeft >= 4) {
+      // Check both against the idle frame AND against bare clear colour bg so even a static
+      // protrusion already present on frame 0 is caught. Skip top-left wordmark area on the
+      // left margin; any sky spill spans the full Lab height [0..h).
+      if (labLeft >= 4 && bg) {
         const leftEnd = Math.floor(labLeft) - 1;
         const rightStart = Math.ceil(labRight) + 1;
         const wordmarkBottom = Math.ceil(h * 0.28);
@@ -168,12 +172,14 @@ export const parallaxSamplerSource = `(() => {
           if (y >= wordmarkBottom) {
             for (let x = 0; x < leftEnd; x += 2) {
               if (inAny(x, y, uis)) continue;
-              if (diffPx((y * w + x) * 4) > 24) marginChanged++;
+              const i = (y * w + x) * 4;
+              if (diffPx(i) > 24 || diffBg(i) > 24) marginChanged++;
             }
           }
           for (let x = rightStart; x < w; x += 2) {
             if (inAny(x, y, uis)) continue;
-            if (diffPx((y * w + x) * 4) > 24) marginChanged++;
+            const i = (y * w + x) * 4;
+            if (diffPx(i) > 24 || diffBg(i) > 24) marginChanged++;
           }
         }
       }
@@ -217,20 +223,20 @@ export const parallaxSamplerSource = `(() => {
             if (inAny(x, y, uis)) continue;
             const i = (y * w + x) * 4;
             if (diffPx(i) > 10) windowChanged++;
-            if (bg && Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]) <= 4) {
-              windowBgHits++;
-            }
+            if (bg && diffBg(i) <= 4) windowBgHits++;
           }
         }
       }
 
       const offset = expectedOffset(pos[0]);
-      const { shiftPx, meanRgbErr } = measureCenterShift(idle, data, w, h, labLeft, labTop, ppc, uis);
-      state.frames.push({
+      const { moonCxLab, moonPx } = measureMoonCxLab(data, w, labLeft, labTop, ppc, uis);
+      const entry = {
         t, pos, offset, ppc, w, h,
         marginChanged, edgeChanged, windowChanged, windowBgHits,
-        shiftPx, expectedShiftPx: +(offset * ppc).toFixed(2), meanRgbErr,
-      });
+        moonCxLab, expectedMoonCxLab: +(IDLE_MOON_CX + offset).toFixed(2), moonPx,
+      };
+      if (prev && prev.t === t) state.frames[state.frames.length - 1] = entry;
+      else state.frames.push(entry);
     } catch (e) {
       state.error = String(e);
     }
@@ -266,13 +272,18 @@ export async function walkLabParallax({
   // Wait a couple frames for initial sky/sluice render to settle, then arm the rAF sampler.
   await synced();
   await synced();
+  await evaluate(`window.__labParallax.safeArea = ${JSON.stringify(safeArea)}`);
   await evaluate('window.__labParallax.armed = true');
   await synced();
   await synced();
   await snapShot('01-idle');
 
-  // Move using keyboard on desktop or a touch drag on the lower foundation stone (clear of stations and insets).
-  const stick = { id: nextFinger(), x: Math.round(W * 0.50), y: Math.round(H * 0.88) };
+  // Move using keyboard on desktop or the floating left-thumb joystick on mobile (left 40% of
+  // usable width, clear of the top HUD and safe-area insets, matching scripts/hub-e2e.mjs).
+  const usableW = W - safeArea.left - safeArea.right;
+  const usableH = H - safeArea.top - safeArea.bottom;
+  const stickX = Math.round(safeArea.left + usableW * 0.18);
+  const stickY = Math.round(safeArea.top + usableH * 0.52);
   async function walkUntil(dir, pred, why) {
     if (!mobile) {
       const code = dir < 0 ? 'KeyA' : 'KeyD';
@@ -283,13 +294,20 @@ export async function walkLabParallax({
         await keyEvent('keyUp', code);
       }
     } else {
-      await touchDispatch('touchStart', [stick]);
+      const id = nextFinger();
+      const from = { id, x: stickX, y: stickY };
+      const to = { id, x: stickX + dir * 48, y: stickY };
+      await evaluate(`window.__labParallax.dragRect = ${JSON.stringify([stickX - 72, stickY - 72, stickX + 72, stickY + 72])}`);
+      await touchDispatch('touchStart', [from]);
       try {
         await synced();
-        await touchDispatch('touchMove', [{ ...stick, x: stick.x + dir * 48 }]);
+        await touchDispatch('touchMove', [to]);
         await until(pred, why);
       } finally {
-        await touchDispatch('touchEnd', []);
+        await touchDispatch('touchEnd', [to]);
+        await synced();
+        await synced();
+        await evaluate('window.__labParallax.dragRect = null');
       }
     }
     await synced();
@@ -319,13 +337,16 @@ export async function walkLabParallax({
   const maxMargin = Math.max(...frames.map((f) => f.marginChanged));
   const maxEdge = Math.max(...frames.map((f) => f.edgeChanged));
   const maxBgHits = Math.max(...frames.map((f) => f.windowBgHits));
-  const maxShiftErr = Math.max(
-    ...frames.map((f) => {
+  const missingMoon = frames.filter((f) => f.moonCxLab === null).length;
+  const maxShiftErrCells = Math.max(
+    ...frames.map((f, idx) => {
+      if (f.moonCxLab === null) return Infinity;
       // `present` uses the previous frame's feet, so allow matching either current or previous
-      // sampled offset (1-frame lag), but still strictly within 1.2 screen px (catches a 2px shift).
-      const prev = frames[Math.max(0, frames.indexOf(f) - 1)];
-      const eCur = Math.abs(f.shiftPx - f.expectedShiftPx);
-      const ePrev = Math.abs(f.shiftPx - prev.expectedShiftPx);
+      // sampled offset (1-frame lag), while staying strictly within 0.60 Lab cells (catches a
+      // 2-pixel shift on all tested viewports).
+      const prev = frames[Math.max(0, idx - 1)];
+      const eCur = Math.abs(f.moonCxLab - f.expectedMoonCxLab);
+      const ePrev = Math.abs(f.moonCxLab - prev.expectedMoonCxLab);
       return Math.min(eCur, ePrev);
     })
   );
@@ -334,17 +355,18 @@ export async function walkLabParallax({
   log(
     `${tag}: ${frames.length} frames, offsets=[${[...offsets].sort((a, b) => a - b).join(',')}], ` +
     `maxMarginChanged=${maxMargin}, maxEdgeChanged=${maxEdge}, maxWindowBgHits=${maxBgHits}, ` +
-    `maxShiftErrPx=${maxShiftErr.toFixed(2)}, extremeFrames=${movedAtExtremes}`
+    `maxShiftErrCells=${maxShiftErrCells.toFixed(2)}, missingMoon=${missingMoon}, extremeFrames=${movedAtExtremes}`
   );
 
   assert(offsets.has(5) && offsets.has(-5) && offsets.has(0), `did not visit -5, 0, +5: ${[...offsets]}`);
+  assert.equal(missingMoon, 0, `moon lost in ${missingMoon} frames`);
   assert.equal(maxMargin, 0, `moving sky spilled into letterbox margin (${maxMargin} changed px)`);
   assert.equal(maxEdge, 0, `stationary scene edges shifted (${maxEdge} changed px)`);
   assert.equal(maxBgHits, 0, `bare letterbox colour showed through window arch (${maxBgHits} px)`);
   assert(movedAtExtremes >= 2, `sky did not visibly shift at ±5 extremes`);
   assert(
-    maxShiftErr <= 1.2,
-    `center-window sky shift drifted ${maxShiftErr.toFixed(2)} screen px from expected offset*ppc`
+    maxShiftErrCells <= 0.60,
+    `center-window moon shift drifted ${maxShiftErrCells.toFixed(2)} Lab cells from expected offset`
   );
-  return { tag, frames: frames.length, offsets: offsets.size, maxShiftErr: +maxShiftErr.toFixed(2) };
+  return { tag, frames: frames.length, offsets: offsets.size, maxShiftErr: +maxShiftErrCells.toFixed(2) };
 }

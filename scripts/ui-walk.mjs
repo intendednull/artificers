@@ -1126,7 +1126,7 @@ if (opt['lab-parallax']) {
       log: (m) => console.log('  lab-parallax: ' + m),
     });
     if (consoleErrors.length) throw Error('Console errors: ' + consoleErrors.join(' '));
-    console.log(`pass Lab parallax (${r.tag}, ${r.frames} frames, maxShiftErr=${r.maxShiftErr}px)`);
+    console.log(`pass Lab parallax (${r.tag}, ${r.frames} frames, maxShiftErr=${r.maxShiftErr} cells)`);
     results.push({suite: 'lab_parallax', pass: true});
   } catch (error) {
     failed++;
