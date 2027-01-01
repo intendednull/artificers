@@ -100,11 +100,17 @@ impl Swap {
         // A different element is immediately visible on the starter's Trail.
         // Keep the many Create and Transmute colours together below the other
         // choices, so ordinary runes are still easy to find on short phones.
-        let trail = original.0.iter().any(|r| rail::id(t, r) == "trail");
+        let has = |key: &str| original.0.iter().any(|r| rail::id(t, r) == key);
+        let trail = has("trail");
+        // Ball can leave the very same wall as Line after a few frames.
+        // Gas leaves the material in its wake, visible after the launch.
+        let building_line = rail::id(t, &old) == "line" && has("create_terrain");
         choices.sort_by_key(|c| {
             let new = c.spell.0[start];
             let key = rail::id(t, &new);
-            let related = new.module == old.module || (trail && key == "element");
+            let related = new.module == old.module
+                || (trail && key == "element")
+                || (building_line && key == "gas");
             let many = new.material.is_some() && key != "element";
             (!related, many)
         });
