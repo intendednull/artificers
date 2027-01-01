@@ -282,8 +282,12 @@ pub(super) fn render(
                                     t.metal.plate(Finish::Inset),
                                 ))
                                 .with_children(|help| {
-                                    help.spawn((
-                                        Text::new(if ctx.compact() {
+                                    let why = snap.nodes.get(&ERR_CRAFT_BUDGET.id())
+                                        .and_then(|n| n.error_text.as_deref());
+                                    let mut hint = help.spawn((
+                                        Text::new(if let Some(msg) = why {
+                                            msg
+                                        } else if ctx.compact() {
                                             "Tap a row to fire · aim inside the cavern"
                                         } else if swap.is_some() {
                                             "A or B to fire · Arrow keys to swap · K to keep B · Esc to put back"
@@ -291,9 +295,12 @@ pub(super) fn render(
                                             "Click either row to fire · aim inside the cavern"
                                         }),
                                         t.body_font_px(if compact { 11.5 } else { 15. }),
-                                        TextColor(t.cyan),
+                                        TextColor(if why.is_some() { t.amber } else { t.cyan }),
                                         TextLayout::justify(Justify::Center),
                                     ));
+                                    if why.is_some() && let Some(layer) = layer {
+                                        hint.insert((QaTag(ERR_CRAFT_BUDGET.id()), layer));
+                                    }
                                     if layer.is_some() {
                                         caption_notices(help, t, snap);
                                     }

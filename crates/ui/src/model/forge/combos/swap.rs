@@ -8,6 +8,7 @@ pub(super) struct Swap {
     target: usize,
     choices: Vec<Choice>,
     choice: usize,
+    explanation: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -123,6 +124,9 @@ impl Swap {
 
     pub(super) fn controls(&self, v: &mut View, t: &Trial) {
         let b = &self.choices[self.choice];
+        if let Some(msg) = &self.explanation {
+            v.error(ids::ERR_CRAFT_BUDGET, msg);
+        }
         let button = |text: &str| UiNode::new(Role::Button, text);
         v.put(
             ids::BTN_COMBO_BACK,
@@ -173,6 +177,7 @@ impl Trial {
             return;
         };
         s.choice = (s.choice as isize + by).rem_euclid(s.choices.len() as isize) as usize;
+        s.explanation = None;
         let b = &s.choices[s.choice];
         self.spells[1].clone_from(&b.spell);
         self.display.recipes[1] = glyphs(t, &b.spell);
@@ -198,24 +203,23 @@ impl UiModel {
         self.forge.trial.as_ref().and_then(Trial::swap).is_some()
     }
 
-    /// Replace the price line in place so the reason stays next to Keep B,
-    /// even if a profile notice is already using the strip below the cavern.
+    /// Keep the total above the cavern and explain the refusal below it.
     pub(in crate::model) fn explain_swap_cost(&mut self) {
-        let Some(t) = self.forge.trial.as_mut() else {
+        let Some(Trial {
+            source: Source::Swap(s),
+            ..
+        }) = self.forge.trial.as_mut()
+        else {
             return;
         };
-        let Some(s) = t.swap() else { return };
         let total = s.choices[s.choice].total;
         let max = sim::BOOK_MAX_PTS;
-        t.display.rule = if total > max {
-            format!(
-                "Free {} to keep B · {total}/{max}",
-                crate::fmt_pts(total - max)
-            )
+        s.explanation = Some(if total > max {
+            format!("Free {} to keep B", crate::fmt_pts(total - max))
         } else {
             "Put back, then fix the book.".into()
-        };
-        self.reject_derived(ids::READOUT_COMBO_RULE.id());
+        });
+        self.reject_derived(ids::ERR_CRAFT_BUDGET.id());
     }
 
     pub(in crate::model) fn cancel_swap(&mut self) {
@@ -287,6 +291,7 @@ impl UiModel {
                 target: first,
                 choices,
                 choice: 0,
+                explanation: None,
             })),
             pick: 1,
             spells: [original.clone(), original.clone()],
@@ -408,10 +413,10 @@ mod tests {
             UiAction::Key("KeyK".into()),
         ] {
             try_action(&mut m, action);
-            assert_eq!(m.last_rejection(), Some(&READOUT_COMBO_RULE.id()));
+            assert_eq!(m.last_rejection(), Some(&ERR_CRAFT_BUDGET.id()));
             assert_eq!(
-                m.view().nodes[&READOUT_COMBO_RULE.id()].value.as_deref(),
-                Some("Free 1 pt to keep B · 101/100")
+                m.view().nodes[&ERR_CRAFT_BUDGET.id()].error_text.as_deref(),
+                Some("Free 1 pt to keep B")
             );
             assert!(!m.view().nodes[&BTN_COMBO_USE.id()].enabled);
         }

@@ -6,7 +6,7 @@ def shot(tag):
     wait()
     p.shot(tag)
     u=p.nodes()
-    tell(device,tag,nodes={k:v for k,v in u.items() if k.startswith(('btn.combo','select.combo','btn.craft.try','btn.craft.clear','meter.craft','slot.craft.rune','readout.combo'))})
+    tell(device,tag,nodes={k:v for k,v in u.items() if k.startswith(('btn.combo','select.combo','btn.craft.try','btn.craft.clear','meter.craft','slot.craft.rune','readout.combo','err.craft'))})
     return u
 def key(k):p.send(op='key',key=k);wait()
 def act(k):p.click(k,wait=5000);wait()
@@ -65,7 +65,7 @@ try:
             key('KeyK')
         u=shot('blocked-'+action)
         assert 'disabled' in u[keep]['flags']
-        assert 'Free 1 pt to keep B' in u['readout.combo.rule']['value'], u['readout.combo.rule']
+        assert 'Free 1 pt to keep B' in u['err.craft.budget']['value'], u.get('err.craft.budget')
     assert before==storage()
     choose(select,'Fire')
     shot('element')
