@@ -707,10 +707,11 @@ fn run_single_match(
     match mode {
         MatchMode::Duel | MatchMode::Squad | MatchMode::FreeForAll => {
             let active = (match_seed % seats as u64) as usize;
+            let active_seat = players[active].seat;
             let aim = rng.range(10, 4000) as u16;
             let t0 = Instant::now();
             players[active].ws.send_binary(&encode(&ClientMsg::Input {
-                seat: players[active].seat,
+                seat: active_seat,
                 turn: 0,
                 frames: Frames::encode(&[TickInput {
                     buttons: 0,
@@ -754,12 +755,13 @@ fn run_single_match(
             }
 
             let next_active = (active + 1) % seats;
+            let next_seat = players[next_active].seat;
             for p in &mut players {
                 p.ws.send_binary(&encode(&ClientMsg::TurnHash(TurnHash {
                     turn: 0,
                     tick: 12,
                     hash: 0x1111_2222_3333_4444 ^ match_seed,
-                    next_seat: Some(players[next_active].seat),
+                    next_seat: Some(next_seat),
                 })))?;
             }
             let aim2 = aim.wrapping_add(13);
@@ -767,7 +769,7 @@ fn run_single_match(
             players[next_active]
                 .ws
                 .send_binary(&encode(&ClientMsg::Input {
-                    seat: players[next_active].seat,
+                    seat: next_seat,
                     turn: 1,
                     frames: Frames::encode(&[TickInput {
                         buttons: 0,
@@ -891,9 +893,10 @@ fn run_single_match(
         }
         MatchMode::Sandbox => {
             let aim = 321u16;
+            let host_seat = players[0].seat;
             let t0 = Instant::now();
             players[0].ws.send_binary(&encode(&ClientMsg::LiveInput {
-                seat: players[0].seat,
+                seat: host_seat,
                 frames: Frames::encode(&[TickInput {
                     buttons: 0,
                     aim,
