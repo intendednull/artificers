@@ -27,6 +27,7 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
     click('station.hub.simulator'), click('btn.title.quick_duel'), ready,
     select('select.lobby.map', process.env.STORM_MAP ?? 'Gallows Bridges'), ready,
     ...(live ? [select('select.lobby.play_style', process.env.LIVE_MODE ?? 'Live Trial'), ready] : []),
+    ...Array.from({length: Number(process.env.STORM_BOTS ?? 1) - 1}, () => [click('btn.lobby.add_bot'), ready]).flat(),
     click('btn.lobby.toggle_rules'),
     {expect: {node: 'select.lobby.sudden_death', value: 'Rising Lava Tide'}},
     select('select.lobby.sudden_death', 'Alchemical Storm'), ready,
@@ -42,7 +43,7 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
   let passed = -1;
   for (let i = 0; i < 900; i++) {
     const s = await game();
-    if (s.outcome || !s.running) break;
+    if (s.outcome || !s.running) { console.log('storm walk: over', JSON.stringify({tick: s.tick, age: s.storm_ticks, outcome: s.outcome, lives: s.lives})); break; }
     const snap = await ui('snapshot');
     const alert = snap.nodes['hud.toast.callout']?.label;
     const age = s.storm_ticks;
