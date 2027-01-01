@@ -1,0 +1,126 @@
+name: Swap comparison
+
+on:
+  push:
+    branches: [wip/swap-on-eight]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: swap-on-eight
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  client:
+    name: Validate the client used for the pictures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - run: nix develop --command cargo fmt -p ui -p client --check
+      - if: always()
+        run: nix develop --command cargo nextest run -p ui -p client --no-fail-fast
+      - if: always()
+        run: nix develop --command cargo clippy -p ui -p client --all-targets -- -D warnings
+  web:
+    name: Web build and size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Build the page as it ships
+        shell: bash
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Size of the game file
+        shell: bash
+        run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the relay for the party suites
+        shell: bash
+        run: |
+          nix develop --command cargo build -p relay
+          cp target/debug/relay out/
+      - name: Hand both to the suites
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  play:
+    needs: web
+    name: ${{ matrix.device }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        device: [desktop, phone, cut, small, wide]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+      - name: Play
+        shell: bash
+        env:
+          STORY: ${{ matrix.device }}
+        run: |
+          chmod +x out/relay
+          nix develop .#browser --command scripts/first-player/run.sh films "$STORY" | tee play.txt
+          tail -40 play.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep films and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: films-${{ matrix.device }}
+          path: |
+            films/story.jsonl
+            films/*/pics/*
+            films/*/film/*/*.jpg
+            films/*/film/*/log.json
+            films/*/trace*.json
+            films/*/console.json
+            films/*/play.log
+          retention-days: 1
