@@ -6694,3 +6694,178 @@ fn desktop_match_tooltip_never_drops_over_dock_on_next_frame_status_change() {
     }
     core::with(|c| *c = core::Core::new());
 }
+
+#[test]
+fn compact_strip_records_shown_at_and_mouse_clicks_add() {
+    use super::tooltip::{TooltipRoot, TooltipState, setup as setup_tip, update as update_tip};
+    use bevy::input::ButtonState;
+    use bevy::input::mouse::MouseButtonInput;
+
+    let size = Vec2::new(800., 360.);
+    let safe = SafeAreaInsets::default();
+    let card = QaId::parse("card.craft.rune.ball").unwrap();
+    let add = ids::BTN_CRAFT_ADD_RUNE.id();
+
+    let filled_slots = || {
+        core::with(|c| {
+            c.shell
+                .snapshot_arc()
+                .nodes
+                .iter()
+                .filter(|(id, n)| {
+                    id.as_str().starts_with("slot.craft.rune.") && n.label != "(empty)"
+                })
+                .count()
+        })
+    };
+
+    let set_cursor = |app: &mut App, pos: Vec2| {
+        let mut win = app
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>()
+            .single_mut(app.world_mut())
+            .unwrap();
+        win.set_cursor_position(Some(pos));
+    };
+
+    let open_compact_strip = || {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.safe_area = safe;
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .init_resource::<crate::input::InputGate>()
+            .add_systems(
+                PreUpdate,
+                super::input::pointer_and_keys.after(bevy::input::InputSystems),
+            )
+            .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let filled_before = filled_slots();
+        let (card_rect, tip) = core::with(|c| {
+            let r = c.bounds[&card];
+            let min = Vec2::new(r.x as f32, r.y as f32);
+            let rect = Rect::from_corners(min, min + Vec2::new(r.w as f32, r.h as f32));
+            let tip = c.shell.snapshot_arc().nodes[&card]
+                .tooltip
+                .clone()
+                .expect("rune card has tooltip");
+            (rect, tip)
+        });
+        app.world_mut()
+            .resource_mut::<TooltipState>()
+            .inspect_rune(card.clone(), card_rect, tip);
+        core::with(|c| c.act(UiAction::Inspect(Some(card.clone()))));
+        for _ in 0..4 {
+            app.update();
+        }
+        let strip_rect = {
+            let (cn, xf, vis) = app
+                .world_mut()
+                .query_filtered::<(&ComputedNode, &UiGlobalTransform, &Visibility), With<TooltipRoot>>()
+                .single(app.world())
+                .unwrap();
+            assert_eq!(*vis, Visibility::Visible);
+            rect_of(cn, xf)
+        };
+        let add_rect = core::with(|c| c.bounds[&add]);
+        let targets = app.world().resource::<tooltip::TooltipTargets>();
+        let strip_pt = targets
+            .0
+            .iter()
+            .filter(|(_, _, id)| *id != card && *id != add)
+            .filter_map(|(r, _, _)| {
+                let inter = strip_rect.intersect(*r);
+                (!inter.is_empty()).then(|| inter.center())
+            })
+            .find(|&p| targets.at(p).is_some_and(|(_, id)| id != card))
+            .unwrap_or_else(|| {
+                panic!("expected compact strip {strip_rect:?} to overlap another tooltipped node")
+            });
+        (app, filled_before, strip_rect, add_rect, strip_pt)
+    };
+
+    // 1) CompactTouch with a mouse: move pointer onto the strip (strip stays put and open),
+    // move onto Add, click with real mouse press/release, and confirm the rune is added.
+    {
+        let (mut app, filled_before, strip_rect, add_rect, strip_pt) = open_compact_strip();
+        let win_entity = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        set_cursor(&mut app, strip_pt);
+        app.update();
+        assert_eq!(
+            core::with(|c| c.shell.model.asked_card().cloned()),
+            Some(card.clone()),
+            "moving mouse onto compact strip must keep card inspected"
+        );
+        let strip_after = {
+            let (cn, xf) = app
+                .world_mut()
+                .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<TooltipRoot>>()
+                .single(app.world())
+                .unwrap();
+            rect_of(cn, xf)
+        };
+        assert!(
+            (strip_after.min - strip_rect.min).length() <= 1.0
+                && (strip_after.max - strip_rect.max).length() <= 1.0,
+            "place must not move compact strip: was {strip_rect:?}, became {strip_after:?}"
+        );
+
+        let add_center = Vec2::new(
+            add_rect.x as f32 + add_rect.w as f32 * 0.5,
+            add_rect.y as f32 + add_rect.h as f32 * 0.5,
+        );
+        set_cursor(&mut app, add_center);
+        app.update();
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: win_entity,
+        });
+        app.update();
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+            window: win_entity,
+        });
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            filled_slots(),
+            filled_before + 1,
+            "clicking Add on compact strip with mouse must add the rune"
+        );
+        assert_eq!(core::with(|c| c.shell.model.asked_card().cloned()), None);
+        assert!(!core::with(|c| c.bounds.contains_key(&add)));
+    }
+
+    // 2) `place` must populate `shown_at` from the compact strip's laid-out rectangle so a
+    // pointer crossing the strip over another tooltipped card is recognized as inside `shown_at`
+    // (fails on 1204cd0a where CompactTouch cleared `shown_at` to `Rect::EMPTY`).
+    {
+        let (mut app, _, _, _, strip_pt) = open_compact_strip();
+        set_cursor(&mut app, strip_pt);
+        core::with(|c| c.layout_override = Some(LayoutMode::Desktop));
+        app.update();
+        assert_eq!(
+            core::with(|c| c.shell.model.asked_card().cloned()),
+            Some(card.clone()),
+            "pointer inside compact strip at {strip_pt:?} must stay inside shown_at instead of closing Inspect"
+        );
+    }
+
+    core::with(|c| *c = core::Core::new());
+}
