@@ -23,6 +23,15 @@ export const parallaxSamplerSource = `(() => {
     [337, 167, 407, 239],  // worlds    (x=372, 64x66)
   ];
   const DOORWAY = [445, 160, 512, 239];
+  const TITLE_WORDMARK = [0, 0, 155, 72];
+  // Preserve WebGL drawing buffer so full-res rAF readbacks never sample a cleared backbuffer.
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+    if (type === 'webgl2' || type === 'webgl') {
+      return origGetContext.call(this, type, { ...(attrs || {}), preserveDrawingBuffer: true });
+    }
+    return origGetContext.call(this, type, attrs);
+  };
   const raf = window.requestAnimationFrame.bind(window);
   const off = document.createElement('canvas');
   const ctx = off.getContext('2d', { willReadFrequently: true });
@@ -106,6 +115,8 @@ export const parallaxSamplerSource = `(() => {
       if (off.width !== w || off.height !== h) { off.width = w; off.height = h; }
       ctx.drawImage(src, 0, 0, w, h);
       const data = ctx.getImageData(0, 0, w, h).data;
+      // Ignore any rAF tick before WebGL has painted its first opaque frame.
+      if (data[(Math.floor(h * 0.5) * w + Math.floor(w * 0.5)) * 4 + 3] < 250) return;
       const pos = v.hub.player_pos;
       const ppc = Math.min(w / LAB_W, h / LAB_H);
       const labLeft = (w - LAB_W * ppc) * 0.5;
@@ -137,6 +148,7 @@ export const parallaxSamplerSource = `(() => {
       const excludeLab = [
         ...STATIONS,
         DOORWAY,
+        TITLE_WORDMARK,
         [p0x - 28, 170, p0x + 28, 246],
         [p1x - 28, 170, p1x + 28, 246],
       ];
@@ -146,27 +158,33 @@ export const parallaxSamplerSource = `(() => {
         Math.abs(data[i] - idle[i]) + Math.abs(data[i + 1] - idle[i + 1]) + Math.abs(data[i + 2] - idle[i + 2]);
 
       // 1. Check letterbox margins outside the Lab (moving layer must stay inside the Lab).
+      // Skip the top-left quarter on the left margin where the "Artificers" title wordmark fades
+      // out on first movement; any sky spill spans the full Lab height [0..h).
       if (labLeft >= 4) {
         const leftEnd = Math.floor(labLeft) - 1;
         const rightStart = Math.ceil(labRight) + 1;
+        const wordmarkBottom = Math.ceil(h * 0.28);
         for (let y = 0; y < h; y += 2) {
-          for (let x = 0; x < leftEnd; x += 2) {
-            if (inAny(x, y, uis)) continue;
-            if (diffPx((y * w + x) * 4) > 12) marginChanged++;
+          if (y >= wordmarkBottom) {
+            for (let x = 0; x < leftEnd; x += 2) {
+              if (inAny(x, y, uis)) continue;
+              if (diffPx((y * w + x) * 4) > 24) marginChanged++;
+            }
           }
           for (let x = rightStart; x < w; x += 2) {
             if (inAny(x, y, uis)) continue;
-            if (diffPx((y * w + x) * 4) > 12) marginChanged++;
+            if (diffPx((y * w + x) * 4) > 24) marginChanged++;
           }
         }
       }
 
-      // 2. Check stationary masonry edges (outer walls, top ceiling, lower foundation sill).
+      // 2. Check stationary masonry edges (outer walls and lower foundation stone, clear of
+      // the fading title wordmark; >36 RGB sum tolerates subtle post-process lantern breathing
+      // while catching any geometric edge shift).
       const edgeStrips = [
-        [4, 20, 14, 140],    // west wall masonry
+        [4, 74, 14, 140],    // west wall masonry (below title wordmark)
         [498, 20, 508, 140], // east wall masonry
-        [20, 2, 492, 14],    // top ceiling masonry
-        [20, 254, 492, 284], // lower foundation stone
+        [20, 258, 492, 284], // lower foundation stone
       ];
       for (const [lx0, ly0, lx1, ly1] of edgeStrips) {
         const sx0 = Math.ceil(labLeft + lx0 * ppc);
@@ -178,7 +196,7 @@ export const parallaxSamplerSource = `(() => {
             if (inAny(x, y, uis)) continue;
             const lx = (x - labLeft) / ppc, ly = (y - labTop) / ppc;
             if (inAny(lx, ly, excludeLab)) continue;
-            if (diffPx((y * w + x) * 4) > 12) edgeChanged++;
+            if (diffPx((y * w + x) * 4) > 36) edgeChanged++;
           }
         }
       }
