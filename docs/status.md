@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.47.0 · SIM 47 · room protocol 12** (2026-12-29)
+**v0.47.0 · SIM 47 · room protocol 12** (2027-01-01)
 
 - **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you. See [the keg tests](playtest/keg-launches.md).
 - **A second finale is built but not offered.** `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` is off: the menu leaves the Alchemical Storm out, rooms refuse it, and an old choice falls back to Rising Lava Tide. Switching it on needs no new simulation or protocol. See [the weather rules](creative-design.md#alchemical-storm).
