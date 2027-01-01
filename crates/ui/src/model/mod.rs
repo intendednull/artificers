@@ -373,6 +373,8 @@ pub struct UiModel {
     view_gen: Cell<u64>,
     view_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
     screen_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
+    /// Cached static spellbook HUD tooltips (keyed by `(Spellbook, live)`).
+    hud_tooltip_cache: RefCell<Option<hud::HudBookTooltips>>,
 }
 
 /// What a player reads wherever the server speaks another version than this page.
@@ -453,6 +455,7 @@ impl UiModel {
             view_gen: Cell::new(0),
             view_cache: RefCell::new(None),
             screen_cache: RefCell::new(None),
+            hud_tooltip_cache: RefCell::new(None),
         }
     }
 

@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
+use bevy::text::ComputedTextBlock;
 use bevy::ui::{ComputedNode, UiScale};
 use bevy::window::PrimaryWindow;
 use ui::{LayoutMode, QaId, Tooltip, UiAction};
@@ -84,6 +85,11 @@ impl TooltipTargets {
 #[derive(Component)]
 pub struct TooltipRoot;
 
+/// Marker on the summary `Text` child so overflowing mobile strips shorten only the summary
+/// using Bevy's real post-wrap `ComputedTextBlock` layout (keeping chips and keywords intact).
+#[derive(Component)]
+pub struct TooltipSummary;
+
 #[derive(Clone, Debug)]
 struct TouchHold {
     finger: u64,
@@ -94,12 +100,45 @@ struct TouchHold {
     triggered: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MobileAnchor {
+    at_top: bool,
+    left: f32,
+    width: f32,
+    edge_inset: f32,
+}
+
 #[derive(Clone, Debug)]
 struct MobileInspect {
     id: QaId,
-    tooltip: Tooltip,
     rect: Rect,
     remaining_ms: f32,
+    /// Viewport + safe-area snapshot when geometry was chosen; a change (rotation / cutouts)
+    /// drops cached geometry and re-reads the held element's rect.
+    env: Option<(IVec2, [i32; 4])>,
+    /// Fixed horizontal span and anchored screen edge (`height` grows/shrinks freely).
+    anchor: Option<MobileAnchor>,
+    /// Waiting for post-rotation `TooltipTargets` to pick up the held element's new rect.
+    refresh_rect: bool,
+    /// Post-wrap, post-`mono_ascii` shortened summary when the full strip would leave the screen.
+    shortened_summary: Option<String>,
+    /// Raw `(id, tip, add)` for which `shortened_summary` was computed.
+    shortened_for: Option<(QaId, Tooltip, bool)>,
+}
+
+impl MobileInspect {
+    fn open(id: QaId, rect: Rect, remaining_ms: f32) -> Self {
+        Self {
+            id,
+            rect,
+            remaining_ms,
+            env: None,
+            anchor: None,
+            refresh_rect: false,
+            shortened_summary: None,
+            shortened_for: None,
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -125,13 +164,8 @@ pub struct TooltipState {
 impl TooltipState {
     /// A quick first tap on a rune has the same inspect affordance as a
     /// long press. The strip is transparent to input and clears on tap two.
-    pub(super) fn inspect_rune(&mut self, id: QaId, rect: Rect, tooltip: Tooltip) {
-        self.mobile_active = Some(MobileInspect {
-            id,
-            tooltip,
-            rect,
-            remaining_ms: MOBILE_ADD_DISMISS_MS,
-        });
+    pub(super) fn inspect_rune(&mut self, id: QaId, rect: Rect, _tooltip: Tooltip) {
+        self.mobile_active = Some(MobileInspect::open(id, rect, MOBILE_ADD_DISMISS_MS));
     }
 
     fn quiet_pointer(&mut self, instrument: bool, cursor: Option<Vec2>, click: bool) -> bool {
@@ -202,6 +236,17 @@ type TooltipRootQuery<'w, 's> = Query<
     With<TooltipRoot>,
 >;
 
+type TooltipSummaryQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Text,
+        &'static ComputedTextBlock,
+        &'static ComputedNode,
+    ),
+    (With<TooltipSummary>, Without<TooltipRoot>),
+>;
+
 /// Updates the persistent tooltip card / mobile inspect strip in place (zero `UiRoot` rebuilds).
 #[allow(clippy::too_many_arguments)]
 pub fn update(
@@ -215,6 +260,7 @@ pub fn update(
     targets: Res<TooltipTargets>,
     mut state: ResMut<TooltipState>,
     mut root_q: TooltipRootQuery,
+    mut summary_q: TooltipSummaryQuery,
 ) {
     let Ok((root_entity, mut node, mut vis, mut bg, mut border, computed)) = root_q.single_mut()
     else {
@@ -344,7 +390,10 @@ pub fn update(
                     // the same finger stays still (never count the pre-touch frame's dt).
                     if let Some(t) = touches.get_pressed(hold.finger) {
                         let pos = super::input::touch_logical_pos(t.position(), &window);
-                        if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX {
+                        if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX
+                            || (!hold.triggered
+                                && snap.nodes.get(&hold.id).is_none_or(|n| n.tooltip.is_none()))
+                        {
                             state.touch_hold = None;
                         } else {
                             // Judged by the time up to the last frame. This frame's may have
@@ -354,7 +403,7 @@ pub fn update(
                             if !hold.triggered
                                 && held_ms >= MOBILE_LONG_PRESS_MS
                                 && let Some(tip) =
-                                    snap.nodes.get(&hold.id).and_then(|n| n.tooltip.clone())
+                                    snap.nodes.get(&hold.id).and_then(|n| n.tooltip.as_ref())
                             {
                                 hold.triggered = true;
                                 let finger = hold.finger;
@@ -365,16 +414,12 @@ pub fn update(
                                 if card {
                                     c.act(UiAction::Inspect(Some(id.clone())));
                                 }
-                                state.mobile_active = Some(MobileInspect {
-                                    id,
-                                    rect,
-                                    remaining_ms: if card {
-                                        MOBILE_ADD_DISMISS_MS
-                                    } else {
-                                        reading_ms(&tip)
-                                    },
-                                    tooltip: tip,
-                                });
+                                let duration = if card {
+                                    MOBILE_ADD_DISMISS_MS
+                                } else {
+                                    reading_ms(tip)
+                                };
+                                state.mobile_active = Some(MobileInspect::open(id, rect, duration));
                             }
                         }
                     } else {
@@ -386,14 +431,23 @@ pub fn update(
                 if open_select {
                     state.mobile_active = None;
                 }
-                // It stays as long as the finger that asked for it rests.
+                // It stays as long as the finger that asked for it rests, following the current
+                // snapshot and closing as soon as the node disappears or loses its tooltip.
                 let resting = state.touch_hold.as_ref().is_some_and(|h| h.triggered);
+                let mut live_tip = None;
                 if let Some(active) = &mut state.mobile_active {
                     if !resting {
                         active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
                     }
-                    if active.remaining_ms <= 0.0 || !snap.nodes.contains_key(&active.id) {
+                    let tip_now = snap
+                        .nodes
+                        .get(&active.id)
+                        .and_then(|n| n.tooltip.as_ref())
+                        .cloned();
+                    if active.remaining_ms <= 0.0 || tip_now.is_none() {
                         state.mobile_active = None;
+                    } else {
+                        live_tip = tip_now;
                     }
                 }
                 // Add was pressed, or the strip went by itself: the two go together.
@@ -402,6 +456,7 @@ pub fn update(
                     Some(a) if a.id.as_str().starts_with("card.craft.rune.") => {
                         if asked_now.is_none() && snap.nodes.get(&a.id).is_some_and(|n| n.enabled) {
                             state.mobile_active = None;
+                            live_tip = None;
                         }
                     }
                     _ if asked_now.is_some() => c.act(UiAction::Inspect(None)),
@@ -411,7 +466,8 @@ pub fn update(
                 state
                     .mobile_active
                     .as_ref()
-                    .map(|m| (m.id.clone(), m.tooltip.clone(), m.rect))
+                    .zip(live_tip)
+                    .map(|(m, tip)| (m.id.clone(), tip, m.rect))
             }
         };
 
@@ -422,17 +478,28 @@ pub fn update(
     });
 
     let _ = open_select;
-    let Some((id, mut tip, anchor_win)) = desired else {
+    let Some((id, mut tip, mut anchor_win)) = desired else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
             // Hidden nodes still take taps, and the Add button would lie over the library unseen.
             commands.entity(root_entity).despawn_children();
+            node.bottom = Val::Auto;
+            node.height = Val::Auto;
+            node.max_height = Val::Auto;
+            node.overflow = Overflow::DEFAULT;
             state.shown_key = None;
         }
+        state.shown_at = Rect::EMPTY;
         return;
     };
 
     let compact = layout == LayoutMode::CompactTouch;
+    let card_w = if compact {
+        compact_card_width(ui_vp.x, safe_area)
+    } else {
+        CARD_MAX_W
+    };
+
     // A full starter book can leave no space beside the rail for a hint.
     if id.as_str().starts_with("card.craft.rune.") {
         tip.chips.push(
@@ -454,23 +521,79 @@ pub fn update(
         );
     }
     let add = asked.as_ref() == Some(&id);
+
+    // On a phone, keep the anchored screen edge and width fixed while letting height grow or
+    // shrink freely on the other side (never silently clipping). On rotation or safe-area change,
+    // drop cached geometry and shortened text, adopt the held node's new rect, and lay out again.
+    let st = &mut *state;
+    let mut mobile_anchor_now = None;
+    if compact && let Some(active) = &mut st.mobile_active {
+        let env_now = (
+            IVec2::new(ui_vp.x.round() as i32, ui_vp.y.round() as i32),
+            [
+                safe_area.top.round() as i32,
+                safe_area.right.round() as i32,
+                safe_area.bottom.round() as i32,
+                safe_area.left.round() as i32,
+            ],
+        );
+        if active.env.is_some_and(|prev| prev != env_now) {
+            active.anchor = None;
+            active.shortened_summary = None;
+            active.shortened_for = None;
+            active.refresh_rect = true;
+            if let Some(new_rect) = targets.of(&active.id) {
+                active.rect = new_rect;
+                anchor_win = new_rect;
+                if let Some(hold) = &mut st.touch_hold
+                    && hold.id == active.id
+                {
+                    hold.rect = new_rect;
+                }
+            }
+        } else if active.refresh_rect
+            && let Some(new_rect) = targets.of(&active.id)
+        {
+            if new_rect != active.rect {
+                active.rect = new_rect;
+                anchor_win = new_rect;
+                active.anchor = None;
+                active.shortened_summary = None;
+                active.shortened_for = None;
+                if let Some(hold) = &mut st.touch_hold
+                    && hold.id == active.id
+                {
+                    hold.rect = new_rect;
+                }
+            }
+            active.refresh_rect = false;
+        }
+        active.env = Some(env_now);
+
+        let raw_key = (id.clone(), tip.clone(), add);
+        if active.shortened_for.as_ref() != Some(&raw_key) {
+            active.shortened_summary = None;
+            active.shortened_for = Some(raw_key);
+        }
+        let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+        let a = *active
+            .anchor
+            .get_or_insert_with(|| mobile_anchor(anchor_ui, card_w, ui_vp, safe_area));
+        mobile_anchor_now = Some(a);
+        if let Some(short) = &active.shortened_summary {
+            tip.summary = short.clone();
+        }
+    }
+
     let key = (id.clone(), tip.clone(), layout, add);
-    let content_changed = state.shown_key.as_ref() != Some(&key);
+    let content_changed = st.shown_key.as_ref() != Some(&key);
     if content_changed {
-        state.shown_key = Some(key);
+        st.shown_key = Some(key);
         *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(1.0));
         *border = BorderColor::all(theme.brass);
         commands
             .entity(root_entity)
             .insert(theme.metal.plate(super::metalwork::Finish::Panel));
-        let card_w = if compact {
-            (ui_vp.x - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
-        } else {
-            CARD_MAX_W
-        };
-        node.width = Val::Px(card_w);
-        node.max_width = Val::Px(card_w);
-        node.height = Val::Auto;
         node.padding = if compact {
             UiRect::axes(Val::Px(13.0), Val::Px(10.0))
         } else {
@@ -503,22 +626,85 @@ pub fn update(
                 add_button(card, &theme, compact);
             }
         });
+    } else if compact
+        && let Some(active) = &mut st.mobile_active
+        && let Some(a) = mobile_anchor_now
+        && computed.size.x > 1.0
+        && computed.size.y > 1.0
+    {
+        // Limit the strip to the free space on its side of the held element (keeping a small gap)
+        // by shortening only the summary with "..." after wrapping and mono_ascii replacement.
+        // Deliberate: if chips and keyword lines alone need more than that, they stay complete
+        // and may cover the held element rather than be cut off.
+        let safe_h = (ui_vp.y - safe_area.top - safe_area.bottom - 2.0 * EDGE_MARGIN).max(40.0);
+        let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+        let side_h = if a.at_top {
+            anchor_ui.min.y - ANCHOR_GAP - a.edge_inset
+        } else {
+            (ui_vp.y - a.edge_inset) - (anchor_ui.max.y + ANCHOR_GAP)
+        }
+        .max(40.0);
+        let max_strip_h = safe_h.min(side_h);
+        let measured_h = computed.size.y * computed.inverse_scale_factor;
+        if measured_h > max_strip_h + 0.5
+            && let Ok((mut summary_text, block, summary_node)) = summary_q.single_mut()
+            && summary_node.size.x > 1.0
+            && summary_node.size.y > 1.0
+        {
+            let total_lines = wrapped_line_count(block);
+            if total_lines > 1 {
+                let summary_h = summary_node.size.y * summary_node.inverse_scale_factor;
+                let line_h = (summary_h / total_lines as f32).max(1.0);
+                let drop_lines = ((measured_h - max_strip_h) / line_h).ceil().max(1.0) as usize;
+                let keep_lines = total_lines.saturating_sub(drop_lines).max(1);
+                if let Some(shorter) =
+                    shorten_wrapped_summary(&summary_text.0, block, summary_node.size.x, keep_lines)
+                {
+                    summary_text.0 = shorter.clone();
+                    active.shortened_summary = Some(shorter.clone());
+                    let mut updated_tip = tip.clone();
+                    updated_tip.summary = shorter;
+                    st.shown_key = Some((id.clone(), updated_tip, layout, add));
+                }
+            }
+        }
     }
 
-    // Convert anchor rect from window logical px to UI logical px.
-    let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+    node.height = Val::Auto;
+    node.max_height = Val::Auto;
+    node.overflow = Overflow::DEFAULT;
     let measured = if !content_changed && computed.size.x > 1.0 && computed.size.y > 1.0 {
         computed.size * computed.inverse_scale_factor
     } else {
-        estimate_card_size(&tip, compact, ui_vp.x)
+        estimate_card_size(&tip, compact, card_w)
     };
-    let pos = if compact {
-        clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
+    let pos = if let Some(a) = mobile_anchor_now {
+        node.width = Val::Px(a.width);
+        node.max_width = Val::Px(a.width);
+        node.left = Val::Px(a.left);
+        if a.at_top {
+            node.top = Val::Px(a.edge_inset);
+            node.bottom = Val::Auto;
+            Vec2::new(a.left, a.edge_inset)
+        } else {
+            node.top = Val::Auto;
+            node.bottom = Val::Px(a.edge_inset);
+            Vec2::new(a.left, (ui_vp.y - a.edge_inset - measured.y).max(0.0))
+        }
     } else {
-        clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
+        let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+        node.width = Val::Px(card_w);
+        node.max_width = Val::Px(card_w);
+        node.bottom = Val::Auto;
+        let pos = if compact {
+            clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
+        } else {
+            clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
+        };
+        node.left = Val::Px(pos.x.round());
+        node.top = Val::Px(pos.y.round());
+        pos
     };
-    node.left = Val::Px(pos.x.round());
-    node.top = Val::Px(pos.y.round());
     // With the gap to the card, which the pointer crosses on its way to the button.
     state.shown_at = Rect::from_corners(
         (pos - ANCHOR_GAP) * ui_scale,
@@ -529,6 +715,109 @@ pub fn update(
     }
 }
 
+fn compact_card_width(viewport_w: f32, safe_area: SafeAreaInsets) -> f32 {
+    (viewport_w - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
+}
+
+fn mobile_anchor(anchor: Rect, card_w: f32, viewport: Vec2, safe: SafeAreaInsets) -> MobileAnchor {
+    let min_x = safe.left + EDGE_MARGIN;
+    let max_x = (viewport.x - safe.right - card_w - EDGE_MARGIN).max(min_x);
+    let usable_w = (viewport.x - safe.left - safe.right).max(1.0);
+    let left = (safe.left + (usable_w - card_w) * 0.5)
+        .clamp(min_x, max_x)
+        .round();
+    let at_top = anchor.center().y > viewport.y * 0.5;
+    let edge_inset = if at_top {
+        (safe.top + EDGE_MARGIN).round()
+    } else {
+        (safe.bottom + EDGE_MARGIN).round()
+    };
+    MobileAnchor {
+        at_top,
+        left,
+        width: card_w,
+        edge_inset,
+    }
+}
+
+fn wrapped_line_count(block: &ComputedTextBlock) -> usize {
+    block
+        .buffer()
+        .lines()
+        .filter(|line| line.runs().any(|r| r.visual_clusters().next().is_some()))
+        .count()
+}
+
+/// Shortens an already-`mono_ascii`-replaced summary text to at most `keep_lines` wrapped lines
+/// with an ASCII `"..."` suffix using Bevy's real `ComputedTextBlock` line layout and cluster
+/// advances (measured after wrapping and character replacement, never by character count).
+fn shorten_wrapped_summary(
+    text: &str,
+    block: &ComputedTextBlock,
+    avail_w: f32,
+    keep_lines: usize,
+) -> Option<String> {
+    let mut line_clusters: Vec<Vec<(std::ops::Range<usize>, f32)>> = Vec::new();
+    for line in block.buffer().lines() {
+        let mut clusters = Vec::new();
+        for run in line.runs() {
+            for cluster in run.visual_clusters() {
+                clusters.push((cluster.text_range(), cluster.advance()));
+            }
+        }
+        if !clusters.is_empty() {
+            line_clusters.push(clusters);
+        }
+    }
+    let total_lines = line_clusters.len();
+    if total_lines == 0 {
+        return None;
+    }
+    let target_line = keep_lines.clamp(1, total_lines) - 1;
+    let clusters = &line_clusters[target_line];
+    let max_adv = clusters
+        .iter()
+        .map(|(_, adv)| *adv)
+        .fold(0.0_f32, f32::max)
+        .max(1.0);
+    let ellipsis_w = max_adv * 3.0;
+    let line_end = clusters
+        .iter()
+        .map(|(r, _)| r.end)
+        .max()
+        .unwrap_or(0)
+        .min(text.len());
+    let mut used_w: f32 = clusters.iter().map(|(_, adv)| *adv).sum();
+    let mut cut = line_end;
+    for (range, adv) in clusters.iter().rev() {
+        if used_w + ellipsis_w <= avail_w + 0.5 {
+            break;
+        }
+        used_w = (used_w - *adv).max(0.0);
+        cut = range.start.min(cut);
+    }
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let line_start = clusters
+        .iter()
+        .map(|(r, _)| r.start)
+        .min()
+        .unwrap_or(0)
+        .min(cut);
+    let mut head = text[..cut].trim_end();
+    if line_start < head.len()
+        && cut < text.len()
+        && !text[cut..].starts_with(char::is_whitespace)
+        && let Some(space) = head[line_start..].rfind(char::is_whitespace)
+        && space > 0
+    {
+        head = head[..line_start + space].trim_end();
+    }
+    let candidate = format!("{head}...");
+    (candidate != text).then_some(candidate)
+}
+
 /// How long a phone shows an explanation that a hold has opened.
 fn reading_ms(tip: &Tooltip) -> f32 {
     (tip.summary.chars().count() as f32 * MOBILE_READ_MS)
@@ -536,12 +825,8 @@ fn reading_ms(tip: &Tooltip) -> f32 {
 }
 
 /// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
-fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
-    let max_w = if compact {
-        (viewport_w - 24.0).clamp(240.0, 520.0)
-    } else {
-        CARD_MAX_W
-    };
+fn estimate_card_size(tip: &Tooltip, compact: bool, card_w: f32) -> Vec2 {
+    let w = if compact { card_w } else { card_w.min(310.0) };
     let summary_lines = (tip.summary.chars().count() as f32 / if compact { 58.0 } else { 38.0 })
         .ceil()
         .max(1.0);
@@ -558,7 +843,7 @@ fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
         0.0
     };
     let h = 24.0 + summary_lines * 16.0 + chip_h + kw_h + 22.0;
-    Vec2::new(max_w.min(310.0), h)
+    Vec2::new(w, h)
 }
 
 /// Computes a clamped top-left position for a Desktop hover tooltip card (`UI-8` safe).
@@ -723,6 +1008,7 @@ fn build_tooltip_contents(
         });
     if !tip.summary.is_empty() {
         card.spawn((
+            TooltipSummary,
             Node {
                 width: Val::Percent(100.0),
                 flex_shrink: 0.0,
@@ -1398,5 +1684,157 @@ mod tests {
             // Restore clean default core state for any other tests in the process.
             *c = core::Core::new();
         });
+    }
+
+    fn rendered_tooltip_texts(world: &mut World) -> Vec<String> {
+        let root = world
+            .query_filtered::<Entity, With<TooltipRoot>>()
+            .single(world)
+            .expect("TooltipRoot exists");
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(t) = world.get::<Text>(e) {
+                out.push(t.0.clone());
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn mobile_inspect_follows_live_cooldown_swift_and_stain_and_closes_when_gone() {
+        use std::time::Duration;
+
+        use bevy::input::touch::{TouchInput, TouchPhase};
+        use sim::tables::StatusKind;
+
+        let setup_match = |cd: u8, swift_used: bool, stain: Option<(StatusKind, u8)>| {
+            core::with(|c| {
+                *c = core::Core::with_mode(crate::play::Mode::Real);
+                crate::play::tests::quick_duel(c, 0);
+                c.shell.set_layout(LayoutMode::CompactTouch);
+                let mut f = c.shell.model.hud_facts().clone();
+                f.spell_cooldowns[0] = cd;
+                f.swift_used = swift_used;
+                f.artificers[0].stain = stain;
+                c.act(UiAction::HudFacts(Box::new(f)));
+            });
+        };
+
+        let update_hud = |cd: u8, swift_used: bool, stain: Option<(StatusKind, u8)>| {
+            core::with(|c| {
+                let mut f = c.shell.model.hud_facts().clone();
+                f.spell_cooldowns[0] = cd;
+                f.swift_used = swift_used;
+                f.artificers[0].stain = stain;
+                c.act(UiAction::HudFacts(Box::new(f)));
+            });
+        };
+
+        let hold_open = |app: &mut App, window: Entity, pos: Vec2, finger: u64| {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: pos,
+                window,
+                force: None,
+                id: finger,
+            });
+            for _ in 0..12 {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(50));
+                app.update();
+            }
+        };
+
+        // 1) Spell cooldown updates live while finger rests: Cooldown -> Ready.
+        let spell_id = ui::ids::BTN_HUD_SPELL.at(0).unwrap();
+        let spell_rect = Rect::from_corners(Vec2::new(160.0, 320.0), Vec2::new(220.0, 380.0));
+        setup_match(3, false, None);
+        let (mut app, win) = touch_app(spell_rect, &spell_id);
+        hold_open(&mut app, win, spell_rect.center(), 1);
+        let t0 = rendered_tooltip_texts(app.world_mut());
+        assert!(
+            t0.iter().any(|s| s.contains("Cooldown: 3 turns")),
+            "initial cooldown chip missing: {t0:?}"
+        );
+        update_hud(0, false, None);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+        let t1 = rendered_tooltip_texts(app.world_mut());
+        assert!(
+            t1.iter().any(|s| s == "Ready") && !t1.iter().any(|s| s.contains("Cooldown: 3")),
+            "held spell strip must update live to Ready: {t1:?}"
+        );
+
+        // 2) Swift utility updates live while finger rests: Ready -> Used this turn.
+        let swift_id = ui::ids::BTN_HUD_UTILITY.id();
+        let swift_rect = Rect::from_corners(Vec2::new(660.0, 320.0), Vec2::new(720.0, 380.0));
+        setup_match(0, false, None);
+        let (mut app, win) = touch_app(swift_rect, &swift_id);
+        hold_open(&mut app, win, swift_rect.center(), 2);
+        let s0 = rendered_tooltip_texts(app.world_mut());
+        assert!(s0.iter().any(|s| s == "Ready"), "{s0:?}");
+        update_hud(0, true, None);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+        let s1 = rendered_tooltip_texts(app.world_mut());
+        assert!(
+            s1.iter().any(|s| s == "Used this turn"),
+            "held swift strip must update live to Used this turn: {s1:?}"
+        );
+
+        // 3) Player stain updates live (Wet -> Burning) and closes immediately when gone.
+        let stain_id = ui::ids::HUD_ARTIFICER_STAIN.at(0).unwrap();
+        let stain_rect = Rect::from_corners(Vec2::new(90.0, 12.0), Vec2::new(124.0, 32.0));
+        setup_match(0, false, Some((StatusKind::Wet, 80)));
+        let (mut app, win) = touch_app(stain_rect, &stain_id);
+        hold_open(&mut app, win, stain_rect.center(), 3);
+        let p0 = rendered_tooltip_texts(app.world_mut());
+        assert!(
+            p0.iter().any(|s| s == "Wet") && p0.iter().any(|s| s == "Gauge: 80%"),
+            "{p0:?}"
+        );
+        update_hud(0, false, Some((StatusKind::Burning, 45)));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+        let p1 = rendered_tooltip_texts(app.world_mut());
+        assert!(
+            p1.iter().any(|s| s == "Burning") && p1.iter().any(|s| s == "Gauge: 45%"),
+            "held stain strip must update live to Burning 45%: {p1:?}"
+        );
+
+        // Stain expires while finger still rests: strip closes cleanly.
+        update_hud(0, false, None);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+        assert!(
+            app.world()
+                .resource::<TooltipState>()
+                .mobile_active
+                .is_none(),
+            "strip must close when inspected node disappears"
+        );
+        let vis = *app
+            .world_mut()
+            .query_filtered::<&Visibility, With<TooltipRoot>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(vis, Visibility::Hidden);
+        assert!(rendered_tooltip_texts(app.world_mut()).is_empty());
+        assert!(core::with(|c| c.active_tooltip.is_none()));
+
+        core::with(|c| *c = core::Core::new());
     }
 }

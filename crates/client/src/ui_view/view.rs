@@ -119,11 +119,36 @@ pub enum Part {
 }
 
 /// The border colour a widget returns to when not hovered.
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct BaseBorder {
     pub all: Color,
     /// Optional left accent bar colour preserved across hover transitions (e.g. lobby seats).
     pub left: Option<Color>,
+}
+
+/// Persistent entity handles for the phone bottom-right Swift button (`btn.hud.utility`).
+#[derive(Component, Clone, Debug)]
+pub struct HudCompactSwift {
+    pub id: QaId,
+    pub local_color: Color,
+    pub swift_icon: Entity,
+    pub name_text: Entity,
+    pub used_text: Entity,
+    pub cd_row: Entity,
+    pub cd_icon: Entity,
+    pub cd_text: Entity,
+}
+
+/// Persistent entity handles for an in-place refreshable match-HUD stain badge.
+#[derive(Component, Clone, Debug)]
+pub struct HudStainBadge {
+    pub id: QaId,
+    pub slim: bool,
+    pub force_picture: bool,
+    pub compact: bool,
+    pub icon: Option<Entity>,
+    pub text: Option<Entity>,
+    pub last_stain: Option<String>,
 }
 
 impl BaseBorder {
@@ -186,6 +211,7 @@ pub struct BuildCtx<'a> {
     pub match_over: bool,
     /// True while Sudden Death is active in the current match.
     pub sudden_death: bool,
+    pub(super) forge_col: super::notices::ForgeColumn,
 }
 
 /// True only during an active timed `Action` countdown with ≤ 5 s left (never on `Unlimited`,
@@ -359,7 +385,39 @@ pub fn structure_key(
     }
     let progress = hud.live.is_some_and(|l| l.catch_up_percent.is_some());
     let catching_up = hud.catching_up || progress;
+    let is_match_hud = snap.active_screen.as_str() == "screen.match_hud";
     for (id, n) in &snap.nodes {
+        // Match HUD stain badges come, change and go in place; the row itself is keyed by `.hp`.
+        if is_match_hud
+            && id.as_str().starts_with("hud.artificer.")
+            && id.as_str().ends_with(".stain")
+        {
+            continue;
+        }
+        // Match HUD dock buttons update cooldown text and enabled/selected styling in place.
+        if is_match_hud
+            && (id.as_str().starts_with("btn.hud.spell.") || id.as_str() == "btn.hud.utility")
+        {
+            let _ = write!(
+                k,
+                "|{id}:{:?}{}={}:{}",
+                n.role,
+                u8::from(n.error_text.is_some()),
+                n.label,
+                ultimate(n),
+            );
+            if let Some(tip) = &n.tooltip {
+                k.push_str(&tip.summary);
+                // Identically named spells can have different per-ray damage, extent and timing
+                // after an edit in the Lab. Skip the trailing dynamic cooldown/ready status chip
+                // so ticks and selection changes refresh in place.
+                let static_chips = tip.chips.len().saturating_sub(1);
+                for chip in &tip.chips[..static_chips] {
+                    k.push_str(chip);
+                }
+            }
+            continue;
+        }
         let _ = write!(
             k,
             "|{id}:{:?}{}{}{}",
@@ -399,7 +457,6 @@ pub fn structure_key(
             Role::Slider | Role::Toggle | Role::Slot | Role::Screen | Role::Modal
         ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
             || (!catching_up && id.as_str() == "hud.phase")
-            || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".lives")
             || matches!(
                 id.as_str(),
@@ -442,19 +499,6 @@ pub fn structure_key(
         {
             // More friends leave less room for the rest of that row.
             let _ = write!(k, "={}{:?}", n.label, n.value);
-        } else if id.as_str().starts_with("btn.hud.spell.") || id.as_str() == "btn.hud.utility" {
-            // Dock glyphs and the selected spell caption are built with the button.
-            let _ = write!(k, "={:?}:{}:{}", n.value, n.label, ultimate(n));
-            if let Some(tip) = &n.tooltip {
-                k.push_str(&tip.summary);
-                if n.selected {
-                    // Identically named spells can have different per-ray
-                    // damage, extent and timing after an edit in the Lab.
-                    for chip in tip.chips.iter().take(4) {
-                        k.push_str(chip);
-                    }
-                }
-            }
         } else if id.as_str().starts_with("tab.craft.book.")
             || id.as_str().starts_with("tab.codex.book.")
             || matches!(id.as_str(), "readout.codex.count" | "btn.codex.undo")
@@ -1032,6 +1076,10 @@ pub fn build(
                             || !snap
                                 .nodes
                                 .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id()));
+                    let in_desktop_forge = !compact
+                        && snap.active_screen.as_str() == "screen.spellcraft"
+                        && snap.open_modals.is_empty()
+                        && !snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
                     if in_match {
                         tr.top = Val::Px(44.);
                         tr.bottom = Val::Auto;
@@ -1041,6 +1089,19 @@ pub fn build(
                             tr.right = Val::Px(6.);
                             tr.width = Val::Auto;
                         }
+                    } else if in_desktop_forge {
+                        // Fit the notice into the chosen desktop column (below `testbox`, or
+                        // below `books` when space under the preview is tight).
+                        if ctx.forge_col.is_left() {
+                            tr.left = Val::Percent(1.5);
+                            tr.width = Val::Percent(15.0);
+                        } else {
+                            tr.left = Val::Percent(74.5);
+                            tr.width = Val::Percent(24.0);
+                        }
+                        tr.top = Val::Px(0.);
+                        tr.bottom = Val::Auto;
+                        tr.align_items = AlignItems::Stretch;
                     }
                     let mut group = frame.spawn((tr, ZIndex(50)));
                     if in_match {
@@ -1048,6 +1109,8 @@ pub fn build(
                             watching: compact
                                 && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
                         });
+                    } else if in_desktop_forge {
+                        group.insert(super::notices::Stack::Forge(ctx.forge_col));
                     }
                     group.with_children(|r| {
                         for (id, n) in toasts {
@@ -1313,7 +1376,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
-            if live && is_match && r.name != "world" {
+            if live && (is_match && r.name != "world" || !compact && is_forge) {
                 e.insert(super::notices::Region(r.name));
             }
             if r.name == "party_follow" {
@@ -4031,6 +4094,29 @@ pub(super) fn caption_limit(layout: LayoutMode) -> usize {
 /// Fit whole facts in the space left by Power. Let the layout engine
 /// measure the actual font. A fact and its separator wrap as one unit,
 /// and only the first row is visible.
+fn phone_cast_line_children(line: &mut ChildSpawnerCommands, t: &Theme, stats: &str) {
+    for (i, fact) in stats.split(" · ").enumerate() {
+        line.spawn((
+            Text::new(if i == 0 {
+                fact.to_owned()
+            } else {
+                format!("· {fact}")
+            }),
+            TextLayout::no_wrap(),
+            // Pixelify Sans loses the difference between 1 and 7 at
+            // 10.5 px with smoothing off. Match the caption below.
+            t.body_font_px(11.),
+            TextColor(t.cyan),
+            Node {
+                flex_shrink: 0.,
+                height: Val::Px(14.),
+                ..default()
+            },
+        ));
+    }
+}
+
+#[cfg(test)]
 pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: &str) {
     row.spawn(Node {
         align_self: AlignSelf::Stretch,
@@ -4044,27 +4130,7 @@ pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: 
         overflow: Overflow::clip(),
         ..default()
     })
-    .with_children(|line| {
-        for (i, fact) in stats.split(" · ").enumerate() {
-            line.spawn((
-                Text::new(if i == 0 {
-                    fact.to_owned()
-                } else {
-                    format!("· {fact}")
-                }),
-                TextLayout::no_wrap(),
-                // Pixelify Sans loses the difference between 1 and 7 at
-                // 10.5 px with smoothing off. Match the caption below.
-                t.body_font_px(11.),
-                TextColor(t.cyan),
-                Node {
-                    flex_shrink: 0.,
-                    height: Val::Px(14.),
-                    ..default()
-                },
-            ));
-        }
-    });
+    .with_children(|line| phone_cast_line_children(line, t, stats));
 }
 
 pub(super) fn spell_plate(compact: bool) -> Node {
@@ -4081,17 +4147,20 @@ pub(super) fn spell_plate(compact: bool) -> Node {
     }
 }
 
-fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
-    let t = ctx.theme;
-    let compact = ctx.compact();
-    let mut caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
+fn spell_caption_text(spell: &UiNode, short: Option<&str>, compact: bool, usable_x: f32) -> String {
+    let layout = if compact {
+        LayoutMode::CompactTouch
+    } else {
+        LayoutMode::Desktop
+    };
+    let mut caption = spell_caption(spell, short, caption_limit(layout));
     if compact {
         // The socket can show a shortened title. Keep the full one above
         // it, with the chain when it fits beside Power and the plate rim.
         let name = strip_key_prefix(&spell.label);
-        let room = ctx.usable_viewport().x - 124. - 98. - 86. - 3. - 10.;
+        let room = usable_x - 124. - 98. - 86. - 3. - 10.;
         if !caption.contains(name) || casting::name_width(&caption) > room {
-            let effect = ctx.short_cast.as_deref().unwrap_or(&caption);
+            let effect = short.unwrap_or(&caption);
             let both = format!("{name} · {effect}");
             caption = if !effect.contains(name) && casting::name_width(&both) <= room {
                 both
@@ -4100,31 +4169,117 @@ fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &Ui
             };
         }
     }
-    rg.spawn((spell_plate(compact), t.metal.plate(Finish::Inset)))
-        .with_children(|row| {
-            if let Some(stats) = &ctx.cast_stats {
-                if compact {
-                    phone_cast_line(row, t, stats);
+    caption
+}
+
+fn spawn_spell_caption(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    selected: Option<(&QaId, &UiNode)>,
+    power_gauge: Option<Entity>,
+    live: bool,
+) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let usable_x = ctx.usable_viewport().x;
+    let shown = selected.is_some();
+    let caption = selected.map_or_else(String::new, |(_, spell)| {
+        spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
+    });
+    let stats_opt = selected.and(ctx.cast_stats.as_deref());
+    let mut plate_node = spell_plate(compact);
+    plate_node.display = if shown { Display::Flex } else { Display::None };
+    let mut plate = rg.spawn((
+        plate_node,
+        t.metal.plate(Finish::Inset),
+        if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        },
+    ));
+    let caption_plate = plate.id();
+    let mut stats_container = Entity::PLACEHOLDER;
+    let mut caption_text = Entity::PLACEHOLDER;
+    plate.with_children(|row| {
+        let show_stats = stats_opt.is_some();
+        if compact {
+            let mut line_cmd = row.spawn((
+                Node {
+                    align_self: AlignSelf::Stretch,
+                    height: Val::Px(14.),
+                    flex_shrink: 0.,
+                    flex_wrap: FlexWrap::Wrap,
+                    align_content: AlignContent::FlexStart,
+                    justify_content: JustifyContent::Center,
+                    column_gap: Val::Px(3.),
+                    row_gap: Val::Px(2.),
+                    overflow: Overflow::clip(),
+                    display: if show_stats {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    },
+                    ..default()
+                },
+                if show_stats {
+                    Visibility::Inherited
                 } else {
-                    row.spawn((
-                        Text::new(stats.clone()),
-                        TextLayout::no_wrap(),
-                        t.body_font_px(12.),
-                        TextColor(t.cyan),
-                    ));
-                }
+                    Visibility::Hidden
+                },
+            ));
+            stats_container = line_cmd.id();
+            if let Some(stats) = stats_opt {
+                line_cmd.with_children(|line| phone_cast_line_children(line, t, stats));
             }
-            row.spawn((
+        } else {
+            stats_container = row
+                .spawn((
+                    Node {
+                        display: if show_stats {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        },
+                        ..default()
+                    },
+                    Text::new(stats_opt.unwrap_or("")),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(12.),
+                    TextColor(t.cyan),
+                    if show_stats {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                ))
+                .id();
+        }
+        caption_text = row
+            .spawn((
                 Text::new(caption),
                 TextLayout::no_wrap(),
                 t.body_font_px(if compact { 11.0 } else { 13.0 }),
-                TextColor(if ultimate(spell) {
+                TextColor(if selected.is_some_and(|(_, spell)| ultimate(spell)) {
                     t.brass_bright
                 } else {
                     t.parchment
                 }),
-            ));
+            ))
+            .id();
+    });
+    if live {
+        plate.insert(casting::HudSelectionBar {
+            compact,
+            usable_x,
+            power_gauge,
+            caption_plate,
+            stats_container,
+            caption_text,
+            last_selected: selected.map(|(id, _)| id.clone()),
+            last_stats: stats_opt.map(str::to_owned),
         });
+    }
 }
 
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
@@ -4248,45 +4403,104 @@ fn spawn_hud_actions_compact(
             "Cleanse Splash" => "Cleanse",
             other => other,
         };
+        let show_used = ctx.waits.swift_used;
+        let show_cd = !show_used && ctx.waits.swift > 0;
+        let wait_text = if show_cd {
+            casting::short_wait(ctx.waits.swift, ctx.waits.live)
+        } else {
+            String::new()
+        };
+        let mut swift_icon_e = Entity::PLACEHOLDER;
+        let mut name_text_e = Entity::PLACEHOLDER;
+        let mut used_text_e = Entity::PLACEHOLDER;
+        let mut cd_row_e = Entity::PLACEHOLDER;
+        let mut cd_icon_e = Entity::PLACEHOLDER;
+        let mut cd_text_e = Entity::PLACEHOLDER;
         e.with_children(|b| {
-            if ready {
-                b.spawn((
+            swift_icon_e = b
+                .spawn((
                     Node {
                         width: Val::Px(17.),
                         height: Val::Px(13.),
+                        display: if ready { Display::Flex } else { Display::None },
                         ..default()
                     },
                     ImageNode::new(t.swift.clone()).with_color(t.cyan),
-                ));
-            }
-            b.spawn((
-                Text::new(short),
-                TextLayout::no_wrap(),
-                t.body_font_px(bar.swift_px(short)),
-                TextColor(if ready {
-                    t.parchment
-                } else {
-                    t.ash.with_alpha(0.6)
-                }),
-            ));
-            if ctx.waits.swift_used {
-                b.spawn((
+                    if ready {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                ))
+                .id();
+            name_text_e = b
+                .spawn((
+                    Text::new(short),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(bar.swift_px(short)),
+                    TextColor(if ready {
+                        t.parchment
+                    } else {
+                        t.ash.with_alpha(0.6)
+                    }),
+                ))
+                .id();
+            used_text_e = b
+                .spawn((
+                    Node {
+                        display: if show_used {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        },
+                        ..default()
+                    },
                     Text::new("USED"),
                     t.body_font_px(11.),
                     TextColor(t.amber.with_alpha(alpha)),
-                ));
-            } else if ctx.waits.swift > 0 {
-                b.spawn(Node {
+                    if show_used {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                ))
+                .id();
+            let mut row_cmd = b.spawn((
+                Node {
                     align_items: AlignItems::Center,
                     column_gap: Val::Px(2.),
+                    display: if show_cd {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    },
                     ..default()
-                })
-                .with_children(|row| {
-                    let text = casting::short_wait(ctx.waits.swift, ctx.waits.live);
-                    casting::countdown(row, t, &text, 11., alpha);
-                });
-            }
+                },
+                if show_cd {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+            ));
+            cd_row_e = row_cmd.id();
+            row_cmd.with_children(|row| {
+                let (ci, ct) = casting::countdown_ids(row, t, &wait_text, 11., alpha, true);
+                cd_icon_e = ci;
+                cd_text_e = ct;
+            });
         });
+        if live.is_some() {
+            e.insert(HudCompactSwift {
+                id: id.clone(),
+                local_color,
+                swift_icon: swift_icon_e,
+                name_text: name_text_e,
+                used_text: used_text_e,
+                cd_row: cd_row_e,
+                cd_icon: cd_icon_e,
+                cd_text: cd_text_e,
+            });
+        }
     }
 }
 
@@ -5518,6 +5732,7 @@ fn spawn_artificer_row(
 
     if ultra_slim {
         let row = SlimRow {
+            wid,
             name,
             pc,
             hp,
@@ -5787,13 +6002,20 @@ fn spawn_artificer_row(
                 lives_of(stats);
             }
 
-            if let Some((stain_id, stain_node)) = stain_item {
-                let stain = stain_node.value.clone().unwrap_or_default();
-                let sc = t.stain_color(&stain);
+            if let Some(stain_id) = ui::ids::HUD_ARTIFICER_STAIN.at(wid) {
+                let stain_val = stain_item.and_then(|(_, n)| n.value.as_deref());
+                let shown = stain_val.is_some();
+                let stain = stain_val.unwrap_or("");
+                let sc = if shown {
+                    t.stain_color(stain)
+                } else {
+                    Color::NONE
+                };
                 // Beside the lives of a Live Trial, on a narrow phone or for the longest word only the
                 // picture has room, as in a longer list.
                 let narrow = ctx.usable_viewport().x < 640.;
-                let picture = compact && (lives_item.is_some() || narrow || stain.len() > 8);
+                let force_picture = compact && (lives_item.is_some() || narrow);
+                let picture = force_picture || (compact && stain.len() > 8);
                 let mut e = stats.spawn((
                     Node {
                         padding: UiRect::axes(
@@ -5802,41 +6024,89 @@ fn spawn_artificer_row(
                         ),
                         border: UiRect::all(Val::Px(1.0)),
                         flex_shrink: 0.0,
+                        display: if shown { Display::Flex } else { Display::None },
                         ..default()
                     },
                     BackgroundColor(t.void.with_alpha(0.72)),
                     BorderColor::all(sc),
+                    if shown {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
                 ));
                 if let Some(layer) = live {
-                    e.insert((QaTag((*stain_id).clone()), layer));
+                    e.insert((QaTag(stain_id.clone()), layer));
                 }
+                let mut icon_e = None;
+                let mut text_e = None;
                 e.with_children(|c| {
-                    if picture {
-                        c.spawn((
-                            Node {
-                                width: Val::Px(10.0),
-                                height: Val::Px(10.0),
-                                ..default()
-                            },
-                            ImageNode::new(t.stain_icon(&stain)).with_color(sc),
-                        ));
-                        return;
+                    if compact {
+                        let show_icon = shown && picture;
+                        icon_e = Some(
+                            c.spawn((
+                                Node {
+                                    width: Val::Px(10.0),
+                                    height: Val::Px(10.0),
+                                    display: if show_icon {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    },
+                                    ..default()
+                                },
+                                ImageNode::new(t.stain_icon(if show_icon { stain } else { "" }))
+                                    .with_color(if show_icon { sc } else { Color::NONE }),
+                                if show_icon {
+                                    Visibility::Inherited
+                                } else {
+                                    Visibility::Hidden
+                                },
+                            ))
+                            .id(),
+                        );
                     }
-                    c.spawn((
-                        Text::new(stain),
-                        TextLayout::no_wrap(),
-                        if compact {
-                            t.body_font_px(10.0)
-                        } else {
-                            t.body_font(0.75)
-                        },
-                        TextColor(sc),
-                        Bind {
-                            id: (*stain_id).clone(),
-                            part: Part::Value,
-                        },
-                    ));
+                    if !force_picture {
+                        let show_text = shown && !picture;
+                        text_e = Some(
+                            c.spawn((
+                                Node {
+                                    display: if show_text {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    },
+                                    ..default()
+                                },
+                                Text::new(if show_text { stain } else { "" }),
+                                TextLayout::no_wrap(),
+                                if compact {
+                                    t.body_font_px(10.0)
+                                } else {
+                                    t.body_font(0.75)
+                                },
+                                TextColor(if show_text { sc } else { Color::NONE }),
+                                if show_text {
+                                    Visibility::Inherited
+                                } else {
+                                    Visibility::Hidden
+                                },
+                            ))
+                            .id(),
+                        );
+                    }
                 });
+                if live.is_some() {
+                    e.insert(HudStainBadge {
+                        id: stain_id,
+                        slim: false,
+                        force_picture,
+                        compact,
+                        icon: icon_e,
+                        text: text_e,
+                        last_stain: stain_val.map(str::to_owned),
+                    });
+                }
             }
 
             if let Some((danger_id, _)) = danger_item {
@@ -5876,6 +6146,7 @@ fn spawn_artificer_row(
 /// A row of the phone's list with three or more players: one line of a fixed height, with a place of its
 /// own for the status and for the warning, so that nothing moves when they come and go.
 struct SlimRow {
+    wid: u16,
     name: String,
     pc: Color,
     hp: u16,
@@ -6064,22 +6335,47 @@ impl SlimRow {
                 });
             }
             // As tall as the row and a little wider than the picture, for a finger that asks what it means.
-            let mut status = row.spawn(Node {
-                height: Val::Px(16.0),
-                justify_content: JustifyContent::Center,
-                ..fixed(11.0)
-            });
-            if let Some((id, n)) = find(".stain") {
-                let stain = n.value.as_deref().unwrap_or("");
+            let stain_val = find(".stain").and_then(|(_, n)| n.value.as_deref());
+            let stain_shown = stain_val.is_some();
+            let stain = stain_val.unwrap_or("");
+            let mut status = row.spawn((
+                Node {
+                    height: Val::Px(16.0),
+                    justify_content: JustifyContent::Center,
+                    ..fixed(11.0)
+                },
+                if stain_shown {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+            ));
+            if let Some(stain_id) = ui::ids::HUD_ARTIFICER_STAIN.at(self.wid) {
+                tag(&mut status, &stain_id);
                 let picture = ImageNode::new(t.stain_icon(stain)).with_color(t.stain_color(stain));
-                tag(&mut status, id);
-                status.with_child((
-                    Node {
-                        height: Val::Px(9.0),
-                        ..fixed(9.0)
-                    },
-                    picture,
-                ));
+                let mut icon_e = Entity::PLACEHOLDER;
+                status.with_children(|c| {
+                    icon_e = c
+                        .spawn((
+                            Node {
+                                height: Val::Px(9.0),
+                                ..fixed(9.0)
+                            },
+                            picture,
+                        ))
+                        .id();
+                });
+                if live.is_some() {
+                    status.insert(HudStainBadge {
+                        id: stain_id,
+                        slim: true,
+                        force_picture: true,
+                        compact: true,
+                        icon: Some(icon_e),
+                        text: None,
+                        last_stain: stain_val.map(str::to_owned),
+                    });
+                }
             }
             if let Some((id, _)) = find(".danger") {
                 let mut e = row.spawn((
@@ -9311,19 +9607,136 @@ fn readout<'a>(
     e
 }
 
-/// Updates bound texts and meter fills from the snapshot (no structural change).
+/// ECS queries used by [`refresh`] to update texts, meters, dock buttons, selection bar and
+/// stain badges in place without rebuilding the UI tree.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct HudRefresh<'w, 's> {
+    pub(super) texts: Query<'w, 's, (&'static Bind, &'static mut Text)>,
+    pub(super) fills: Query<'w, 's, (&'static Bind, &'static mut Node), Without<Text>>,
+    pub(super) dock_slots: Query<'w, 's, (Entity, &'static casting::HudDockSlot)>,
+    pub(super) compact_swifts: Query<'w, 's, (Entity, &'static HudCompactSwift)>,
+    pub(super) selection_bars: Query<'w, 's, &'static mut casting::HudSelectionBar>,
+    pub(super) stain_badges: Query<'w, 's, (Entity, &'static mut HudStainBadge)>,
+    pub(super) nodes: Query<'w, 's, &'static mut Node, Without<Bind>>,
+    pub(super) vis: Query<'w, 's, &'static mut Visibility>,
+    pub(super) images:
+        Query<'w, 's, &'static mut ImageNode, Without<super::canvas::BlueprintImage>>,
+    pub(super) borders: Query<'w, 's, &'static mut BorderColor>,
+    pub(super) base_borders: Query<'w, 's, &'static mut BaseBorder>,
+    pub(super) bgs: Query<'w, 's, &'static mut BackgroundColor>,
+    pub(super) hud_texts: Query<'w, 's, &'static mut Text, Without<Bind>>,
+    pub(super) text_colors: Query<'w, 's, &'static mut TextColor>,
+    pub(super) text_fonts: Query<'w, 's, &'static mut TextFont>,
+}
+
+fn set_shown(
+    nodes: &mut Query<&mut Node, Without<Bind>>,
+    vis: &mut Query<&mut Visibility>,
+    e: Entity,
+    shown: bool,
+) {
+    let want_disp = if shown { Display::Flex } else { Display::None };
+    if let Ok(mut n) = nodes.get_mut(e)
+        && n.display != want_disp
+    {
+        n.display = want_disp;
+    }
+    let want_vis = if shown {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    if let Ok(mut v) = vis.get_mut(e)
+        && *v != want_vis
+    {
+        *v = want_vis;
+    }
+}
+
+fn set_border(borders: &mut Query<&mut BorderColor>, e: Entity, c: Color) {
+    if let Ok(mut b) = borders.get_mut(e)
+        && (b.top != c || b.bottom != c || b.left != c || b.right != c)
+    {
+        *b = BorderColor::all(c);
+    }
+}
+
+fn set_plate(
+    images: &mut Query<&mut ImageNode, Without<super::canvas::BlueprintImage>>,
+    e: Entity,
+    want: ImageNode,
+) {
+    if let Ok(mut img) = images.get_mut(e)
+        && (img.image != want.image || img.color != want.color)
+    {
+        *img = want;
+    }
+}
+
+fn set_img_color(
+    images: &mut Query<&mut ImageNode, Without<super::canvas::BlueprintImage>>,
+    e: Entity,
+    c: Color,
+) {
+    if let Ok(mut img) = images.get_mut(e)
+        && img.color != c
+    {
+        img.color = c;
+    }
+}
+
+fn set_text(texts: &mut Query<&mut Text, Without<Bind>>, e: Entity, want: &str) {
+    if let Ok(mut t) = texts.get_mut(e)
+        && t.0 != want
+    {
+        t.0.clear();
+        t.0.push_str(want);
+    }
+}
+
+fn set_text_color(colors: &mut Query<&mut TextColor>, e: Entity, c: Color) {
+    if let Ok(mut tc) = colors.get_mut(e)
+        && tc.0 != c
+    {
+        tc.0 = c;
+    }
+}
+
+fn set_font_px(fonts: &mut Query<&mut TextFont>, e: Entity, px: f32) {
+    let want = px.into();
+    if let Ok(mut f) = fonts.get_mut(e)
+        && f.font_size != want
+    {
+        f.font_size = want;
+    }
+}
+
+fn set_bg(bgs: &mut Query<&mut BackgroundColor>, e: Entity, c: Color) {
+    if let Ok(mut bg) = bgs.get_mut(e)
+        && bg.0 != c
+    {
+        bg.0 = c;
+    }
+}
+
+/// Updates bound texts, meter fills, and match-HUD dock/selection/stain widgets in place
+/// (no structural change).
 #[allow(clippy::too_many_arguments)]
-pub fn refresh(
+pub(super) fn refresh(
+    commands: &mut Commands,
+    theme: &Theme,
     snap: &UiSnapshot,
     focus: Option<&QaId>,
     hud: &ui::HudFacts,
+    waits: ui::model::DockCooldowns,
     max_hp: u16,
     retreat_ticks: u32,
-    texts: &mut Query<(&Bind, &mut Text)>,
-    fills: &mut Query<(&Bind, &mut Node), Without<Text>>,
+    q: &mut HudRefresh,
     override_node: Option<(&QaId, &str, Option<&str>)>,
+    mut cast_stats: impl FnMut() -> Option<String>,
+    mut short_cast: impl FnMut() -> Option<String>,
 ) {
-    for (b, mut text) in texts.iter_mut() {
+    for (b, mut text) in q.texts.iter_mut() {
         let Some(n) = snap.nodes.get(&b.id) else {
             continue;
         };
@@ -9377,7 +9790,7 @@ pub fn refresh(
     }
     let max_hp = max_hp.max(1);
     let retreat_ticks = retreat_ticks.max(1);
-    for (b, mut node) in fills.iter_mut() {
+    for (b, mut node) in q.fills.iter_mut() {
         let frac = match b.part {
             Part::ChargeFill => casting::power(hud),
             Part::MeterFill => {
@@ -9413,6 +9826,359 @@ pub fn refresh(
         let w = Val::Percent(frac * 100.0);
         if node.width != w {
             node.width = w;
+        }
+    }
+
+    if snap.active_screen.as_str() != "screen.match_hud" || !snap.open_modals.is_empty() {
+        return;
+    }
+
+    // 1. Dock spell & desktop Swift slots (cooldown text, enabled/selected look).
+    for (slot_e, slot) in q.dock_slots.iter() {
+        let Some(button) = snap.nodes.get(&slot.id) else {
+            continue;
+        };
+        let look = casting::slot_look(
+            theme,
+            button,
+            slot.index,
+            waits,
+            slot.compact,
+            slot.dim,
+            slot.apex,
+            slot.two_lines,
+            slot.slot_w,
+        );
+        set_plate(
+            &mut q.images,
+            slot_e,
+            theme
+                .metal
+                .plate(look.frame)
+                .with_color(Color::WHITE.with_alpha(look.alpha)),
+        );
+        let want_base = BaseBorder::all(look.edge);
+        if let Ok(mut base) = q.base_borders.get_mut(slot_e)
+            && *base != want_base
+        {
+            *base = want_base;
+            set_border(&mut q.borders, slot_e, look.edge);
+        }
+        if let Some(kc) = slot.keycap_text {
+            set_text_color(&mut q.text_colors, kc, look.ink);
+        }
+        let want_gap = Val::Px(if look.tight { 1. } else { 2. });
+        if let Ok(mut n) = q.nodes.get_mut(slot.icon_row)
+            && n.column_gap != want_gap
+        {
+            n.column_gap = want_gap;
+        }
+        set_shown(&mut q.nodes, &mut q.vis, slot.socket, !look.bare);
+        if let Ok(mut n) = q.nodes.get_mut(slot.socket) {
+            let sz = Val::Px(look.socket_size);
+            if n.width != sz {
+                n.width = sz;
+            }
+            if n.height != sz {
+                n.height = sz;
+            }
+        }
+        set_img_color(
+            &mut q.images,
+            slot.socket,
+            Color::WHITE.with_alpha(look.icon_alpha),
+        );
+        if let Some(icon_e) = slot.icon {
+            if slot.icon_is_utility {
+                set_img_color(
+                    &mut q.images,
+                    icon_e,
+                    theme.cyan.with_alpha(look.icon_alpha),
+                );
+            } else {
+                if let Ok(mut n) = q.nodes.get_mut(icon_e) {
+                    let sz = Val::Px(look.icon_size);
+                    if n.width != sz {
+                        n.width = sz;
+                    }
+                    if n.height != sz {
+                        n.height = sz;
+                    }
+                }
+                set_img_color(
+                    &mut q.images,
+                    icon_e,
+                    Color::WHITE.with_alpha(look.icon_alpha),
+                );
+            }
+        }
+        if let (Some(ci), Some(ct)) = (slot.compact_cd_icon, slot.compact_cd_text) {
+            set_shown(&mut q.nodes, &mut q.vis, ci, look.cooling);
+            set_shown(&mut q.nodes, &mut q.vis, ct, look.cooling);
+            set_text(
+                &mut q.hud_texts,
+                ct,
+                if look.cooling { &look.wait_text } else { "" },
+            );
+            set_font_px(&mut q.text_fonts, ct, if look.tight { 11. } else { 13. });
+        }
+        if let Some(used_e) = slot.desktop_used {
+            set_shown(&mut q.nodes, &mut q.vis, used_e, look.spent);
+        }
+        if let (Some(ci), Some(ct)) = (slot.desktop_cd_icon, slot.desktop_cd_text) {
+            let show_cd = !look.spent && look.cooling;
+            set_shown(&mut q.nodes, &mut q.vis, ci, show_cd);
+            set_shown(&mut q.nodes, &mut q.vis, ct, show_cd);
+            set_text(
+                &mut q.hud_texts,
+                ct,
+                if show_cd { &look.wait_text } else { "" },
+            );
+        }
+        if let Some(apex_e) = slot.desktop_apex {
+            set_shown(
+                &mut q.nodes,
+                &mut q.vis,
+                apex_e,
+                !look.spent && !look.cooling,
+            );
+        }
+        if let Some(ready_e) = slot.desktop_ready {
+            set_shown(
+                &mut q.nodes,
+                &mut q.vis,
+                ready_e,
+                !look.spent && !look.cooling && look.ready,
+            );
+        }
+        set_shown(&mut q.nodes, &mut q.vis, slot.down_arrow, look.selected);
+        set_img_color(&mut q.images, slot.down_arrow, look.edge);
+        let title_col = if look.cooling && !slot.dim {
+            theme.ash.mix(&look.ink, 0.5)
+        } else {
+            look.ink
+        };
+        set_text_color(&mut q.text_colors, slot.title_text, title_col);
+        let bar_w = Val::Percent(if look.selected { 58. } else { 24. });
+        if let Ok(mut n) = q.nodes.get_mut(slot.accent_bar)
+            && n.width != bar_w
+        {
+            n.width = bar_w;
+        }
+        set_bg(
+            &mut q.bgs,
+            slot.accent_bar,
+            slot.element
+                .with_alpha(if look.ready { 0.85 } else { 0.28 }),
+        );
+    }
+
+    // 2. Phone bottom-right Swift button (`btn.hud.utility`).
+    for (swift_e, swift) in q.compact_swifts.iter() {
+        let Some(n) = snap.nodes.get(&swift.id) else {
+            continue;
+        };
+        let ready = n.enabled;
+        let selected = ready && n.selected;
+        let alpha = if ready { 0.92 } else { 0.45 };
+        let border_col = if selected {
+            theme.brass_bright
+        } else if ready {
+            swift.local_color
+        } else {
+            theme.ink_border
+        };
+        let finish = if selected {
+            Finish::ApexSelected
+        } else if ready {
+            Finish::Ready
+        } else {
+            Finish::Cooling
+        };
+        let want_border = UiRect::all(Val::Px(if ready { 2.0 } else { 1.0 }));
+        if let Ok(mut node) = q.nodes.get_mut(swift_e)
+            && node.border != want_border
+        {
+            node.border = want_border;
+        }
+        set_plate(
+            &mut q.images,
+            swift_e,
+            theme
+                .metal
+                .plate(finish)
+                .with_color(Color::WHITE.with_alpha(alpha)),
+        );
+        let want_base = BaseBorder::all(border_col);
+        if let Ok(mut base) = q.base_borders.get_mut(swift_e)
+            && *base != want_base
+        {
+            *base = want_base;
+            set_border(&mut q.borders, swift_e, border_col);
+        }
+        set_shown(&mut q.nodes, &mut q.vis, swift.swift_icon, ready);
+        set_text_color(
+            &mut q.text_colors,
+            swift.name_text,
+            if ready {
+                theme.parchment
+            } else {
+                theme.ash.with_alpha(0.6)
+            },
+        );
+        let show_used = waits.swift_used;
+        let show_cd = !show_used && waits.swift > 0;
+        let wait_text = if show_cd {
+            casting::short_wait(waits.swift, waits.live)
+        } else {
+            String::new()
+        };
+        set_shown(&mut q.nodes, &mut q.vis, swift.used_text, show_used);
+        set_text_color(
+            &mut q.text_colors,
+            swift.used_text,
+            theme.amber.with_alpha(alpha),
+        );
+        set_shown(&mut q.nodes, &mut q.vis, swift.cd_row, show_cd);
+        set_img_color(&mut q.images, swift.cd_icon, theme.amber.with_alpha(alpha));
+        set_text(&mut q.hud_texts, swift.cd_text, &wait_text);
+        set_text_color(
+            &mut q.text_colors,
+            swift.cd_text,
+            theme.brass_bright.with_alpha(alpha),
+        );
+    }
+
+    // 3. Power gauge + selected-spell caption plate above the dock.
+    let selected_spell = snap
+        .nodes
+        .iter()
+        .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected);
+    let sel_id = selected_spell.map(|(id, _)| id);
+    for mut bar in q.selection_bars.iter_mut() {
+        if bar.last_selected.as_ref() == sel_id {
+            continue;
+        }
+        bar.last_selected = sel_id.cloned();
+        let shown = selected_spell.is_some();
+        if let Some(pg) = bar.power_gauge {
+            set_shown(&mut q.nodes, &mut q.vis, pg, shown);
+        }
+        set_shown(&mut q.nodes, &mut q.vis, bar.caption_plate, shown);
+        if let Some((_, spell)) = selected_spell {
+            let stats = cast_stats();
+            let short = short_cast();
+            let caption = spell_caption_text(spell, short.as_deref(), bar.compact, bar.usable_x);
+            set_text(&mut q.hud_texts, bar.caption_text, &caption);
+            set_text_color(
+                &mut q.text_colors,
+                bar.caption_text,
+                if ultimate(spell) {
+                    theme.brass_bright
+                } else {
+                    theme.parchment
+                },
+            );
+            let show_stats = stats.is_some();
+            set_shown(&mut q.nodes, &mut q.vis, bar.stats_container, show_stats);
+            if bar.compact {
+                if bar.last_stats != stats {
+                    commands.entity(bar.stats_container).despawn_children();
+                    if let Some(ref s) = stats {
+                        commands
+                            .entity(bar.stats_container)
+                            .with_children(|line| phone_cast_line_children(line, theme, s));
+                    }
+                    bar.last_stats = stats;
+                }
+            } else {
+                set_text(
+                    &mut q.hud_texts,
+                    bar.stats_container,
+                    stats.as_deref().unwrap_or(""),
+                );
+                bar.last_stats = stats;
+            }
+        } else {
+            set_text(&mut q.hud_texts, bar.caption_text, "");
+            set_text_color(&mut q.text_colors, bar.caption_text, theme.parchment);
+            set_shown(&mut q.nodes, &mut q.vis, bar.stats_container, false);
+            if bar.compact {
+                if bar.last_stats.is_some() {
+                    commands.entity(bar.stats_container).despawn_children();
+                }
+            } else {
+                set_text(&mut q.hud_texts, bar.stats_container, "");
+            }
+            bar.last_stats = None;
+        }
+    }
+
+    // 4. Artificer roster stain badges (coming, changing, going).
+    for (badge_e, mut badge) in q.stain_badges.iter_mut() {
+        let stain_val = snap.nodes.get(&badge.id).and_then(|n| n.value.as_deref());
+        if badge.last_stain.as_deref() == stain_val {
+            continue;
+        }
+        badge.last_stain = stain_val.map(str::to_owned);
+        let shown = stain_val.is_some();
+        let s = stain_val.unwrap_or("");
+        if badge.slim {
+            let want_vis = if shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if let Ok(mut v) = q.vis.get_mut(badge_e)
+                && *v != want_vis
+            {
+                *v = want_vis;
+            }
+            if let Some(icon_e) = badge.icon {
+                let want_img = theme.stain_icon(s);
+                let want_col = theme.stain_color(s);
+                if let Ok(mut img) = q.images.get_mut(icon_e) {
+                    if img.image != want_img {
+                        img.image = want_img;
+                    }
+                    if img.color != want_col {
+                        img.color = want_col;
+                    }
+                }
+            }
+        } else {
+            let sc = if shown {
+                theme.stain_color(s)
+            } else {
+                Color::NONE
+            };
+            let picture = badge.force_picture || (badge.compact && s.len() > 8);
+            set_shown(&mut q.nodes, &mut q.vis, badge_e, shown);
+            set_border(&mut q.borders, badge_e, sc);
+            if let Some(icon_e) = badge.icon {
+                let show_icon = shown && picture;
+                set_shown(&mut q.nodes, &mut q.vis, icon_e, show_icon);
+                let want_img = theme.stain_icon(if show_icon { s } else { "" });
+                let want_col = if show_icon { sc } else { Color::NONE };
+                if let Ok(mut img) = q.images.get_mut(icon_e) {
+                    if img.image != want_img {
+                        img.image = want_img;
+                    }
+                    if img.color != want_col {
+                        img.color = want_col;
+                    }
+                }
+            }
+            if let Some(text_e) = badge.text {
+                let show_text = shown && !picture;
+                set_shown(&mut q.nodes, &mut q.vis, text_e, show_text);
+                set_text(&mut q.hud_texts, text_e, if show_text { s } else { "" });
+                set_text_color(
+                    &mut q.text_colors,
+                    text_e,
+                    if show_text { sc } else { Color::NONE },
+                );
+            }
         }
     }
 }
