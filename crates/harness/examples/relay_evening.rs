@@ -110,3 +110,13 @@ fn main() {
     eprintln!("relay_evening requires `--features online` (for net::WsNative)");
     std::process::exit(2);
 }
+
+#[cfg(all(test, feature = "online"))]
+mod tests {
+    use super::evening::slope_per_100;
+
+    #[test]
+    fn shared_evening_driver_slope_is_exact() {
+        assert!((slope_per_100(&[(100.0, 20_000.0), (200.0, 20_500.0)]) - 500.0).abs() < 1e-9);
+    }
+}

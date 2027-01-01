@@ -305,6 +305,7 @@ impl EveningDriver {
                 proto: PARTY_PROTO_VERSION,
                 code: code.clone(),
                 token,
+                secret: None,
                 name: name.to_string(),
             }),
         )?;
@@ -323,58 +324,52 @@ impl EveningDriver {
         })
     }
 
-    fn open_watcher(
-        &self,
-        leader: &mut PartyMember,
-        watcher: &mut PartyMember,
-        room: &RoomCode,
-        ticket: WatchTicket,
-        mode: MatchMode,
-    ) -> Result<WsNative, String> {
-        let kind = match mode {
-            MatchMode::FreeForAll => ActivityKind::TurnMatch,
-            MatchMode::Live => ActivityKind::LiveTrial,
-            MatchMode::Sandbox => ActivityKind::Lab,
-            _ => ActivityKind::TurnMatch,
-        };
-        send_bin(
-            &mut leader.ws,
-            &encode(&PartyClientMsg::OfferWatch {
-                room: room.clone(),
-                ticket: ticket.clone(),
-                kind,
-            }),
-        )?;
-        let _ = recv_party(&mut watcher.ws, IO_TIMEOUT, |m| {
-            matches!(m, PartyServerMsg::Roster(_)).then_some(())
-        })?;
-        send_bin(
-            &mut watcher.ws,
-            &encode(&PartyClientMsg::SignWatch {
-                room: room.clone(),
-                ticket,
-            }),
-        )?;
-        let watch_tok = recv_party(&mut watcher.ws, IO_TIMEOUT, |m| match m {
-            PartyServerMsg::WatchToken { token, .. } => Some(token),
-            _ => None,
-        })?;
-        let mut ws = ws_open(self.addr, &format!("/ws?room={}", room.0), &watcher.ip)?;
+    fn open_watcher(&self, room: &RoomCode, member: &mut PartyMember) -> Result<WsNative, String> {
+        let mut ws = ws_open(self.addr, &format!("/ws?room={}", room.0), &member.ip)?;
         send_bin(
             &mut ws,
-            &encode(&ClientMsg::Hello {
+            &encode(&ClientMsg::Watch {
                 proto: PROTO_VERSION,
                 sim_id: SIM_ID,
                 room: room.clone(),
-                token: Some(watch_tok),
-                name: watcher.name.clone(),
-                role: Role::Spectator,
                 resume_seq: None,
             }),
         )?;
-        recv_room(&mut ws, |m| {
-            matches!(m, ServerMsg::Welcome { .. }).then_some(())
+        let nonce = recv_room(&mut ws, |m| match m {
+            ServerMsg::WatchChallenge { nonce } => Some(nonce),
+            _ => None,
         })?;
+        send_bin(
+            &mut member.ws,
+            &encode(&PartyClientMsg::SignWatch {
+                room: room.clone(),
+                nonce,
+            }),
+        )?;
+        let proof = recv_party(&mut member.ws, IO_TIMEOUT, |m| match m {
+            PartyServerMsg::WatchProof {
+                member,
+                name,
+                mac,
+                nonce: n,
+                room: r,
+            } if n == nonce && r == *room => Some(ClientMsg::WatchProof { member, name, mac }),
+            _ => None,
+        })?;
+        send_bin(&mut ws, &encode(&proof))?;
+        recv_room(&mut ws, |m| {
+            matches!(
+                m,
+                ServerMsg::Welcome {
+                    seat: None,
+                    token: None,
+                    ..
+                }
+            )
+            .then_some(())
+        })?;
+        send_bin(&mut ws, &encode(&ClientMsg::Ping))?;
+        recv_room(&mut ws, |m| matches!(m, ServerMsg::Pong).then_some(()))?;
         Ok(ws)
     }
 
@@ -409,91 +404,117 @@ impl EveningDriver {
             *b = ((self.rng.next_u64() as usize ^ i) & 0xff) as u8;
         }
         let level = BlobHash::of(&blob);
+        for (i, chunk) in blob.chunks(proto::room::BLOB_CHUNK).enumerate() {
+            send_bin(
+                &mut players[0].ws,
+                &encode(&ClientMsg::Blob {
+                    hash: level,
+                    offset: (i * proto::room::BLOB_CHUNK) as u32,
+                    bytes: chunk.to_vec(),
+                }),
+            )?;
+        }
+        let mut cfg = MatchConfig::duel();
+        cfg.mode = mode;
         send_bin(
             &mut players[0].ws,
-            &encode(&ClientMsg::Blob {
-                hash: level,
-                offset: 0,
-                bytes: blob,
-            }),
+            &encode(&ClientMsg::Lobby(LobbyOp::SetConfig(cfg))),
         )?;
         send_bin(
             &mut players[0].ws,
             &encode(&ClientMsg::Lobby(LobbyOp::SetLevel(level))),
         )?;
-        let match_seed = self.rng.next_u64().max(1);
-        let cfg = MatchConfig {
-            mode,
-            seed: match_seed,
-            ..MatchConfig::default()
-        };
-        send_bin(
-            &mut players[0].ws,
-            &encode(&ClientMsg::Lobby(LobbyOp::SetConfig(cfg))),
-        )?;
         for p in &mut players {
-            send_bin(
-                &mut p.ws,
-                &encode(&ClientMsg::Lobby(LobbyOp::BlobOk(level))),
-            )?;
+            recv_room(&mut p.ws, |m| {
+                matches!(m, ServerMsg::LobbyState(l) if l.level == Some(level) && l.config.mode == mode)
+                    .then_some(())
+            })?;
             send_bin(
                 &mut p.ws,
                 &encode(&ClientMsg::Lobby(LobbyOp::LevelOk { level, spawns: 6 })),
             )?;
-            send_bin(
-                &mut p.ws,
-                &encode(&ClientMsg::Lobby(LobbyOp::SetReady(true))),
-            )?;
+            if mode != MatchMode::Sandbox {
+                send_bin(
+                    &mut p.ws,
+                    &encode(&ClientMsg::Lobby(LobbyOp::SetReady(true))),
+                )?;
+            }
         }
-        recv_room(&mut players[0].ws, |m| {
-            matches!(
-                m,
-                ServerMsg::LobbyState(l)
-                    if l.seats.len() == seats
-                        && l.seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok)
-            )
-            .then_some(())
-        })?;
-        send_bin(
-            &mut players[0].ws,
-            &encode(&ClientMsg::Lobby(LobbyOp::Start)),
-        )?;
-        for p in &mut players {
-            recv_room(&mut p.ws, |m| {
+        if mode == MatchMode::Sandbox {
+            recv_room(&mut players[0].ws, |m| {
+                matches!(m, ServerMsg::LobbyState(l) if l.seats.iter().any(|s| s.level_ack == LevelAck::Ok))
+                    .then_some(())
+            })?;
+            send_bin(
+                &mut players[0].ws,
+                &encode(&ClientMsg::Lobby(LobbyOp::StartOpenSession)),
+            )?;
+        } else {
+            recv_room(&mut players[0].ws, |m| {
                 matches!(
                     m,
-                    ServerMsg::Log {
-                        entry: LogEntry::MatchStart(_),
-                        ..
-                    }
+                    ServerMsg::LobbyState(l)
+                        if l.seats.len() == seats
+                            && l.seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok)
                 )
                 .then_some(())
+            })?;
+            send_bin(
+                &mut players[0].ws,
+                &encode(&ClientMsg::Lobby(LobbyOp::Start)),
+            )?;
+        }
+        let mut match_seed = 0u64;
+        for p in &mut players {
+            match_seed = recv_room(&mut p.ws, |m| match m {
+                ServerMsg::Log {
+                    entry: LogEntry::Start(st),
+                    ..
+                } => Some(st.seed),
+                ServerMsg::Log {
+                    entry: LogEntry::OpenStart { start, .. },
+                    ..
+                } => Some(start.seed),
+                _ => None,
             })?;
         }
 
         // Watchers come and go on turn and Live matches when a party is present.
         let mut watchers = Vec::new();
-        if matches!(mode, MatchMode::FreeForAll | MatchMode::Live)
+        if mode != MatchMode::Sandbox
             && let Some(members) = party
             && members.len() >= 2
         {
             send_bin(&mut players[0].ws, &encode(&ClientMsg::WantWatchTicket))?;
-            let ticket = recv_room(&mut players[0].ws, |m| match m {
-                ServerMsg::WatchTicket { ticket } => Some(ticket),
+            let ticket: WatchTicket = recv_room(&mut players[0].ws, |m| match m {
+                ServerMsg::WatchTicket(t) => Some(t),
                 _ => None,
             })?;
-            let (head, tail) = members.split_at_mut(1);
-            let n_watch = tail.len().min(2);
-            for w in &mut tail[..n_watch] {
-                if let Ok(ws) = self.open_watcher(&mut head[0], w, &room, ticket.clone(), mode) {
-                    stats.watchers_joined += 1;
-                    watchers.push(ws);
-                }
-            }
-            if watchers.len() == 2 {
-                watchers.pop().unwrap().abort();
-                stats.silent_drops += 1;
-            }
+            send_bin(
+                &mut members[0].ws,
+                &encode(&PartyClientMsg::AnnounceActivity {
+                    kind: ActivityKind::Game,
+                    room: room.clone(),
+                    replacing: None,
+                }),
+            )?;
+            send_bin(
+                &mut members[0].ws,
+                &encode(&PartyClientMsg::OfferWatch {
+                    room: room.clone(),
+                    ticket,
+                }),
+            )?;
+            recv_party(&mut members[1].ws, IO_TIMEOUT, |m| {
+                matches!(m, PartyServerMsg::State(s) if s.watchable).then_some(())
+            })?;
+            let mut w1 = self.open_watcher(&room, &mut members[1])?;
+            stats.watchers_joined += 1;
+            w1.close();
+            let w_idx = if members.len() > 2 { 2 } else { 1 };
+            let w2 = self.open_watcher(&room, &mut members[w_idx])?;
+            stats.watchers_joined += 1;
+            watchers.push(w2);
         }
 
         match mode {
@@ -503,7 +524,7 @@ impl EveningDriver {
                 let t0 = Instant::now();
                 send_bin(
                     &mut players[active].ws,
-                    &encode(&ClientMsg::TurnInput {
+                    &encode(&ClientMsg::Input {
                         turn: 0,
                         seat: active_seat,
                         frames: Frames::encode(&[TickInput {
@@ -548,7 +569,7 @@ impl EveningDriver {
                     let (tok, ip, name) = (old.token, old.ip, old.name);
                     old.ws.abort();
                     let (back, join_us) =
-                        self.join_player(&room, &ip, &name, Some(tok), Some(1))?;
+                        self.join_player(&room, &ip, &name, Some(tok), Some(0))?;
                     stats.join_us.push(join_us);
                     stats.reloads += 1;
                     players.insert(target, back);
@@ -557,7 +578,7 @@ impl EveningDriver {
                 let t1 = Instant::now();
                 send_bin(
                     &mut players[next].ws,
-                    &encode(&ClientMsg::TurnInput {
+                    &encode(&ClientMsg::Input {
                         turn: 1,
                         seat: next_seat,
                         frames: Frames::encode(&[TickInput {
