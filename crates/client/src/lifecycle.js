@@ -4,7 +4,7 @@
 // - `webglcontextlost` on `#artificers`: shows `data-qa="overlay.shell.context_lost"` with one
 //   reload button (`location.reload()`); CLIP's `artificers.seat.v1` rejoins relay rooms.
 // - `visibilitychange -> visible`:
-//   - If the WebGL context is already lost, auto-reloads at most once per 30 s (`sessionStorage`).
+//   - If the WebGL context is already lost, auto-reloads in safe screens at most once per two minutes (`sessionStorage`).
 //   - Re-requests screen wake lock when active.
 //   - Notifies Rust so relay `net::Session` retries at once with backoff reset.
 // - A visible tab can also regain network access without any change in visibility.
@@ -14,7 +14,11 @@
 //   `window.__artificers_lifecycle` read-only telemetry.
 
 const CTX_RELOAD_KEY = 'artificers.ctx_reload_at.v1';
-const CTX_RELOAD_COOLDOWN_MS = 30_000;
+const CTX_RELOAD_COOLDOWN_MS = 120_000;
+const RESTORE_WINDOW_MS = 10_000;
+let recoverable = false;
+let waitingUntil = 0;
+let reloading = false;
 const QUALITY_KEY = 'artificers.quality.v1';
 
 // Overlay mode pushed by Rust: 0 = menu/idle, 1 = relay room/match (auto-rejoin), 2 = local/P2P match.
@@ -50,24 +54,49 @@ const dbg = {
     'P2P (Advanced): switching apps on mobile can pause the host connection. Use Relay rooms for phone play.',
 };
 
-function canAutoReloadNow() {
+// Decide before the renderer stops. A saved seat alone is insufficient:
+// the player could be editing a book over a relay lobby.
+function safeToReload() {
   try {
-    const raw = window.sessionStorage.getItem(CTX_RELOAD_KEY);
-    if (!raw) return true;
-    const prev = Number(raw);
-    if (!Number.isFinite(prev)) return true;
-    return Date.now() - prev >= CTX_RELOAD_COOLDOWN_MS;
+    if (document.getElementById('artificers-loading')) return false;
+    const {active_screen: screen, open_modals: modals} = window.__artificers_ui.snapshot();
+    if (screen === 'screen.title') return overlayMode === 0 && modals.length === 0;
+    return overlayMode === 1 && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');
   } catch {
-    return true;
+    return false;
   }
 }
 
-function recordAutoReloadNow() {
+// Both the foreground and restored events may fire. Reserve the retry
+// across documents before navigating, including in private browsing.
+function retryAllowed(reserve) {
   try {
-    window.sessionStorage.setItem(CTX_RELOAD_KEY, String(Date.now()));
+    const storage = window.sessionStorage;
+    const now = Date.now();
+    const raw = storage.getItem(CTX_RELOAD_KEY);
+    if (raw !== null) {
+      const previous = Number(raw);
+      if (!Number.isFinite(previous) || now - previous < CTX_RELOAD_COOLDOWN_MS) return false;
+    }
+    if (!reserve) return true;
+    storage.setItem(CTX_RELOAD_KEY, String(now));
+    return storage.getItem(CTX_RELOAD_KEY) === String(now);
   } catch {
-    // Ignore storage quota/privacy mode errors.
+    return false;
   }
+}
+
+function recover() {
+  if (!recoverable || reloading || document.visibilityState !== 'visible') return;
+  recoverable = false;
+  waitingUntil = 0;
+  if (!retryAllowed(true)) {
+    syncOverlayCopy();
+    return;
+  }
+  dbg.auto_reloads += 1;
+  reloading = true;
+  window.location.reload();
 }
 
 function ensureOverlay() {
@@ -177,6 +206,8 @@ function ensureOverlay() {
     btn.style.background = '#261F15';
   });
   btn.addEventListener('click', () => {
+    if (reloading) return;
+    reloading = true;
     window.location.reload();
   });
 
@@ -214,6 +245,11 @@ function syncOverlayCopy() {
     body.textContent = 'The browser reclaimed the graphics context. Reload to continue.';
     warn.style.display = 'none';
     btn.textContent = 'Reload';
+  }
+  if (waitingUntil > Date.now()) {
+    body.textContent = overlayMode === 1
+      ? 'Restoring the picture… You’ll rejoin automatically.'
+      : 'Restoring the picture…';
   }
 }
 
@@ -576,7 +612,16 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
   const canvas = document.getElementById('artificers');
   const handleLost = (ev) => {
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+    if (contextLost) return;
     contextLost = true;
+    recoverable = safeToReload() && retryAllowed(false);
+    if (recoverable) {
+      waitingUntil = Date.now() + RESTORE_WINDOW_MS;
+      setTimeout(() => {
+        waitingUntil = 0;
+        if (!reloading) syncOverlayCopy();
+      }, RESTORE_WINDOW_MS);
+    }
     contextLostCount += 1;
     dbg.context_lost = true;
     dbg.context_lost_count = contextLostCount;
@@ -587,11 +632,11 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
       // Ignore if wasm cannot run after context loss.
     }
   };
-  if (canvas) {
-    canvas.addEventListener('webglcontextlost', handleLost, false);
-  } else {
-    window.addEventListener('webglcontextlost', handleLost, true);
-  }
+  const target = canvas || window;
+  target.addEventListener('webglcontextlost', handleLost, !canvas);
+  target.addEventListener('webglcontextrestored', () => {
+    if (waitingUntil > Date.now()) recover();
+  }, !canvas);
 
   // A network switch can finish while Live Trial's placement clock is
   // running. Wake the existing relay retry, without reloading the page or
@@ -608,12 +653,8 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (contextLost) {
-      if (canAutoReloadNow()) {
-        recordAutoReloadNow();
-        dbg.auto_reloads += 1;
-        window.location.reload();
-        return;
-      }
+      recover();
+      if (reloading) return;
       showContextLostOverlay();
       return;
     }
