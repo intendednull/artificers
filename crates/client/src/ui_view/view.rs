@@ -7841,7 +7841,9 @@ fn widget_styled(
         && n.role != Role::Canvas
     {
         e.insert((QaTag(id.clone()), layer));
-        if actionable && n.enabled {
+        // An unaffordable preview stays disabled. Route the tap to the
+        // model's rejection feedback, the same path as pressing K.
+        if actionable && (n.enabled || *id == ui::ids::BTN_COMBO_USE.id()) {
             e.insert(Hit::Node(id.clone()));
         } else if actionable {
             e.insert(Hit::Blocker);

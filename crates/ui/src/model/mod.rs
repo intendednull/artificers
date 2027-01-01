@@ -693,7 +693,7 @@ impl UiModel {
                 if self.actionable(&id) {
                     self.click(&id)
                 } else {
-                    self.disabled_cast_selection(&id);
+                    self.disabled_button(&id);
                     Vec::new()
                 }
             }
@@ -977,6 +977,16 @@ impl UiModel {
 
     fn visible_node(&self, id: &QaId) -> Option<UiNode> {
         self.view().nodes.get(id).cloned()
+    }
+
+    /// Some disabled controls can explain what the player can do next.
+    /// This never dispatches the disabled action.
+    fn disabled_button(&mut self, id: &QaId) {
+        if *id == ids::BTN_COMBO_USE.id() && self.modals.is_empty() && self.swapping() {
+            self.explain_swap_cost();
+        } else {
+            self.disabled_cast_selection(id);
+        }
     }
 
     fn actionable(&self, id: &QaId) -> bool {
@@ -1529,7 +1539,7 @@ impl UiModel {
             // A tool behind More has no button to click, but its shortcut goes on working.
             Some(id) if self.actionable(&id) || self.folded_tool_works(&id) => self.click(&id),
             Some(id) => {
-                self.disabled_cast_selection(&id);
+                self.disabled_button(&id);
                 Vec::new()
             }
             None => Vec::new(),

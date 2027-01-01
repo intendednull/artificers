@@ -192,6 +192,26 @@ impl UiModel {
         self.forge.trial.as_ref().and_then(Trial::swap).is_some()
     }
 
+    /// Replace the price line in place so the reason stays next to Keep B,
+    /// even if a profile notice is already using the strip below the cavern.
+    pub(in crate::model) fn explain_swap_cost(&mut self) {
+        let Some(t) = self.forge.trial.as_mut() else {
+            return;
+        };
+        let Some(s) = t.swap() else { return };
+        let total = s.choices[s.choice].total;
+        let max = sim::BOOK_MAX_PTS;
+        t.display.rule = if total > max {
+            format!(
+                "Free {} to keep B · {total}/{max}",
+                crate::fmt_pts(total - max)
+            )
+        } else {
+            "Put back, then fix the book.".into()
+        };
+        self.reject_derived(ids::READOUT_COMBO_RULE.id());
+    }
+
     pub(in crate::model) fn cancel_swap(&mut self) {
         self.forge.trial = None;
         self.forge.testbox_readout = None;
@@ -377,8 +397,18 @@ mod tests {
                 .contains("Over by")
         );
         assert!(!m.view().nodes[&BTN_COMBO_USE.id()].enabled);
-        try_action(&mut m, UiAction::Click(BTN_COMBO_USE.id()));
-        try_action(&mut m, UiAction::Key("KeyK".into()));
+        for action in [
+            UiAction::Click(BTN_COMBO_USE.id()),
+            UiAction::Key("KeyK".into()),
+        ] {
+            try_action(&mut m, action);
+            assert_eq!(m.last_rejection(), Some(&READOUT_COMBO_RULE.id()));
+            assert_eq!(
+                m.view().nodes[&READOUT_COMBO_RULE.id()].value.as_deref(),
+                Some("Free 1 pt to keep B · 101/100")
+            );
+            assert!(!m.view().nodes[&BTN_COMBO_USE.id()].enabled);
+        }
         assert!(m.swapping());
         assert_eq!(m.book_on_rail(), &original);
         assert!(m.codex.same(&saved));
