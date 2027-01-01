@@ -555,7 +555,7 @@ fn present(
                 let rect = Rect::new(left, 0., left + WIDTH - offset.abs(), HEIGHT);
                 if sprite.rect != Some(rect) {
                     sprite.rect = Some(rect);
-                    tf.translation.x = offset * 0.5;
+                    tf.translation.x = offset * 0.5 + 2.0;
                 }
             }
             Part::Beyond(offset) => {
