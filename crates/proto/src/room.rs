@@ -552,7 +552,16 @@ impl RoomCore {
     /// unowned, and both the leave grace and any active turn deadline restart from `now`.
     /// Refuses payloads with a different [`HANDOFF_VERSION`] or [`PROTO_VERSION`], or malformed
     /// state. Never panics.
-    pub fn import(mut cfg: RoomConfig, bytes: &[u8], now: u64) -> Result<RoomCore, ImportError> {
+    pub fn import(cfg: RoomConfig, bytes: &[u8], now: u64) -> Result<RoomCore, ImportError> {
+        Self::import_with(cfg, bytes, now, crate::ALCHEMICAL_STORM_OFFERED)
+    }
+
+    fn import_with(
+        mut cfg: RoomConfig,
+        bytes: &[u8],
+        now: u64,
+        storm_offered: bool,
+    ) -> Result<RoomCore, ImportError> {
         if bytes.len() < HANDOFF_HEADER_LEN || bytes[..4] != HANDOFF_MAGIC {
             return Err(ImportError::Malformed);
         }
@@ -711,10 +720,8 @@ impl RoomCore {
         let max_think = cfg.llm_think_max_s.max(crate::MIN_LLM_THINK_S);
         let llm_think_s = body.llm_think_s.clamp(crate::MIN_LLM_THINK_S, max_think);
         if matches!(phase, Phase::Lobby) {
-            body.config.sudden_death.calamity = crate::fallback_calamity(
-                body.config.sudden_death.calamity,
-                crate::ALCHEMICAL_STORM_OFFERED,
-            );
+            body.config.sudden_death.calamity =
+                crate::fallback_calamity(body.config.sudden_death.calamity, storm_offered);
         }
 
         Ok(RoomCore {
@@ -4667,7 +4674,7 @@ mod tests {
     }
 
     #[test]
-    fn set_config_refuses_unoffered_storm_across_room_kinds() {
+    fn every_kind_of_room_takes_the_storm_only_while_it_is_offered() {
         let mut storm = sim::MatchConfig::duel();
         storm.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
 
@@ -4677,13 +4684,12 @@ mod tests {
             let _ = room.handle(0, host, hello_player("Host"), [1; 16]);
             assert_eq!(room.lobby().seats.len(), 1);
             let before = room.lobby().config.clone();
+            // A new room starts with the tide.
+            assert_eq!(before.sudden_death.calamity, Some(sim::Calamity::LavaTide));
 
-            let out = room.handle(
-                10,
-                host,
-                ClientMsg::Lobby(LobbyOp::SetConfig(storm.clone())),
-                [2; 16],
-            );
+            // Switched off.
+            let mut out = Vec::new();
+            assert!(!room.apply_config(host, storm.clone(), false, &mut out));
             assert_eq!(
                 out,
                 vec![Out::Send(
@@ -4696,10 +4702,11 @@ mod tests {
             );
             assert_eq!(room.lobby().config, before);
 
-            // Turning the switch on accepts the same config.
-            let mut on_out = Vec::new();
-            assert!(room.apply_config(host, storm.clone(), true, &mut on_out));
-            assert!(on_out.is_empty());
+            // Switched on, as the game ships.
+            let set = ClientMsg::Lobby(LobbyOp::SetConfig(storm.clone()));
+            let out = room.handle(10, host, set, [2; 16]);
+            let refused = |o: &Out| matches!(o, Out::Send(_, ServerMsg::Error { .. }));
+            assert!(!out.iter().any(refused), "{kind:?}: {out:?}");
             assert_eq!(
                 room.lobby().config.sudden_death.calamity,
                 Some(sim::Calamity::AlchemicalStorm)
@@ -4708,7 +4715,7 @@ mod tests {
     }
 
     #[test]
-    fn imported_lobby_with_unoffered_storm_falls_back_to_lava_tide() {
+    fn a_moved_lobby_keeps_the_storm_unless_it_is_switched_off() {
         let cfg = RoomConfig::new(RoomCode("Q51TST".into()), RoomKind::Relay);
         let mut room = RoomCore::new(cfg.clone());
         let _ = room.handle(0, ConnId(1), hello_player("Host"), [1; 16]);
@@ -4716,10 +4723,10 @@ mod tests {
         room.config.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
 
         let bytes = room.export(100);
-        let imported = RoomCore::import(cfg, &bytes, 200).unwrap();
-        assert_eq!(
-            imported.lobby().config.sudden_death.calamity,
-            Some(sim::Calamity::LavaTide)
-        );
+        let finale = |room: RoomCore| room.lobby().config.sudden_death.calamity;
+        let kept = RoomCore::import(cfg.clone(), &bytes, 200).unwrap();
+        assert_eq!(finale(kept), Some(sim::Calamity::AlchemicalStorm));
+        let off = RoomCore::import_with(cfg, &bytes, 200, false).unwrap();
+        assert_eq!(finale(off), Some(sim::Calamity::LavaTide));
     }
 }

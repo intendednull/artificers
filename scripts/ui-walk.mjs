@@ -237,7 +237,8 @@ const stallProxy = opt.stall
   ? await (await import('./delay-proxy.mjs')).startDelayProxy({port: Number(new URL(RELAY).port || 80), ms: 20}) : null;
 const baseUrl = relay ? `${delay ? `http://127.0.0.1:${delay.port}` : RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
 // Bots bring a random starter book to a match; a walk meets the same rival every time.
-const query = [mobile && 'layout=compact_touch', !opt.query?.includes('bot_books=') && 'bot_books=fixed', opt.query].filter(Boolean).join('&');
+// The game hides the button that hosts a room without a server; the walk of such a room asks for it.
+const query = [mobile && 'layout=compact_touch', p2p && 'p2p_host=1', !opt.query?.includes('bot_books=') && 'bot_books=fixed', opt.query].filter(Boolean).join('&');
 const pageUrl = query ? `${baseUrl}?${query}` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);

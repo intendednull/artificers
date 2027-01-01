@@ -331,7 +331,9 @@ pub struct UiModel {
     pub can_reload: bool,
     /// `Create Room` offers a room without a server. The messages that recommend one ask here too, so none of them
     /// points to a button that isn't there.
-    offers_p2p_host: bool,
+    pub(crate) offers_p2p_host: bool,
+    /// Whether hosts can choose the Alchemical Storm ([`proto::ALCHEMICAL_STORM_OFFERED`]).
+    storm_offered: bool,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
     errs: BTreeMap<QaId, String>,
@@ -376,6 +378,10 @@ pub struct UiModel {
     /// Cached static spellbook HUD tooltips (keyed by `(Spellbook, live)`).
     hud_tooltip_cache: RefCell<Option<hud::HudBookTooltips>>,
 }
+
+/// Whether `Create Room` offers a room without a server. `true` brings the button back, and with it every message that
+/// recommends it. Joining such a room with a link or a code works either way.
+pub const P2P_HOST_OFFERED: bool = false;
 
 /// What a player reads wherever the server speaks another version than this page.
 pub(crate) const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
@@ -426,7 +432,8 @@ impl UiModel {
             outdated: false,
             rooms_refused: false,
             can_reload: cfg!(target_arch = "wasm32"),
-            offers_p2p_host: true,
+            offers_p2p_host: P2P_HOST_OFFERED,
+            storm_offered: proto::ALCHEMICAL_STORM_OFFERED,
             pending: None,
             errs: BTreeMap::new(),
             last_rejection: None,
@@ -2287,6 +2294,12 @@ impl UiModel {
             settled: self.pending.is_none() && self.toasts.is_empty(),
             layout: self.layout,
         }
+    }
+
+    /// Shows or hides the way to host a room without a server. Tests and walks show it ([`P2P_HOST_OFFERED`]).
+    pub fn offer_p2p_host(&mut self, offered: bool) {
+        self.offers_p2p_host = offered;
+        self.bump_view();
     }
 
     /// Sets the layout (host-side: the client's detection or a test override). Legal at any time;

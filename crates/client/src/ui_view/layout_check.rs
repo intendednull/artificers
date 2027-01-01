@@ -964,6 +964,80 @@ fn errors_stand_whole_inside_their_window() {
     }
 }
 
+/// Hosting without a server is hidden: its button, the warning that came with it on phones and the advice to use it. The
+/// window closes up behind them, and everything left is in reach.
+#[test]
+fn create_room_closes_up_where_the_p2p_button_stood() {
+    use bevy::ui::UiGlobalTransform;
+    for (size, side, layout) in [
+        (Vec2::new(568., 320.), 0., LayoutMode::CompactTouch),
+        (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(932., 430.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+        (Vec2::new(1920., 1080.), 0., LayoutMode::Desktop),
+    ] {
+        let phone_size = layout == LayoutMode::CompactTouch;
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            bottom: if phone_size { 16. } else { 0. },
+            ..default()
+        };
+        for failed in [false, true] {
+            let at = format!("{size} cut {side} failed {failed}");
+            let mut c = core::Core::with_mode(Mode::Stub);
+            c.shell.model.offer_p2p_host(ui::model::P2P_HOST_OFFERED);
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            c.safe_area = safe;
+            for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_TITLE_CREATE_ROOM] {
+                c.shell.act(UiAction::Click(id.id()));
+            }
+            if failed {
+                c.shell.act(UiAction::CreateFailed);
+            }
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            let mut texts = app.world_mut().query::<&Text>();
+            for text in texts.iter(app.world()) {
+                assert!(!text.0.contains("P2P"), "{at}: {text:?}");
+            }
+            let mut tags = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
+            let named: BTreeMap<QaId, Rect> = (tags.iter(app.world()))
+                .map(|(tag, node, at)| {
+                    (
+                        tag.0.clone(),
+                        Rect::from_center_size(at.translation, node.size()),
+                    )
+                })
+                .collect();
+            let frame = named[&ids::MODAL_LOBBY_CREATE.id()];
+            let mut buttons = vec![ids::BTN_CREATE_CONFIRM, ids::BTN_CREATE_CANCEL];
+            if failed {
+                buttons.push(ids::BTN_CREATE_RETRY);
+            }
+            for id in buttons {
+                let b = named[&id.id()];
+                assert!(
+                    frame.contains(b.min) && frame.contains(b.max),
+                    "{at}: {id:?} {b:?} outside {frame:?}"
+                );
+                assert!(!phone_size || b.height() >= 44., "{at}: {id:?} {b:?}");
+            }
+            // The line about the mode is the last of the fields, with the buttons right below.
+            let line = named[&ids::READOUT_CREATE_MODE.id()];
+            let gap = named[&ids::BTN_CREATE_CONFIRM.id()].min.y - line.max.y;
+            println!("{at}: window {frame:?}, gap {gap}");
+            assert!(failed || gap <= 40., "{at}: a gap of {gap}");
+        }
+    }
+}
+
 #[test]
 fn lab_station_taps_go_to_the_nearer_picture_at_the_cutout() {
     use ui::shell::Storage;
@@ -1415,7 +1489,7 @@ fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
     assert!(whole, "{line:?} wraps, {:?}", info.size);
 }
 
-/// The top bar broke "Crown Hunt", "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's
+/// The top bar broke the second Live mode's longer first name, "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's
 /// "Live Trial · 5 s behind" as well.
 #[test]
 fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
@@ -1544,6 +1618,69 @@ fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
             );
         }
     }
+}
+
+/// Play Style and the map share a row of the lobby's narrow column. With the longest map names beside them the map's box
+/// stood 6 px past the column at 640x360 with cutouts.
+#[test]
+fn the_lobbys_map_box_ends_with_its_column() {
+    let maps = (core::Core::with_mode(Mode::Real).shell.model).options(&ids::SELECT_LOBBY_MAP.id());
+    assert!(maps.len() > 1);
+    let mut wrong = Vec::new();
+    for (size, side) in [
+        (Vec2::new(568., 320.), 0.),
+        (Vec2::new(640., 360.), 44.),
+        (Vec2::new(640., 360.), 59.),
+        (Vec2::new(667., 375.), 44.),
+    ] {
+        let safe = SafeAreaInsets {
+            top: 0.,
+            right: side,
+            bottom: 16.,
+            left: side,
+        };
+        for w in &ui::model::live_mode::WORDS {
+            for (map, (map_name, _)) in maps.iter().enumerate() {
+                let mut c = core::Core::with_mode(Mode::Real);
+                crate::play::tests::quick_duel(&mut c, map);
+                c.manual_clock = true;
+                c.layout_override = Some(LayoutMode::CompactTouch);
+                c.safe_area = safe;
+                let m = &mut c.shell.model;
+                let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+                lobby.started = false;
+                w.mode.set(&mut lobby.config);
+                m.update(UiAction::RoomJoined {
+                    lobby,
+                    seat: Some(sim::SeatId(0)),
+                });
+                core::with(|core| *core = c);
+                let mut app = phone(size, safe);
+                for _ in 0..4 {
+                    app.update();
+                }
+                // Any news from the room writes the map's name in full for a moment.
+                for rtt_ms in [71, 28] {
+                    core::with(|c| {
+                        let net = TransportState::Relay { rtt_ms };
+                        c.shell.model.update(UiAction::Transport(net));
+                    });
+                    app.update();
+                    app.update();
+                    let (column, map) = core::with(|c| {
+                        let at = |id: ids::FixedId| c.bounds[&id.id()];
+                        (at(ids::BTN_LOBBY_TOGGLE_RULES), at(ids::SELECT_LOBBY_MAP))
+                    });
+                    let past = map.x + map.w - (column.x + column.w);
+                    if past > 1 {
+                        wrong.push(format!("{size} cut {side} {} {map_name}: {past}", w.name));
+                    }
+                }
+            }
+        }
+    }
+    wrong.dedup();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Both ways to play a Live Trial stand in the lists with a line about each, whole and within

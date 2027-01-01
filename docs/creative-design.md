@@ -109,7 +109,7 @@ flowchart LR
 - **Pick-Anywhere Respawn (`Act::Respawn { x, y }`):**
   - *Turn-Based:* When turn rotation reaches a down Artificer, the turn opens with `TurnPhase::Respawn` (`10 s` timer), then flows straight into `TurnIntro` and a full normal turn — letting the player pick with current battlefield info and act immediately so respawns cannot be camped.
   - *Live Trial:* `2 s` (`120` ticks) knockout spectacle → `8 s` (`480` ticks) pick window → `2 s` (`120` ticks) invulnerability halo (ended early by casting any spell or Swift).
-  - *A second way to play a Live Trial (`sim::LiveRules::Leader`), chosen by the host; the standard one stays the default.* Everybody has `3` lives. With three or more seats at the start, whoever is ahead wears a crown: they have the most lives, a rival has fewer, and at most half of the players still in are that far ahead. A rival with fewer lives who knocks out a crowned player takes one of theirs. The leader loses one life, as in any knockout. The credit goes to the last rival who hurt them within `5 s` (`300` ticks), whatever finished them off. Nobody gets more lives than they started with, and nobody comes back from elimination. Two players simply have three lives. ([Measurements](playtest/live-leader.md))
+  - *Usurp, the second way to play a Live Trial (`sim::LiveRules::Leader`), chosen by the host; the standard one stays the default.* Everybody has `3` lives. With three or more seats at the start, whoever is ahead wears a crown: they have the most lives, a rival has fewer, and at most half of the players still in are that far ahead. A rival with fewer lives who knocks out a crowned player takes one of theirs. The leader loses one life, as in any knockout. The credit goes to the last rival who hurt them within `5 s` (`300` ticks), whatever finished them off. Nobody gets more lives than they started with, and nobody comes back from elimination. Two players simply have three lives. ([Measurements](playtest/live-leader.md))
   - *Simultaneous:* Down Artificers include `Act::Respawn` in their plan; at tick `0` of `Execute`, all respawns resolve in rotating seat order via `respawn_snap`, separating colliding secret picks cleanly.
 - **Deterministic Placement & Snap Rules:**
   - Valid points stay inside arena margins (`x ∈ 12..w−12`, `y ∈ 16..h−20`), at least `24 px` above the Lava Tide, with a `12×18` clearance box free of `Solid` and contact-damage hazard cells (harmless liquids/gases and **mid-air drops** with full Hover are legal; placement never carves terrain).
@@ -140,19 +140,19 @@ Storm turns Unlimited into 30 seconds. For a custom start on round one the first
 the warning and rain starts on round two.
 
 Live Trial gives three seconds of warning after 60, 75 or 80 seconds on Small, Medium or Large.
-Crown Hunt uses 65, 90 or 90 seconds. Each band lasts seven seconds. Lightning and meteor
+Usurp uses 65, 90 or 90 seconds. Each band lasts seven seconds. Lightning and meteor
 lanes are marked for 1.5 seconds. Solid shelves catch them. A continuous cave ceiling lets
 weather start just beneath it.
 
 After two cycles the highest standing Artificer takes a third of maximum health rounded up
 and a meteor blast, even through a roof or spawn shield. Equal heights use a seeded order.
-This happens once per turn or every second in Live. Crown Hunt continues to credit a recent
+This happens once per turn or every second in Live. Usurp continues to credit a recent
 rival and transfer a leader’s life under the same rule as the tide.
 
 The cast log totals hits by the Storm across both passes, with separate lines for acid,
 oil and lightning, embers and the final barrage. A replay shows only damage and knockouts
 through the current tick. Awards stay with players. A Storm knockout can have its own line
-when the summary has no Crown Hunt finish to explain.
+when the summary has no Usurp finish to explain.
 Materials created by a reaction, later status effects and falls use the usual attribution.
 A spell can still earn a knockout in Live when the weather finishes the target.
 

@@ -69,7 +69,7 @@ joins and have the host concede at 56 seconds. Wait past the first minute, then 
 Replay. Try a slow viewer too. The repeatable browser walk is `scripts/first-player/ending.py`
 on the separate `wip/watcher-film` branch.
 
-**Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
+**Six-seat Usurp.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.
 

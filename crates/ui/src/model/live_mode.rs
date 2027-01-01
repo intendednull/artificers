@@ -26,8 +26,7 @@ pub const WORDS: [Words; 2] = [
     },
     Words {
         mode: LiveMode::Crown,
-        // A placeholder until the name is chosen. This is the only place to change it.
-        name: "Crown Hunt",
+        name: "Usurp",
         line: "3 lives. From 3 players on, knock out the leader to take one.",
     },
 ];

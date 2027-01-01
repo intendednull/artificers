@@ -3335,7 +3335,7 @@ impl Net {
             });
         let score = &ls.sim().score;
         let highlight = Some(highlight(&rows, &cast_log));
-        // Keep Crown Hunt's explanation if it has one.
+        // Keep Usurp's explanation if it has one.
         let why = why.or_else(|| {
             (score.storm_kos > 0).then(|| {
                 format!(
@@ -3690,12 +3690,10 @@ fn agent_bot_kind(k: BotKind) -> Option<agent::BotKind> {
 }
 
 /// A finished lobby as the rematch screen shows it: not started, humans unready.
-fn rematch_lobby(mut l: LobbyState) -> LobbyState {
+fn rematch_lobby(mut l: LobbyState, storm_offered: bool) -> LobbyState {
     l.started = false;
-    l.config.sudden_death.calamity = proto::fallback_calamity(
-        l.config.sudden_death.calamity,
-        proto::ALCHEMICAL_STORM_OFFERED,
-    );
+    l.config.sudden_death.calamity =
+        proto::fallback_calamity(l.config.sudden_death.calamity, storm_offered);
     for s in l.seats.iter_mut().filter(|s| s.kind == SeatKind::Human) {
         s.ready = false;
     }
@@ -3946,7 +3944,7 @@ impl ClientRooms {
         {
             return None;
         }
-        let l = rematch_lobby(self.lobby.clone()?);
+        let l = rematch_lobby(self.lobby.clone()?, proto::ALCHEMICAL_STORM_OFFERED);
         self.rematch = Some((self.name.clone(), l.clone()));
         self.lobby = Some(l.clone());
         Some(l)
@@ -5235,7 +5233,8 @@ impl SimService for ClientSim {
                 if !n.is_remote()
                     && let Some(l) = n.lobby_for_model(None)
                 {
-                    out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
+                    let next = rematch_lobby(l, proto::ALCHEMICAL_STORM_OFFERED);
+                    out.push(UiAction::LobbyChanged(Box::new(next)));
                 }
                 if n.is_live_match() && n.local_human_seat().is_some() {
                     crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
@@ -6552,6 +6551,16 @@ pub(crate) mod tests {
         bots: &[BotKind],
         book: Option<sim::Spellbook>,
     ) -> (RoomHost<Loopback>, Net, Net) {
+        live_trial_room_set(code, bots, book, |cfg| cfg.hp = hp.unwrap_or(cfg.hp))
+    }
+
+    /// The same by rules that the host changes in the lobby.
+    fn live_trial_room_set(
+        code: &str,
+        bots: &[BotKind],
+        book: Option<sim::Spellbook>,
+        change: impl FnOnce(&mut sim::MatchConfig),
+    ) -> (RoomHost<Loopback>, Net, Net) {
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
             same_every_run(code),
@@ -6563,9 +6572,7 @@ pub(crate) mod tests {
         host.session.set_level(blob).unwrap();
         let mut cfg = host.session.lobby().unwrap().config.clone();
         cfg.mode = MatchMode::Live;
-        if let Some(hp) = hp {
-            cfg.hp = hp;
-        }
+        change(&mut cfg);
         host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
         for bot in bots {
             host.session.lobby_op(LobbyOp::AddBot(*bot)).unwrap();
@@ -15803,8 +15810,42 @@ pub(crate) mod tests {
         same_live_hashes(&peers, 3);
     }
 
+    /// Every page builds its match from the start that the room sends, and from nothing its lobby says. So a desktop
+    /// game of version 0.47.0, which knows the storm but doesn't offer it, plays the host's storm tick for tick.
+    /// (What its lobby shows: `a_guest_without_the_storm_shows_the_tide_and_leaves_the_rules_alone`.)
     #[test]
-    fn rematch_lobby_falls_back_from_unoffered_storm() {
+    fn a_hosts_storm_reaches_every_page_of_a_room_and_their_hashes_agree() {
+        let storm = Some(sim::Calamity::AlchemicalStorm);
+        let (mut room, mut host, mut guest) = live_trial_room_set("STORM1", &[], None, |cfg| {
+            cfg.sudden_death.calamity = storm;
+        });
+        for page in [&host, &guest] {
+            let init = page.init.borrow();
+            assert_eq!(init.as_ref().unwrap().config.sudden_death.calamity, storm);
+            assert_eq!(page.m.as_ref().unwrap().calamity, storm);
+        }
+        let mut humans = [HumanFrame::default(), HumanFrame::default()];
+        let mut now = wall_ms();
+        let age = |page: &Net| page.sim().unwrap().storm_ticks();
+        // The first rain falls after a minute. Ten seconds reach into the oil and the lightning.
+        for _ in 0..90 * 60 {
+            now += 16;
+            room.pump(now);
+            host.step(16, &mut humans[0]);
+            guest.step(16, &mut humans[1]);
+            if [&host, &guest].iter().all(|p| age(p) >= Some(600)) {
+                break;
+            }
+        }
+        assert!(age(&host) >= Some(600) && age(&guest) >= Some(600));
+        for page in [&host, &guest] {
+            assert!(page.session.lockstep().unwrap().desync().is_none());
+        }
+        same_live_hashes(&[host, guest], 30);
+    }
+
+    #[test]
+    fn a_rematch_keeps_the_finale_unless_the_storm_is_switched_off() {
         let mut lobby = LobbyState {
             room: RoomCode("LOCAL".into()),
             seats: Vec::new(),
@@ -15814,12 +15855,18 @@ pub(crate) mod tests {
             started: true,
             llm_think_s: proto::DEFAULT_LLM_THINK_S,
         };
-        lobby.config.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
-        let next = rematch_lobby(lobby);
-        assert!(!next.started);
-        assert_eq!(
-            next.config.sudden_death.calamity,
-            Some(sim::Calamity::LavaTide)
-        );
+        let lava = Some(sim::Calamity::LavaTide);
+        let storm = Some(sim::Calamity::AlchemicalStorm);
+        for (chosen, offered, next) in [
+            (storm, true, storm),
+            (storm, false, lava),
+            (lava, true, lava),
+            (None, true, None),
+        ] {
+            lobby.config.sudden_death.calamity = chosen;
+            let lobby = rematch_lobby(lobby.clone(), offered);
+            assert!(!lobby.started);
+            assert_eq!(lobby.config.sudden_death.calamity, next);
+        }
     }
 }

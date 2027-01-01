@@ -9,6 +9,17 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**v0.48.0 · SIM 47 · room protocol 12** (built, not released; the simulation and the protocol are those of v0.47.0):
+
+- **Hosts can choose a second finale, the Alchemical Storm,** under Match Rules → Sudden Death, in turns and in both Live modes. Rising Lava Tide stays the default in every new room and one-tap fight; a rematch keeps what its host chose. `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` takes it out again. See [the weather rules](creative-design.md#alchemical-storm).
+  A desktop game of v0.47.0 can join and plays the host's storm tick for tick, because every page builds its match from the start that the room sends. Only its lobby says Rising Lava Tide. If that player runs the lobby and changes a rule there, the room goes back to the tide, for everybody.
+- **Crown Hunt is now called Usurp.** The rules are the same. Older entries below keep the old name.
+- **The lobby's map box ends with its column on phones.** With cutouts at 640x360 it stood up to 20 px past it, beside either Live mode.
+- **Create Room no longer offers "Host Serverless P2P",** nor the advice to use it or its warning on phones. Joining such a room with a link or a code still works. `P2P_HOST_OFFERED` in `crates/ui/src/model/mod.rs` brings it back; `?p2p_host=1` shows it for the walk `--p2p`.
+- **Try swap at the Runic Anvil.** See your spell and the same spell with one rune exchanged side by side, and fire either at the dummy. Keep it or put it back; only Save stores it. The book's points stand there before you decide.
+- **A page that loses its picture comes back by itself,** once, where nothing can be lost by it: in the Lab, and in your own seat of an online room. Everywhere else the Reload button stays. Phones start with the drawing surfaces of their real size, 46 instead of 93 MiB in the emulated iPhone.
+- **Played in Firefox and in Safari on a Mac for the first time:** Quick Duel and Live Trial to a result, the preview, saving a book, sound and a room with two pages. `other-browsers.yml` repeats it by hand. Open: pictures from Safari, and an iPhone simulator that loses its picture after about 20 s to a minute for a reason we don't know. Only a real iPhone can tell whether players see that.
+
 **The first browser update on top of v0.47.0** (2027-01-01, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Less work per picture in a match.** Cooldowns, the selected spell and status badges change in place; the page no longer rebuilds the whole display for them. With six players on an emulated slow phone, a typical frame (the median) took 8.9% less time and the slow ones (99th percentile) 11.2% less.
@@ -917,7 +928,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Crown Hunt replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
+- **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Usurp replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the
   trial ends learns only who won, which would take a protocol change. An old replay that opens as a summary has no such line. A falling piece
   belongs to nobody, so the line then only says who fell last. No line if the last rival left the room.
@@ -926,8 +937,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
 - **Wood put in place of a cut rope looks like rope to somebody who joins later** (2026-12-28). The page draws what holds a hanging piece as hemp, and it knows about a cut only if it saw it. A page that joins, reloads or jumps ahead in a replay sees wood where the map has rope and draws hemp, though cutting it may bring nothing down. The simulation knows which support cells are left after a fall (`ropes` in `sim/rig.rs`), but shows them to nobody.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
-- **The lobby's map box can stand 6 px past its frame at 640x360 with cutouts** (2026-12-28), when "The Drowned Apothecary" is written out beside a long name for the second Live mode.
-  Everything stays readable. Look again once that mode has its final name, and fix it only if it still sticks out.
 - **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
   1.1 s on the Foundry and Cinder Rail, 0.05 s on Gallows Bridges. If somebody wants it: empty the three gas textures and warm up again while a match with another size loads (`gas_render.rs`). Drawing the empty mist with its switch on (`51f43a34`) doesn't help and wasn't merged. Not tested: phones, other cards, the desktop client.
 - **What else may stop a page the first time it is drawn** (2026-12-27, from reading, not measured). The mist overlay's warm-up counts frames without asking whether its pipeline exists or the page is visible. Two parts of the world shader first run during play:
@@ -1032,7 +1041,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   quarter of them before the new bots. Nobody shoots in the first four seconds: somebody who stands still loses the first life after 10 to
   13 s (median), 6 to 9 s without that pause.
 - **Measure standing still in Live Trials again.** In SIM 43 an idle player won 44–57% of three-seat trials and 62–67% of six-seat trials.
-  A visible page now picks a place after five seconds. Compare that with a hidden page and a bot, and separate ordinary trials from Crown Hunt.
+  A visible page now picks a place after five seconds. Compare that with a hidden page and a bot, and separate ordinary trials from Usurp.
 - **Live bot Brush screen, tried and dropped.** Four of five starter books carry Brush. In 900 three-Tactical matches, only 78 wall opportunities arose in 71 matches (one per 35 seats), all Stone. A 72-tick shot leaves less than a second after shared recovery, so most books rarely qualify. From each opportunity, replaying both choices with all bots reacting gave +0.15 HP taken over three seconds with the wall (approximate 95% interval −4.59 to +4.89, clustered by match). No clear benefit. See experiment `f26b46a9` and paired probe `64caf8e7` (run 52078779642). A later attempt to wait behind cover was stopped before evaluation. No bridge was tried.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
@@ -1055,12 +1064,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   - Own-movement prediction draws the player's body ahead of the room, but two things beside it still use the
     confirmed body and trail it by up to 6 px: the Carry line from a spell to its caster
     (`BodyAdornments::carry_from`, `spell_fx.rs`) and sticky spells attached to the player. Shift both in the client only.
-  - Consider a Lives control in the lobby. Ordinary Live Trials start with four lives and Crown Hunt with three.
+  - Consider a Lives control in the lobby. Ordinary Live Trials start with four lives and Usurp with three.
   - The Live Trial builder owns scripted Android Chrome and network conditions. The client lead
     owns hardware timing, file pickers, GPU captures and iOS Safari. Track reproductions and
     remaining gaps in the [measurement ledger](playtest/coverage-map.md#measurement-owners).
   - The reactive bot does not paint Brush strokes; it skips Paint deliveries.
-  - Crown Hunt numbers duplicate names. Keep repeated names such as Easy Bot distinct in other results and in the cast log too.
+  - Usurp numbers duplicate names. Keep repeated names such as Easy Bot distinct in other results and in the cast log too.
   - Bot matches run 1–2.5 minutes, shorter than the spec's 2.5–4.5. Judge under rule 12 in playtests
     before tuning.
 

@@ -28,6 +28,16 @@ pub fn new_shell(mode: Mode, relay_up: bool) -> Shell {
     build_shell(mode, relay_up, storage)
 }
 
+thread_local! {
+    static P2P_HOST_ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `?p2p_host=1`: the page offers hosting without a server though the game hides it
+/// ([`ui::model::P2P_HOST_OFFERED`]), for the walk that tests it.
+pub fn offer_p2p_host() {
+    P2P_HOST_ASKED.set(true);
+}
+
 fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
     let cat = match mode {
         Mode::Real => crate::play::real_catalog(),
@@ -54,6 +64,10 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
     };
     s.model
         .set_replay_file_support(mode == Mode::Stub || cfg!(target_arch = "wasm32"));
+    // The scripted services serve tests only.
+    if mode == Mode::Stub || P2P_HOST_ASKED.get() {
+        s.model.offer_p2p_host(true);
+    }
     #[cfg(target_arch = "wasm32")]
     if mode == Mode::Real {
         if let Some(tc) = crate::shell::load_touch_controls() {
@@ -1054,6 +1068,11 @@ mod tests {
                 proto::SeatKind::Bot(proto::BotKind::Easy)
             );
             assert_eq!(room.lobby.config.mode == sim::MatchMode::Live, live);
+            assert_eq!(
+                room.lobby.config.sudden_death.calamity,
+                Some(sim::Calamity::LavaTide),
+                "one tap never brings the optional finale"
+            );
             assert_eq!(c.snapshot().active_screen.as_str(), "screen.match_hud");
         }
     }
