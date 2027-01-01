@@ -78,29 +78,9 @@ fn put(to: SocketAddr, code: &str, body: &[u8]) -> u16 {
     status(s)
 }
 
-/// Two real servers. The receiving one is busy with senders that stopped halfway.
-#[test]
-fn a_room_that_waits_for_the_receiver_exists_somewhere() {
-    let rt = runtime();
-    let rx = start(&rt, "m-new", Siblings::None);
-    let tx = start(
-        &rt,
-        "m-old",
-        Siblings::Static(vec![rx.internal_addr.to_string()]),
-    );
-    assert_eq!(put(tx.internal_addr, "KEEP01", &room("KEEP01", 1, 8)), 200);
-    let mut incomplete = vec![];
-    for i in 0..8 {
-        let mut s = head(
-            rx.internal_addr,
-            &format!("PART{i:02}"),
-            "Content-Length: 8388608\r\n",
-        );
-        s.write_all(&[7; 4096]).unwrap();
-        incomplete.push(s);
-    }
-    std::thread::sleep(Duration::from_millis(200));
-    tx.drain();
+/// Watches the one room move from `tx` to `rx`: never on neither server, on both only within a
+/// handoff round trip, and on `rx` alone in the end.
+fn moves_to(tx: &Relay, rx: &Relay) {
     let begin = Instant::now();
     let mut both_since: Option<Instant> = None;
     let mut max_both = Duration::ZERO;
@@ -153,6 +133,32 @@ fn a_room_that_waits_for_the_receiver_exists_somewhere() {
         (0, 1),
         "room should finish moving to the receiver once space opens"
     );
+}
+
+/// Two real servers. The receiving one is busy with senders that stopped halfway.
+#[test]
+fn a_room_that_waits_for_the_receiver_exists_somewhere() {
+    let rt = runtime();
+    let rx = start(&rt, "m-new", Siblings::None);
+    let tx = start(
+        &rt,
+        "m-old",
+        Siblings::Static(vec![rx.internal_addr.to_string()]),
+    );
+    assert_eq!(put(tx.internal_addr, "KEEP01", &room("KEEP01", 1, 8)), 200);
+    let mut incomplete = vec![];
+    for i in 0..8 {
+        let mut s = head(
+            rx.internal_addr,
+            &format!("PART{i:02}"),
+            "Content-Length: 8388608\r\n",
+        );
+        s.write_all(&[7; 4096]).unwrap();
+        incomplete.push(s);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    tx.drain();
+    moves_to(&tx, &rx);
 }
 
 /// One large room among many that together fill the budget.
@@ -349,18 +355,6 @@ fn busy_sibling_beside_refusing_sibling_retries_without_losing_room() {
     std::thread::sleep(Duration::from_millis(150));
 
     tx.drain();
-    let begin = Instant::now();
-    while begin.elapsed() < Duration::from_secs(15) {
-        assert_eq!(
-            tx.rooms().0 + rx.rooms().0,
-            1,
-            "room must remain on exactly one server"
-        );
-        if rx.rooms().0 == 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!((tx.rooms().0, rx.rooms().0), (0, 1));
+    moves_to(&tx, &rx);
     drop(incomplete);
 }
