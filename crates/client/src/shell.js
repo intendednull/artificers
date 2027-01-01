@@ -17,6 +17,11 @@ let computedLayout = 'desktop';
 let coarseMq = null;
 let safeProbe = null;
 let safeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+const ENV_RECHECK_MS = 250;
+let envCheckSoon = true;
+let lastMeasureMs = -Infinity;
+let lastEnv = null;
+let kbOpen = false;
 
 function effectiveSafeArea() {
   return safeAreaOverride ? { ...safeAreaOverride } : { ...safeArea };
@@ -142,6 +147,7 @@ function openKbBar(target) {
   input.setAttribute('enterkeyhint', 'done');
   if (paste) paste.hidden = !target.code;
   bar.dataset.open = '1';
+  kbOpen = true;
   positionKbBar();
   // Synchronous focus inside the touch gesture so iOS Safari raises the virtual keyboard (§7.4).
   try {
@@ -166,6 +172,7 @@ function closeKbBar(emitBlur) {
     pushEvent({ kind: 'type', id: closingId, text: clean });
   }
   activeInputId = null;
+  kbOpen = false;
   if (bar) delete bar.dataset.open;
   if (input && document.activeElement === input) {
     try { input.blur(); } catch {}
@@ -403,6 +410,7 @@ function wrapBridge() {
           left: clampInset(val.left ?? 0),
         };
       }
+      envCheckSoon = true;
       const next = { ...x, safe_area: effectiveSafeArea() };
       return origCmd(next);
     }
@@ -413,6 +421,7 @@ function wrapBridge() {
       }
       layoutOverride = val;
       computedLayout = detectLayoutNow();
+      envCheckSoon = true;
       if (onLayoutCmd) onLayoutCmd(computedLayout);
       const rest = { ...x };
       delete rest.layout;
@@ -432,6 +441,7 @@ function wrapBridge() {
       } else {
         computedLayout = detectLayoutNow();
       }
+      envCheckSoon = true;
       if (onLayoutCmd) onLayoutCmd(computedLayout);
     }
     return out;
@@ -471,23 +481,28 @@ export function shell_init(globalName, layoutCb) {
   bridgeGlobal = globalName || '__artificers_ui';
   onLayoutCmd = layoutCb;
   layoutOverride = parseQueryLayout();
-  measureSafeArea();
   computedLayout = detectLayoutNow();
+  envCheckSoon = true;
+  lastMeasureMs = -Infinity;
+  lastEnv = null;
 
-  const onEnvChange = () => {
-    measureSafeArea();
+  const markEnvSoon = () => {
     positionKbBar();
+    envCheckSoon = true;
   };
-  window.addEventListener('resize', onEnvChange);
-  window.addEventListener('orientationchange', onEnvChange);
+  window.addEventListener('resize', markEnvSoon);
+  window.addEventListener('orientationchange', markEnvSoon);
+  window.addEventListener('pageshow', markEnvSoon);
+  document.addEventListener('fullscreenchange', markEnvSoon);
+  document.addEventListener('webkitfullscreenchange', markEnvSoon);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', onEnvChange);
+    window.visualViewport.addEventListener('resize', markEnvSoon);
     window.visualViewport.addEventListener('scroll', positionKbBar);
   }
   if (typeof window.matchMedia === 'function') {
     coarseMq = window.matchMedia('(pointer: coarse)');
     if (typeof coarseMq.addEventListener === 'function') {
-      coarseMq.addEventListener('change', onEnvChange);
+      coarseMq.addEventListener('change', markEnvSoon);
     }
   }
 
@@ -522,10 +537,13 @@ export function shell_init(globalName, layoutCb) {
   });
 
   // Release held touch controls and cancel slingshot when tab blurs or hides (§7.1).
+  // Mark env for re-check when the tab returns to visible.
   window.addEventListener('blur', () => pushEvent({ kind: 'window_blur' }));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
       pushEvent({ kind: 'window_blur' });
+    } else {
+      markEnvSoon();
     }
   });
 
@@ -537,16 +555,39 @@ export function shell_try_wrap_bridge() {
   return wrapBridge();
 }
 
+export function shell_env_dirty() {
+  return envCheckSoon || performance.now() - lastMeasureMs >= ENV_RECHECK_MS;
+}
+
 export function shell_env_json() {
+  envCheckSoon = false;
+  lastMeasureMs = performance.now();
   measureSafeArea();
-  const { bar } = kbElements();
-  return JSON.stringify({
+  const sa = effectiveSafeArea();
+  const next = {
     coarse: isCoarsePointer(),
     vw: window.innerWidth || 0,
     vh: window.innerHeight || 0,
     layout_override: layoutOverride,
-    safe_area: effectiveSafeArea(),
-    kb_open: !!(bar && bar.dataset.open === '1'),
+    safe_area: sa,
+  };
+  if (
+    lastEnv !== null &&
+    lastEnv.coarse === next.coarse &&
+    lastEnv.vw === next.vw &&
+    lastEnv.vh === next.vh &&
+    lastEnv.layout_override === next.layout_override &&
+    lastEnv.safe_area.top === sa.top &&
+    lastEnv.safe_area.right === sa.right &&
+    lastEnv.safe_area.bottom === sa.bottom &&
+    lastEnv.safe_area.left === sa.left
+  ) {
+    return '';
+  }
+  lastEnv = next;
+  return JSON.stringify({
+    ...next,
+    kb_open: kbOpen,
   });
 }
 
@@ -571,8 +612,7 @@ export function shell_close_kb_bar() {
 }
 
 export function shell_kb_open() {
-  const { bar } = kbElements();
-  return !!(bar && bar.dataset.open === '1');
+  return kbOpen;
 }
 
 export function shell_drain_events() {

@@ -366,6 +366,10 @@ struct Synced {
     measure_dirty: bool,
     /// Visible portion of a stack of phone notices, in physical pixels.
     notice_clip: Option<Rect>,
+    /// Desktop Runic Anvil notice column selection and last built column.
+    forge_col: notices::ForgeColumn,
+    forge_built: notices::ForgeColumn,
+    forge_sig: Option<notices::ForgeSig>,
     /// Last `(viewport_size_rounded, scale_factor_bits)` processed by `measure()`.
     last_measure_win: (IVec2, u32),
 }
@@ -555,8 +559,7 @@ fn sync(
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<UiRoot>>,
     tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
-    mut texts: Query<(&Bind, &mut Text)>,
-    mut fills: Query<(&Bind, &mut Node), Without<Text>>,
+    mut hud_refresh: view::HudRefresh,
     mut blueprints: Query<&mut ImageNode, With<canvas::BlueprintImage>>,
     scale: Res<UiScale>,
 ) {
@@ -708,11 +711,25 @@ fn sync(
             .as_ref()
             .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &snap));
         let win_size = (window.width(), window.height());
+        let in_desktop_forge = snap.layout == ui::LayoutMode::Desktop
+            && snap.active_screen.as_str() == "screen.spellcraft"
+            && snap.open_modals.is_empty()
+            && !snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
+        let synced_ref = &mut *synced;
+        let forge_col = notices::sync_forge_column(
+            &mut synced_ref.forge_col,
+            &mut synced_ref.forge_sig,
+            in_desktop_forge,
+            &snap,
+            win_size,
+            scale.0,
+        );
         // Gate `view::structure_key` (~4 KB String alloc) behind `Arc::ptr_eq` + cheap field checks.
         if snap_same
             && !new_image
             && !roots.is_empty()
             && !synced.key.is_empty()
+            && synced.forge_built == forge_col
             && synced.key_inputs.as_ref().is_some_and(|ki| {
                 ki.matches(
                     &snap,
@@ -744,16 +761,24 @@ fn sync(
             }
             if synced.testbox != testbox_key {
                 view::refresh(
+                    &mut commands,
+                    &theme,
                     &snap,
                     c.focus.as_ref(),
                     hud,
+                    model.dock_cooldowns(),
                     max_hp,
                     retreat_ticks,
-                    &mut texts,
-                    &mut fills,
+                    &mut hud_refresh,
                     testbox_override
                         .as_ref()
                         .map(|(id, label, value)| (id, label.as_str(), Some(value.as_str()))),
+                    || my_turn.then(|| model.hud_cast_stats()).flatten(),
+                    || {
+                        my_turn
+                            .then(|| model.hud_short_cast(view::caption_limit(snap.layout)))
+                            .flatten()
+                    },
                 );
                 synced.testbox = testbox_key;
                 synced.measure_dirty = true;
@@ -796,6 +821,10 @@ fn sync(
                 scale.0
             );
         }
+        if in_desktop_forge {
+            use std::fmt::Write;
+            let _ = write!(key, "|fc:{forge_col:?}");
+        }
         if key == synced.key && !new_image && !roots.is_empty() {
             for mut image in &mut blueprints {
                 if image.rect != canvases.level_region {
@@ -804,16 +833,24 @@ fn sync(
             }
             if !snap_same || synced.testbox != testbox_key {
                 view::refresh(
+                    &mut commands,
+                    &theme,
                     &snap,
                     c.focus.as_ref(),
                     hud,
+                    model.dock_cooldowns(),
                     max_hp,
                     retreat_ticks,
-                    &mut texts,
-                    &mut fills,
+                    &mut hud_refresh,
                     testbox_override
                         .as_ref()
                         .map(|(id, label, value)| (id, label.as_str(), Some(value.as_str()))),
+                    || my_turn.then(|| model.hud_cast_stats()).flatten(),
+                    || {
+                        my_turn
+                            .then(|| model.hud_short_cast(view::caption_limit(snap.layout)))
+                            .flatten()
+                    },
                 );
                 synced.snap = Some(std::sync::Arc::clone(&snap));
                 synced.testbox = testbox_key;
@@ -909,6 +946,7 @@ fn sync(
             party: party_view,
             match_over,
             sudden_death,
+            forge_col,
         };
         let mut snap_owned;
         let snap_view: &ui::UiSnapshot = if let Some((id, label, value)) = &testbox_override {
@@ -932,6 +970,7 @@ fn sync(
         synced.snap = Some(std::sync::Arc::clone(&snap));
         synced.behind = behind;
         synced.testbox = testbox_key;
+        synced.forge_built = forge_col;
         synced.measure_dirty = true;
         if anchored {
             synced
