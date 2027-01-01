@@ -205,6 +205,12 @@ pub struct Rooms {
 }
 
 impl Rooms {
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.clock
+            .now()
+            .saturating_add(self.clock_offset_ms.load(Ordering::Relaxed))
+    }
+
     /// Starts the room thread.
     pub fn start(
         entropy: Entropy,
@@ -664,10 +670,10 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             RoomHost::from_room(room, entropy)
         }
     };
-    let mut empty_since = rooms.clock.now();
+    let mut empty_since = rooms.now_ms();
     let mut drain_state: Option<DrainState> = None;
     loop {
-        let sleep_dur = match host.room().next_wake_ms(rooms.clock.now()) {
+        let sleep_dur = match host.room().next_wake_ms(rooms.now_ms()) {
             Some(ms) => Duration::from_millis(ms.max(1)).min(TICK),
             None => TICK,
         };
@@ -681,7 +687,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                 }
                 Some((ticket,key,reply))=registration.recv()=>{
                     let result=if rooms.draining(){503}else{host.set_watch_key(&ticket,key)};
-                    let now=rooms.clock.now().saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
+                    let now=rooms.now_ms();
                     let reply_value=if result!=200 { (result,None) } else {
                         match host.room().phase() {
                             RoomPhase::Live{open_session:false,..} => (200,host.room().live_watch_age(now)),
@@ -696,10 +702,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                 // Written frames only make space for what waits. A whole pass could write the next
                 // one, and wake itself with it. `due` stays, so they can't hold up a pass either.
                 _ = written.notified() => {
-                    let now = rooms
-                        .clock
-                        .now()
-                        .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
+                    let now = rooms.now_ms();
                     let (file_limit, snapshot_limit) =
                         reserve(&host, &mut files, &mut snapshots);
                     host.deliver_waiting(now, file_limit, snapshot_limit);
@@ -714,10 +717,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         while let Ok(t) = joins.try_recv() {
             host.accept(t);
         }
-        let now = rooms
-            .clock
-            .now()
-            .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
+        let now = rooms.now_ms();
         let turn_before = match host.room().phase() {
             RoomPhase::Playing { turn, .. } => Some(turn),
             RoomPhase::Live { tick, .. } => Some(tick / proto::LIVE_HASH_INTERVAL_TICKS),

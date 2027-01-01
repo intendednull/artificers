@@ -372,6 +372,11 @@ impl IpWindowLimiter {
         }
     }
 
+    fn len(&self) -> usize {
+        let tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+        tables.by_ip.len() + tables.by_v6_56.len()
+    }
+
     fn is_blocked(&self, ip: IpAddr, limit: u32, v6_56_limit: u32, window: Duration) -> bool {
         let key = ip_key(ip);
         let p56 = ip_v6_56_key(ip);
@@ -632,6 +637,12 @@ impl PartyLimiter {
             .concurrent_limits
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Total entries currently held across the rate-limit window maps (bounded by `MAX_RATE_IPS`
+    /// per table).
+    pub fn window_entries(&self) -> usize {
+        self.creates.len() + self.connects.len() + self.auth_failures.len()
     }
 
     pub fn allow_create(&self, ip: IpAddr) -> bool {
@@ -1335,6 +1346,12 @@ impl Parties {
         }
         self.room_owners.register_watch(offer).await
     }
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.clock
+            .now()
+            .saturating_add(self.clock_offset_ms.load(Ordering::Relaxed))
+    }
+
     pub fn start(
         entropy: Entropy,
         clock: Clock,
@@ -1842,7 +1859,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         tokio::sync::oneshot::Receiver<(proto::WatchOffer, crate::rooms::WatchReply)>,
     > = None;
     host.set_unwelcomed_timeout_ms(parties.hello_timeout_ms.load(Ordering::Relaxed));
-    let started_at = parties.clock.now();
+    let started_at = parties.now_ms();
     let mut empty_since = started_at;
     let mut ever_joined = host.party().member_count() > 0;
     let mut drain_fallback = false;
@@ -1877,10 +1894,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         while let Ok(t) = joins.try_recv() {
             let _ = host.accept(t);
         }
-        let now = parties
-            .clock
-            .now()
-            .saturating_add(parties.clock_offset_ms.load(Ordering::Relaxed));
+        let now = parties.now_ms();
         if let Some(rx) = &mut pending {
             match rx.try_recv() {
                 Ok((offer, (status, age))) => {
