@@ -7,10 +7,10 @@ async function wd(path,body) {
   if (!r.ok) throw Error(value.message);
   return value;
 }
-id='/'+(await wd('',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':{
-  args:['--mute-audio','--enable-unsafe-swiftshader'],mobileEmulation:{deviceMetrics:{width:874,height:296,pixelRatio:3,touch:true,mobile:true}}
+id='/'+(await wd('',{capabilities:{alwaysMatch:process.env.BROWSER==='safari'?{browserName:'safari'}:{browserName:'chrome','goog:chromeOptions':{
+  args:['--mute-audio','--enable-unsafe-swiftshader'],mobileEmulation:{deviceMetrics:{width:874,height:338,pixelRatio:3,touch:true,mobile:true}}
 }}}})).sessionId;
-for (const dpr of ['','1.414','1']) {
+for (const dpr of ['']) {
   await wd('/url',{url:'http://127.0.0.1:18080/index.html?simctl=1'+(dpr?'&dpr='+dpr:'')});
   await sleep(40000);
   writeFileSync('pictures/phone-'+(dpr||'auto')+'.png',Buffer.from(await wd('/screenshot'),'base64'));

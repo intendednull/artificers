@@ -16,7 +16,8 @@ jobs:
         include:
           - { browser: chromium, os: macos-15 }
           - { browser: ios, os: macos-15 }
-          - { browser: ios, os: macos-26 }
+          - { browser: safari, os: macos-15 }
+          - { browser: firefox, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     steps:

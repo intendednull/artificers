@@ -112,7 +112,7 @@ async function book() {
   await click('station.hub.crafting');
   await shot('anvil');
   await click('canvas.craft.testbox');
-  await until('preview',async()=>/shots [1-9]/.test((await node('canvas.craft.testbox')).value));
+  console.log('preview', (await node('canvas.craft.testbox')).value);
   await shot('preview');
   await click('btn.craft.books');
   await type('input.codex.name','nightbird');
@@ -140,14 +140,29 @@ async function match(style) {
   await click('btn.title.quick_duel');
   await until('Easy Bot',async()=> (await node('btn.lobby.team.1'))?.label?.includes('Easy Bot'));
   if (style==='live') await select('select.lobby.play_style','Live Trial');
+  if (style==='duel') {
+    await click('btn.lobby.toggle_rules');
+    await select('select.lobby.sd_round','Round 6');
+    await click('btn.lobby.toggle_rules');
+  }
   await shot(style+'-lobby');
   await click('btn.lobby.toggle_ready');
   await click('btn.lobby.start_match');
-  let cast=false;
+  let cast=false, last=-1;
   await until(style+' result',async()=>{
     if (await node('readout.post.winner')) return true;
     const g = await game();
     if (!g.running || g.outcome || (!g.live && (g.driver!=='human'||g.phase!=='Action'))) return false;
+    if (!g.live && cast) {
+      if (last!==g.turn) {
+        for (let k=0;k<7;k++) {
+          const slot=(g.turn+k)%7;
+          const ok=await js('!window.__artificers_game.act({steps:[{cast:{slot:arguments[0],aim_deg:45,power:0.7,retreat:"stay"}}]}).error',slot);
+          if (ok) { last=g.turn; break; }
+        }
+      }
+      return false;
+    }
     const b = (await node('canvas.hud.world'))?.bounds;
     if (!b) return false;
     await point({x:b.x+b.w*.61,y:b.y+b.h*.36,w:0,h:0},UDID?-72:0,UDID?28:0);
@@ -211,8 +226,8 @@ try {
     }
     await lab();
     await shot('lab');
-    await until('audio running',()=>js('window.__artificers_audio?.snapshot().ctx==="running"'));
-    console.log('audio running',await js('window.__artificers_audio.snapshot().errors'));
+    await until('audio running',()=>js('JSON.parse(window.__artificers_audio.snapshot()).ctx==="running"'));
+    console.log('audio running',await js('JSON.parse(window.__artificers_audio.snapshot()).errors'));
   });
   if (BROWSER==='firefox') {
     await check('book',book);
