@@ -1,0 +1,76 @@
+name: Lab parallax browser cross-check and pictures
+on:
+  push:
+    branches:
+      - wip/lab-parallax-pictures
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+jobs:
+  walk:
+    name: Lab parallax browser cross-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v0-rust-release-web-web
+          add-job-id-key: false
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Build web page
+        shell: bash
+        run: nix develop --command trunk build --dist out/dist
+      - name: Run browser Lab parallax cross-check at 1280x720, 844x390, and 800x360 with insets
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$XVFB" :99 -screen 0 1600x1000x24 -nolisten tcp &
+          XPID=$!
+          trap 'kill "$XPID" 2>/dev/null || true' EXIT
+          sleep 1.5
+          export DISPLAY=:99 UI_WALK_MESA=1 LP_NUM_THREADS=4 LIBGL_ALWAYS_SOFTWARE=1 ARTIFICERS_NO_AUDIO=1
+          nix develop --command node scripts/ui-walk.mjs --dist out/dist --lab-parallax --size 1280x720 --shots out/shots
+          nix develop --command node scripts/ui-walk.mjs --dist out/dist --lab-parallax --mobile --size 844x390 --shots out/shots
+          nix develop --command node scripts/ui-walk.mjs --dist out/dist --lab-parallax --mobile --size 800x360 --safe-area 0,44,16,44 --shots out/shots
+      - name: Prove 2px layer shift fails browser walk
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/tf\.translation\.x = offset \* 0\.5;/tf.translation.x = offset * 0.5 + 2.0;/' crates/client/src/hub.rs
+          git diff crates/client/src/hub.rs
+          nix develop --command trunk build --dist out/dist-shifted
+          "$XVFB" :98 -screen 0 1600x1000x24 -nolisten tcp &
+          XPID=$!
+          trap 'kill "$XPID" 2>/dev/null || true' EXIT
+          sleep 1.5
+          export DISPLAY=:98 UI_WALK_MESA=1 LP_NUM_THREADS=4 LIBGL_ALWAYS_SOFTWARE=1 ARTIFICERS_NO_AUDIO=1
+          if nix develop --command node scripts/ui-walk.mjs --dist out/dist-shifted --lab-parallax --mobile --size 800x360 --safe-area 0,44,16,44 --shots out/shots-shifted; then
+            echo "ERROR: browser walk passed despite deliberate 2px sky shift!" >&2
+            exit 1
+          else
+            echo "Confirmed: browser walk failed on deliberate 2px sky shift."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lab-parallax-shots
+          path: |
+            out/shots
+            out/shots-shifted
+          retention-days: 1
