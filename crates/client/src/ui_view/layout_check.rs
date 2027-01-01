@@ -5850,26 +5850,29 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
     use ui::shell::Storage;
 
     let sizes = [
+        Vec2::new(800., 600.),
         Vec2::new(1024., 600.),
         Vec2::new(1280., 720.),
         Vec2::new(1920., 1080.),
         Vec2::new(2560., 1080.),
         Vec2::new(2560., 1440.),
     ];
-    let party_welcome = || {
+    let party_welcome = |count: usize| {
         UiAction::Party(ui::PartyUiEvent::Welcome {
             member_id: proto::MemberId(2),
             state: Box::new(proto::PartyState {
                 code: proto::PartyCode("23456789ABCDE".into()),
                 leader: proto::MemberId(1),
-                members: [proto::Presence::InMatch, proto::Presence::AtStation(1)]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, presence)| proto::PartyMember {
+                members: (0..count)
+                    .map(|i| proto::PartyMember {
                         id: proto::MemberId(i as u16 + 1),
                         name: format!("Friend {i}"),
                         online: true,
-                        presence,
+                        presence: if i == 0 {
+                            proto::Presence::InMatch
+                        } else {
+                            proto::Presence::AtStation(1)
+                        },
                     })
                     .collect(),
                 open: true,
@@ -5885,10 +5888,11 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
 
     let mut errors = BTreeSet::new();
     for size in sizes {
-        for (mode_name, three, with_party) in [
-            ("one", false, false),
-            ("three", true, false),
-            ("three+party", true, true),
+        for (mode_name, three, with_party, full_books) in [
+            ("one", false, false, false),
+            ("three", true, false, false),
+            ("three+party", true, true, false),
+            ("three+party+full_books", true, true, true),
         ] {
             let mut c = core::Core::with_mode(Mode::Real);
             c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
@@ -5896,9 +5900,14 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
             c.layout_override = Some(LayoutMode::Desktop);
             c.shell.model.set_layout(LayoutMode::Desktop);
             if with_party {
-                c.act(party_welcome());
+                c.act(party_welcome(if full_books { 8 } else { 2 }));
             }
             c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            if full_books {
+                for _ in 0..7 {
+                    c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                }
+            }
             if three {
                 c.act(UiAction::LateReturn);
                 c.act(UiAction::ReplayImportFailed(
@@ -5996,6 +6005,23 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
                         "{what}: expected price/budget readouts"
                     );
                     assert!(testbox_checked, "{what}: expected testbox fire area");
+                    if full_books {
+                        let book_count = c
+                            .shell
+                            .snapshot_arc()
+                            .nodes
+                            .keys()
+                            .filter(|k| k.as_str().starts_with("tab.craft.book."))
+                            .count();
+                        assert!(
+                            book_count >= 8,
+                            "{what}: expected full book list, got {book_count}"
+                        );
+                        assert!(
+                            c.bounds.contains_key(&ids::LIST_PARTY_MEMBERS.id()),
+                            "{what}: expected party roster in left column"
+                        );
+                    }
                 });
             };
             check_layout(&what, &mut errors);
@@ -6016,7 +6042,7 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
             }
 
             // Advance real time via c.tick() to exercise scrolling overflow and clean expiry.
-            if three && with_party && size == Vec2::new(1024., 600.) {
+            if three && with_party && !full_books && size == Vec2::new(1024., 600.) {
                 for step in 0..3 {
                     core::with(|c| c.tick(500));
                     app.world_mut()
@@ -6042,4 +6068,344 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
     }
     core::with(|c| *c = core::Core::new());
     assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn phone_live_overflowing_spell_keeps_shortened_text_on_next_frame_status_change() {
+    use super::tooltip::{
+        TooltipRoot, TooltipState, TooltipSummary, setup as setup_tip, update as update_tip,
+    };
+    use bevy::input::touch::{TouchInput, TouchPhase};
+
+    let size = Vec2::new(568., 320.);
+    let safe = SafeAreaInsets::default();
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.manual_clock = true;
+    c.safe_area = safe;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+
+    let huge_spell = {
+        let tables = &c.shell.model.catalog().tables;
+        let m = |name: &str| {
+            let idx = tables
+                .modules
+                .iter()
+                .position(|r| r.id == name)
+                .unwrap_or_else(|| panic!("missing module {name}")) as u8;
+            sim::ModuleRef {
+                module: idx,
+                material: None,
+            }
+        };
+        let mut rail = Vec::new();
+        for _ in 0..6 {
+            rail.extend([
+                m("ball"),
+                m("straight"),
+                m("explosive"),
+                m("trail"),
+                m("size_up"),
+                m("on_impact"),
+            ]);
+        }
+        rail.push(m("gas"));
+        sim::SpellRef(rail)
+    };
+    let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+    ui::model::live_mode::WORDS[0].mode.set(&mut lobby.config);
+    let mut book = c.shell.model.hud_book_ref().clone();
+    book.spells[0] = huge_spell;
+    lobby.seats[0].spellbook = Some(book);
+    c.act(UiAction::RoomJoined {
+        lobby,
+        seat: Some(sim::SeatId(0)),
+    });
+    let set_live_status = |c: &mut core::Core, cd: u8, recovery_ticks: u16| {
+        let mut f = c.shell.model.hud_facts().clone();
+        f.phase = Some(sim::TurnPhase::Sandbox);
+        f.spell_cooldowns[0] = cd;
+        f.live = Some(HudLive {
+            lives: 3,
+            recovery_ticks,
+            ..Default::default()
+        });
+        c.act(UiAction::HudFacts(Box::new(f)));
+    };
+    set_live_status(&mut c, 4, 0);
+    core::with(|slot| *slot = c);
+
+    let mut app = phone(size, safe);
+    app.init_resource::<TooltipState>()
+        .add_systems(Update, update_tip.after(sync));
+    app.world_mut().run_system_cached(setup_tip).unwrap();
+    for _ in 0..3 {
+        app.update();
+    }
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap();
+    let spell_id = ids::BTN_HUD_SPELL.at(0).unwrap();
+    let sb = core::with(|c| c.bounds[&spell_id]);
+
+    app.world_mut().write_message(TouchInput {
+        phase: TouchPhase::Started,
+        position: Vec2::new(
+            sb.x as f32 + sb.w as f32 * 0.5,
+            sb.y as f32 + sb.h as f32 * 0.5,
+        ),
+        window,
+        force: None,
+        id: 1,
+    });
+    for _ in 0..45 {
+        app.update();
+    }
+
+    let read_strip = |world: &mut World| {
+        let (root, vis, strip) = {
+            let (e, cn, xf, vis) = world
+                .query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform, &Visibility), With<TooltipRoot>>()
+                .single(world)
+                .unwrap();
+            (e, *vis, rect_of(cn, xf))
+        };
+        let summary = world
+            .query_filtered::<&Text, With<TooltipSummary>>()
+            .single(world)
+            .expect("summary text exists")
+            .0
+            .clone();
+        let mut texts = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(t) = world.get::<Text>(e) {
+                texts.push(t.0.clone());
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        (vis, strip, summary, texts)
+    };
+
+    let (vis0, strip0, sum0, texts0) = read_strip(app.world_mut());
+    assert_eq!(vis0, Visibility::Visible);
+    assert!(
+        sum0.ends_with("..."),
+        "full spell text must overflow and shorten on 568x320: {sum0:?}"
+    );
+    assert!(
+        strip0.max.y <= sb.y as f32 - 6.0,
+        "initial strip {strip0:?} must stay clear of held spell {sb:?}"
+    );
+    assert!(
+        texts0.iter().any(|t| t == "Ready in 4 seconds"),
+        "{texts0:?}"
+    );
+
+    // Change live status and inspect the VERY NEXT FRAME (1 update, not 5):
+    // must keep the shortened summary and never flash full text over the held spell.
+    for (cd, recovery, expected) in [
+        (3, 0, "Ready in 3 seconds"),
+        (0, 24, "Recovering 0.4s"),
+        (0, 18, "Recovering 0.3s"),
+        (0, 0, "Ready"),
+    ] {
+        core::with(|c| set_live_status(c, cd, recovery));
+        app.update();
+        let (vis, strip, sum, texts) = read_strip(app.world_mut());
+        assert_eq!(vis, Visibility::Visible, "{expected}");
+        assert!(
+            texts.iter().any(|t| t == expected),
+            "{expected}: missing updated status chip on very next frame: {texts:?}"
+        );
+        assert!(
+            sum.ends_with("..."),
+            "{expected}: status change dropped shortened summary on very next frame: {sum:?}"
+        );
+        assert!(
+            strip.max.y <= sb.y as f32 - 6.0,
+            "{expected}: strip {strip:?} flickered over held spell {sb:?} on very next frame"
+        );
+    }
+
+    // Longer status after Ready must still keep shortened text on Frame 1 and stay clear after re-measure.
+    core::with(|c| set_live_status(c, 15, 0));
+    app.update();
+    let (_, strip_f1, sum_f1, texts_f1) = read_strip(app.world_mut());
+    assert!(
+        texts_f1.iter().any(|t| t == "Ready in 15 seconds"),
+        "{texts_f1:?}"
+    );
+    assert!(
+        sum_f1.ends_with("..."),
+        "must keep shortened form on longer status frame 1: {sum_f1:?}"
+    );
+    assert!(
+        strip_f1.max.y <= sb.y as f32 - 6.0,
+        "longer status frame 1 {strip_f1:?} covered held spell {sb:?}"
+    );
+    app.update();
+    let (_, strip_f2, _, _) = read_strip(app.world_mut());
+    assert!(
+        strip_f2.max.y <= sb.y as f32 - 6.0,
+        "longer status after re-measure {strip_f2:?} covered held spell {sb:?}"
+    );
+
+    core::with(|c| *c = core::Core::new());
+}
+
+#[test]
+fn desktop_anvil_three_notices_never_flash_over_header_on_first_frames() {
+    use ui::shell::Storage;
+
+    let size = Vec2::new(2560., 1080.);
+    // Test both mid-session arrival (checks Right probe frame 1 directly) and initial arrival
+    // with full party + full books (checks both Right and Left probe frames before Scroll).
+    for (case_name, with_party_and_books, arrive_after_open, expect_left) in [
+        ("three_notices_after_open", false, true, true),
+        ("three_notices_party_and_books", true, false, false),
+        (
+            "three_notices_party_and_books_after_open",
+            true,
+            true,
+            false,
+        ),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::Desktop);
+        c.shell.model.set_layout(LayoutMode::Desktop);
+        if with_party_and_books {
+            c.act(UiAction::Party(ui::PartyUiEvent::Welcome {
+                member_id: proto::MemberId(2),
+                state: Box::new(proto::PartyState {
+                    code: proto::PartyCode("23456789ABCDE".into()),
+                    leader: proto::MemberId(1),
+                    members: (0..8)
+                        .map(|i| proto::PartyMember {
+                            id: proto::MemberId(i as u16 + 1),
+                            name: format!("Friend {i}"),
+                            online: true,
+                            presence: if i == 0 {
+                                proto::Presence::InMatch
+                            } else {
+                                proto::Presence::AtStation(1)
+                            },
+                        })
+                        .collect(),
+                    open: true,
+                    members_can_launch: true,
+                    lab: None,
+                    practice: None,
+                    game: Some(proto::RoomCode("ABC234".into())),
+                    watchable: true,
+                    live_watch: Some(proto::LiveWatch::All),
+                }),
+            }));
+        }
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        if with_party_and_books {
+            for _ in 0..7 {
+                c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+            }
+        }
+        let fire_notices = |c: &mut core::Core| {
+            c.act(UiAction::LateReturn);
+            c.act(UiAction::ReplayImportFailed(
+                "Not a valid replay code (expected arrp1.… container)".into(),
+            ));
+            c.act(UiAction::Profile(ui::ProfileEvent::Notice(
+                ui::codex::FULL.into(),
+            )));
+        };
+        if !arrive_after_open {
+            fire_notices(&mut c);
+        }
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, SafeAreaInsets::default());
+        if arrive_after_open {
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(fire_notices);
+        }
+        let mut final_visible = 0usize;
+        for frame in 1..=6 {
+            app.update();
+            let header_rects: Vec<(QaId, ui::Rect)> = core::with(|c| {
+                c.bounds
+                    .iter()
+                    .filter(|(id, _)| {
+                        matches!(
+                            id.as_str(),
+                            "btn.craft.cancel"
+                                | "input.craft.book_name"
+                                | "input.craft.spell_name"
+                                | "btn.craft.combos"
+                                | "btn.craft.export"
+                                | "btn.craft.import"
+                                | "btn.party.open"
+                                | "btn.feedback.open"
+                                | "btn.craft.duel"
+                                | "btn.craft.save_back"
+                        )
+                    })
+                    .map(|(id, &r)| (id.clone(), r))
+                    .collect()
+            });
+            let testbox_y = core::with(|c| {
+                c.bounds
+                    .get(&ids::CANVAS_CRAFT_TESTBOX.id())
+                    .map_or(0, |r| r.y)
+            });
+            let world = app.world_mut();
+            let mut q = world.query::<(
+                &QaTag,
+                &ComputedNode,
+                &UiGlobalTransform,
+                &InheritedVisibility,
+            )>();
+            let mut visible_now = 0usize;
+            for (tag, cn, xf, vis) in q.iter(world) {
+                if !tag.0.as_str().starts_with("toast.") || !vis.get() {
+                    continue;
+                }
+                visible_now += 1;
+                let r = rect_of(cn, xf);
+                let qr = to_qa_rect(r);
+                assert!(
+                    qr.y + qr.h > testbox_y + 2,
+                    "{case_name} frame {frame}: visible {} at {qr:?} flashed above testbox y={testbox_y}",
+                    tag.0
+                );
+                for (hid, hr) in &header_rects {
+                    assert!(
+                        !overlap(qr, *hr),
+                        "{case_name} frame {frame}: visible {} at {qr:?} flashed over header {} {hr:?}",
+                        tag.0,
+                        hid
+                    );
+                }
+                if expect_left && frame == 6 {
+                    assert!(
+                        qr.x < 100,
+                        "{case_name} frame 6: expected {} below books in left column, got {qr:?}",
+                        tag.0
+                    );
+                }
+            }
+            final_visible = visible_now;
+        }
+        assert_eq!(
+            final_visible, 3,
+            "{case_name}: all 3 notices must be visible by frame 6"
+        );
+    }
+    core::with(|c| *c = core::Core::new());
 }

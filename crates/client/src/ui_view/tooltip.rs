@@ -108,6 +108,15 @@ struct MobileAnchor {
     edge_inset: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ShortenedKey {
+    id: QaId,
+    title: String,
+    summary: String,
+    keywords: Vec<String>,
+    add: bool,
+}
+
 #[derive(Clone, Debug)]
 struct MobileInspect {
     id: QaId,
@@ -122,8 +131,9 @@ struct MobileInspect {
     refresh_rect: bool,
     /// Post-wrap, post-`mono_ascii` shortened summary when the full strip would leave the screen.
     shortened_summary: Option<String>,
-    /// Raw `(id, tip, add)` for which `shortened_summary` was computed.
-    shortened_for: Option<(QaId, Tooltip, bool)>,
+    /// Raw tooltip identity excluding live status `chips`, so ticking cooldowns/recovery keep
+    /// `shortened_summary` instead of flashing the full text for one frame.
+    shortened_for: Option<ShortenedKey>,
 }
 
 impl MobileInspect {
@@ -570,7 +580,13 @@ pub fn update(
         }
         active.env = Some(env_now);
 
-        let raw_key = (id.clone(), tip.clone(), add);
+        let raw_key = ShortenedKey {
+            id: id.clone(),
+            title: tip.title.clone(),
+            summary: tip.summary.clone(),
+            keywords: tip.keywords.clone(),
+            add,
+        };
         if active.shortened_for.as_ref() != Some(&raw_key) {
             active.shortened_summary = None;
             active.shortened_for = Some(raw_key);
