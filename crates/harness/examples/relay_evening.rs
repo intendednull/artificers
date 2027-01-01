@@ -1376,11 +1376,13 @@ fn run() -> Result<(), String> {
             pct(&stats.input_us, 0.50),
             pct(&stats.input_us, 0.99),
         );
-        // Record post-warmup points (wave >= 1) for slope calculation.
-        rss_pts.push((total_rooms as f64, p.vm_rss_kib as f64));
-        data_pts.push((total_rooms as f64, p.vm_data_kib as f64));
-        sock_pts.push((total_rooms as f64, p.open_sockets as f64));
-        fd_pts.push((total_rooms as f64, p.open_fds as f64));
+        // Record post-warmup points (wave >= 2) for slope calculation.
+        if wave >= 2 || waves <= 2 {
+            rss_pts.push((total_rooms as f64, p.vm_rss_kib as f64));
+            data_pts.push((total_rooms as f64, p.vm_data_kib as f64));
+            sock_pts.push((total_rooms as f64, p.open_sockets as f64));
+            fd_pts.push((total_rooms as f64, p.open_fds as f64));
+        }
     }
 
     println!(

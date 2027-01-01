@@ -372,6 +372,11 @@ impl IpWindowLimiter {
         }
     }
 
+    fn len(&self) -> usize {
+        let tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+        tables.by_ip.len() + tables.by_v6_56.len()
+    }
+
     fn is_blocked(&self, ip: IpAddr, limit: u32, v6_56_limit: u32, window: Duration) -> bool {
         let key = ip_key(ip);
         let p56 = ip_v6_56_key(ip);
@@ -632,6 +637,12 @@ impl PartyLimiter {
             .concurrent_limits
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Total entries currently held across the rate-limit window maps (bounded by `MAX_RATE_IPS`
+    /// per table).
+    pub fn window_entries(&self) -> usize {
+        self.creates.len() + self.connects.len() + self.auth_failures.len()
     }
 
     pub fn allow_create(&self, ip: IpAddr) -> bool {

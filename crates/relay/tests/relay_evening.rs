@@ -2,8 +2,8 @@
 //! - `relay_evening_short_stays_flat`: permanent ~20–45 s regression test (6 waves × 20 cycles ≈
 //!   300 rooms + 120 parties) verifying rooms, parties, open sockets, history bytes, Tokio live
 //!   tasks, open FDs, and memory stay flat after everything closes.
-//! - `relay_evening_long_seed_1` / `relay_evening_long_seed_2` (`#[ignore]`): 16 waves × 60 cycles
-//!   (≈ 2,400 rooms + 960 parties each) with two independent seeds, reporting per-100-rooms slopes.
+//! - `relay_evening_long_seed_1` / `relay_evening_long_seed_2` (`#[ignore]`): 24 waves × 60 cycles
+//!   (≈ 3,600 rooms + 1,440 parties each) with two independent seeds, reporting per-100-rooms slopes.
 //! - `relay_evening_child_process_isolated` (`#[ignore]`): spawns the unmodified `relay` binary on
 //!   localhost and runs 4 waves × 60 cycles (≈ 600 rooms + 240 parties) across natural 150 s idle
 //!   expiry so relay child process `VmRSS`, `VmData`, `/proc/<pid>/fd` sockets, and threads are
@@ -1255,6 +1255,7 @@ fn run_in_process_evening(
         let parties = relay.parties();
         let relay_socks = relay.sockets();
         let hist_b = relay.history_bytes();
+        let lim_entries = relay.limiter_entries();
 
         assert_eq!((rooms, playing), (0, 0), "wave {wave}: leaked rooms");
         assert_eq!(parties, 0, "wave {wave}: leaked parties");
@@ -1262,7 +1263,7 @@ fn run_in_process_evening(
         assert_eq!(hist_b, 0, "wave {wave}: leaked history bytes");
 
         eprintln!(
-            "wave={wave} rooms_cum={total_rooms} parties_cum={total_parties} watchers={} reloads={} drops={} peak_hist_b={} rss_kib={} data_kib={} fds={} proc_socks={} relay_socks={} rooms={} parties={} hist_b={} tasks={} join_p50_us={} join_p99_us={} input_p50_us={} input_p99_us={}",
+            "wave={wave} rooms_cum={total_rooms} parties_cum={total_parties} watchers={} reloads={} drops={} peak_hist_b={} rss_kib={} data_kib={} fds={} proc_socks={} relay_socks={} rooms={} parties={} hist_b={} lim_entries={} tasks={} join_p50_us={} join_p99_us={} input_p50_us={} input_p99_us={}",
             stats.watchers_joined,
             stats.reloads,
             stats.silent_drops,
@@ -1275,6 +1276,7 @@ fn run_in_process_evening(
             rooms,
             parties,
             hist_b,
+            lim_entries,
             tasks,
             pct(&stats.join_us, 0.50),
             pct(&stats.join_us, 0.99),
@@ -1366,10 +1368,10 @@ fn relay_evening_short_stays_flat() {
 // Long two-seed evening measurements (run on GitHub `tests.yml` with `--run-ignored only`)
 
 #[test]
-#[ignore = "long evening soak (seed 101, ~2400 rooms)"]
+#[ignore = "long evening soak (seed 101, ~3600 rooms)"]
 fn relay_evening_long_seed_1() {
-    let r = run_in_process_evening("long1", 101, 16, 60);
-    assert!(r.total_rooms >= 2_000, "got {} rooms", r.total_rooms);
+    let r = run_in_process_evening("long1", 101, 24, 60);
+    assert!(r.total_rooms >= 3_000, "got {} rooms", r.total_rooms);
     assert_eq!(r.final_history_bytes, 0);
     assert!(
         r.final_tasks <= r.baseline_tasks + 1,
@@ -1386,10 +1388,10 @@ fn relay_evening_long_seed_1() {
 }
 
 #[test]
-#[ignore = "long evening soak (seed 202, ~2400 rooms)"]
+#[ignore = "long evening soak (seed 202, ~3600 rooms)"]
 fn relay_evening_long_seed_2() {
-    let r = run_in_process_evening("long2", 202, 16, 60);
-    assert!(r.total_rooms >= 2_000, "got {} rooms", r.total_rooms);
+    let r = run_in_process_evening("long2", 202, 24, 60);
+    assert!(r.total_rooms >= 3_000, "got {} rooms", r.total_rooms);
     assert_eq!(r.final_history_bytes, 0);
     assert!(
         r.final_tasks <= r.baseline_tasks + 1,
