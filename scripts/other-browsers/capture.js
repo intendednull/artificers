@@ -34,22 +34,29 @@
   }
 })();
 
-// Safari's WebDriver screenshot can omit WebGL surfaces. Read one requested
-// frame at the end of the drawing task, before the compositor clears it.
-(() => {
-  const proto=WebGL2RenderingContext.prototype;
-  for (const name of ['drawElements','drawElementsInstanced','drawArrays','drawArraysInstanced','blitFramebuffer']) {
-    const original=proto[name];
-    proto[name]=function(...args) {
-      const result=original.apply(this,args);
-      if (window.takeFrame && this.canvas.id==='artificers') {
-        window.takeFrame=false;
-        queueMicrotask(()=>{
-          const png=this.canvas.toDataURL('image/png');
-          window.frameData=png.split(',')[1];
-        });
-      }
-      return result;
-    };
-  }
-})();
+// SafariDriver can omit WebGL surfaces from its screenshots. Keep the
+// back buffer for a direct read in this test only.
+if (/Safari/.test(navigator.userAgent) && !/Chrome|Mobile/.test(navigator.userAgent)) {
+  const get=HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext=function(kind, options) {
+    return get.call(this,kind,kind==='webgl2'?{...options,preserveDrawingBuffer:true}:options);
+  };
+  window.readFrame=()=>{
+    const c=document.querySelector('#artificers, #triangle');
+    const gl=c.getContext('webgl2');
+    if (!gl || gl.isContextLost()) return null;
+    const old=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+    const data=new Uint8Array(w*h*4);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old);
+    const canvas=document.createElement('canvas');
+    canvas.width=w; canvas.height=h;
+    const ctx=canvas.getContext('2d'), img=ctx.createImageData(w,h);
+    for(let y=0;y<h;y++) img.data.set(data.subarray(y*w*4,(y+1)*w*4),(h-1-y)*w*4);
+    for(let i=3;i<img.data.length;i+=4) img.data[i]=255;
+    ctx.putImageData(img,0,0);
+    return canvas.toDataURL().split(',')[1];
+  };
+}

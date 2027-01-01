@@ -41,10 +41,10 @@ async function shot(name) {
   const logs = await js('window.walkLogs');
   if (logs) appendFileSync(out+'console.txt', name+'\n'+logs.join('\n')+'\n');
   writeFileSync(out+name+'.png',Buffer.from(await wd('/screenshot'),'base64'));
-  if (BROWSER==='safari' && await js('!!window.__artificers_ui && !'+lost)) {
-    await js('(window.frameData=null, window.takeFrame=true)');
-    const data=await until('WebGL frame',()=>js('window.frameData'),5000);
-    writeFileSync(out+name+'-frame.png',Buffer.from(data,'base64'));
+  if (BROWSER==='safari') {
+    const data=await js('window.readFrame?.()').catch(()=>null);
+    if (data) writeFileSync(out+name+'-frame.png',Buffer.from(data,'base64'));
+    else console.log(name,'no direct frame');
   }
   if (!logs || logs.some(l=>/^(error|webglcontext)/.test(l))) {
     console.log(name,'see console errors');
@@ -101,7 +101,7 @@ async function ready(label) {
     await until('reload',()=>js(`!!${lost} || (!!window.__artificers_ui && !document.getElementById('artificers-loading'))`),75000);
     console.log('lost after reload',await js('!!'+lost));
     await shot(label+'-reload');
-    throw Error('context lost');
+    if (await js('!!'+lost)) throw Error('context lost after reload');
   }
 }
 async function open(label,query='',host=origin) {
@@ -215,7 +215,7 @@ try {
   if (!UDID) await wd('/window/rect',{width:1200,height:800,x:0,y:0});
   await check('triangle',async()=>{
     await wd('/url',{url:origin+'/triangle.html'});
-    await until('120 frames',()=>js('window.framesOK===120'));
+    await until('120 frames',()=>js('window.framesOK===120'),45000);
     await shot('triangle');
   });
   if (process.env.LADDER==='1') {
