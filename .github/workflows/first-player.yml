@@ -44,6 +44,8 @@ jobs:
       - if: always()
         run: nix develop --command cargo nextest run -p ui -p client --no-fail-fast
       - if: always()
+        run: nix develop --command cargo nextest run -p client --no-capture the_first_swap_looks_different
+      - if: always()
         run: nix develop --command cargo clippy -p ui -p client --all-targets -- -D warnings
   web:
     name: Web build and size

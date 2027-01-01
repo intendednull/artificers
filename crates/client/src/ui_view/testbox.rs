@@ -2377,9 +2377,9 @@ mod tests {
         let mut fonts = Assets::<Font>::default();
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
         let mut weak = Vec::new();
-        for book in 0..5 {
+        for book in 0..shell.model.catalog().presets.len() as u16 {
             shell.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(book).unwrap()));
-            for slot in 0..7 {
+            for slot in 0..sim::SLOTS as u16 {
                 shell.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(slot).unwrap()));
                 let mut tb = LiveTestbox::default();
                 tb.update(
@@ -2424,7 +2424,9 @@ mod tests {
                     })
                     .collect();
                 println!("SWAP {source} {} {changes:?} {offer}", slot + 1);
-                if changes.iter().filter(|&&n| n >= 32).count() < 2 {
+                // Two samples at or beyond half a second must show more
+                // than a few differently coloured pixels on the way out.
+                if changes[5..].iter().filter(|&&n| n >= 32).count() < 2 {
                     weak.push((source, slot + 1, offer));
                 }
                 shell.act(UiAction::Click(ids::BTN_COMBO_BACK.id()));
