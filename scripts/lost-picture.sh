@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The browser takes the picture away in the middle of an online match: every case, on a desktop and a 667x375 phone.
+# Needs a web build (trunk build, or DIST=<folder>) and starts its own local relays.
+#
+#   scripts/lost-picture.sh                    everything, about 40 minutes
+#   scripts/lost-picture.sh turns|live|watching   one group; they can run on separate machines
+#   scripts/lost-picture.sh live-late          one match, by its name below
+#
+# Pictures and logs go to SHOTS (default target/lost-picture). See scripts/lost-picture-walk.mjs for what each part checks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -z ${IN_NIX_SHELL:-} ]]; then exec nix develop .#browser --command "$0" "$@"; fi
+want=${1:-all}
+out=${SHOTS:-target/lost-picture}
+phone=(--mobile --size 667x375)
+ran=0 failed=0
+walk() { # group, name, arguments
+  local group=$1 name=$1-$2
+  shift 2
+  [[ $want == all || $want == "$group" || $want == "$name" ]] || return 0
+  ran=$((ran + 1))
+  mkdir -p "$out/$name"
+  echo "== $name"
+  if ! timeout 15m node scripts/ui-walk.mjs "$@" ${DIST:+--dist "$DIST"} --shots "$out/$name" 2>&1 | tee "$out/$name.log"; then
+    failed=$((failed + 1))
+    echo "== $name FAILED"
+  fi
+}
+turns=(--e2e --lost-picture)
+live=(--e2e --live --lost-picture)
+watch=(--watching --lost-picture watching)
+walk turns desktop "${turns[@]}" recovery
+walk turns phone "${turns[@]}" recovery "${phone[@]}"
+walk turns forever "${turns[@]}" forever
+walk turns forever-phone "${turns[@]}" forever "${phone[@]}"
+walk turns host "${turns[@]}" host
+walk live desktop "${live[@]}" recovery
+walk live phone "${live[@]}" recovery "${phone[@]}"
+walk live forever "${live[@]}" forever
+walk live forever-phone "${live[@]}" forever "${phone[@]}"
+walk live host "${live[@]}" host
+walk live late "${live[@]}" late
+walk watching turns "${watch[@]}"
+walk watching turns-phone "${watch[@]}" "${phone[@]}"
+walk watching live "${watch[@]}" --live
+walk watching live-phone "${watch[@]}" --live "${phone[@]}"
+((ran)) || { echo "Unknown case: $want"; exit 2; }
+echo "lost-picture: $((ran - failed)) of $ran passed"
+((failed == 0))

@@ -1,0 +1,467 @@
+// The browser takes a page's WebGL picture away in the middle of an online match.
+// scripts/lost-picture.sh runs every part. One match at a time:
+//
+//   ui-walk.mjs --e2e --lost-picture recovery [--live] [--mobile --size 667x375]
+//       the picture comes back: one reload by itself, the same seat, a cast, equal worlds. A second loss
+//       within two minutes: no reload, the dialog and its button. In turns also a loss in the player's own turn.
+//   ui-walk.mjs --e2e --lost-picture forever [--live] ...   it never comes back: the dialog stays usable
+//   ui-walk.mjs --e2e --lost-picture host [--live]          the page that made the room (and drives its bot) loses it
+//   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
+//   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
+//
+// Only loopback relays. Room codes, seat tokens and invitations are never printed.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export const PARTS = ['recovery', 'forever', 'host', 'late', 'watching'];
+const COOLDOWN_MS = 120_000;
+const RESTORE_WINDOW_MS = 10_000;
+const RESTORE_AFTER_MS = 1_500;
+// Long enough that a reload that was merely late would have happened.
+const QUIET_MS = 13_000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const secs = (ms) => Math.round(ms / 100) / 10;
+
+// Runs in every new document: when the page drew, showed the match and was in step again.
+function recordReturn() {
+  const t = window.__return = {};
+  const now = () => Math.round(performance.now());
+  const frame = () => {
+    try {
+      const ui = window.__artificers_ui;
+      if (ui?.view()?.synced) {
+        t.firstFrame ??= now();
+        if (ui.snapshot().active_screen === 'screen.match_hud') {
+          t.hud ??= now();
+          const g = window.__artificers_game.state();
+          if (g.running && !g.catching_up) { t.ready = now(); return; }
+        }
+      }
+    } catch { /* still loading */ }
+    if (now() < 90_000) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+/** What the dialog shows and whether its button can really be pressed. */
+function readDialog() {
+  const el = document.querySelector('[data-qa="overlay.shell.context_lost"]');
+  if (!el || getComputedStyle(el).display === 'none') return null;
+  const button = el.querySelector('[data-qa="btn.shell.context_lost.reload"]');
+  const r = button.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  return {
+    text: el.querySelector('.ar-ctx-body').textContent,
+    button: button.textContent, x, y, w: r.width, h: r.height,
+    inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+    onTop: document.elementFromPoint(x, y) === button,
+  };
+}
+
+const LOSE = (restore) => `(() => {
+  const ext = document.getElementById('artificers').getContext('webgl2')?.getExtension('WEBGL_lose_context');
+  if (!ext) return null;
+  window.__lostExt = ext;
+  ext.loseContext();
+  ${restore === null ? '' : `setTimeout(() => ext.restoreContext(), ${restore});`}
+  return performance.timeOrigin;
+})()`;
+
+const ERRORS_OF_A_LOSS = /WebSocket|CONTEXT_LOST_WEBGL|webglcontextlost|Context lost|wgpu/i;
+
+/** Everything about one page's picture, whichever walk opened the page. */
+export function pictures({ send, log, until }) {
+  const raw = (p, method, args) => send(method, args, p.sid);
+  const origin = (p) => p.eval('performance.timeOrigin').catch(() => null);
+  const dialog = (p) => p.eval(`(${readDialog})()`);
+
+  async function lose(p, restore) {
+    const doc = await p.eval(LOSE(restore));
+    assert(doc, 'WEBGL_lose_context is missing');
+    const at = Date.now();
+    const seen = await until(`${p.name}'s dialog`, () => dialog(p), 5_000);
+    return { doc, at, seen };
+  }
+
+  function usable(d, why) {
+    assert(d, `${why}: the dialog is gone`);
+    assert(d.inside && d.onTop, `${why}: the button is covered or outside the page ${JSON.stringify(d)}`);
+    assert(d.h >= 44 && d.w >= 44, `${why}: the button is too small`);
+  }
+
+  async function press(p) {
+    const d = await dialog(p);
+    usable(d, p.name);
+    const { x, y } = d;
+    if (p.touch) {
+      const point = { x: Math.round(x), y: Math.round(y), id: 90, force: 1 };
+      await raw(p, 'Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await raw(p, 'Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      for (const [type, buttons] of [['mouseMoved', 0], ['mousePressed', 1], ['mouseReleased', 0]])
+        await raw(p, 'Input.dispatchMouseEvent', { type, x, y, buttons, button: buttons || type === 'mouseReleased' ? 'left' : 'none', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    }
+    return Date.now();
+  }
+
+  /** The dialog stays, the page does not navigate, and the button is usable throughout. */
+  async function stays(p, loss, ms, each) {
+    const texts = [loss.seen.text];
+    while (Date.now() - loss.at < ms) {
+      assert.equal(await origin(p), loss.doc, `${p.name} reloaded by itself ${secs(Date.now() - loss.at)} s after the loss`);
+      const d = await dialog(p);
+      usable(d, p.name);
+      if (d.text !== texts.at(-1)) { texts.push(d.text); log(`${p.name}: after ${secs(Date.now() - loss.at)} s the dialog says "${d.text}"`); }
+      await each?.();
+      await sleep(250);
+    }
+    return texts;
+  }
+
+  const reloaded = (p, doc, ms = 30_000) => until(`${p.name}'s new page`, async () => {
+    const now = await origin(p);
+    return now && now !== doc && Date.now();
+  }, ms);
+
+  return { lose, press, stays, dialog, origin, reloaded, usable };
+}
+
+export async function walkLostPicture({ host, guest, send, shotDir, live, part, consoleErrors, checkDeadline, log }) {
+  const A = part === 'host' ? host : guest;
+  const B = A === guest ? host : guest;
+  const report = { part, mode: live ? 'live' : 'turns', size: `${A.width}x${A.height}` };
+
+  async function until(what, check, ms = 60_000) {
+    for (const end = Date.now() + ms; ;) {
+      checkDeadline(what);
+      const r = await check();
+      if (r) return r;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(await brief())}`);
+      await sleep(80);
+    }
+  }
+  const pic = pictures({ send, log, until });
+  const both = () => Promise.all([A, B].map((p) => p.game('state')));
+  const human = (g) => (g.your_seats ?? []).filter((s) => !(g.bot_seats ?? []).includes(s));
+  const brief = async () => (await Promise.all([A, B].map((p) => p.game('state').catch(() => null)))).map((g) => g && ({
+    running: g.running, turn: g.turn, phase: g.phase, driver: g.driver, left: g.ticks_left, tick: g.tick, hashes: g.hashes,
+    live_hash: g.live_hash, seats: g.your_seats, bots: g.bot_seats, catching: g.catching_up, reconnects: g.reconnects, outcome: g.outcome }));
+  // Only the shared prefix is compared, thus two pages a turn apart still count as agreeing.
+  const last = (g) => (live ? g.live_hash : `${g.hashes}:${g.hash}`);
+  const at = (g) => Number(last(g)?.split(':')[0] ?? 0);
+
+  let name = 0;
+  async function shot(p, tag) {
+    if (!shotDir) return;
+    const { data } = await send('Page.captureScreenshot', { format: 'png' }, p.sid);
+    await mkdir(shotDir, { recursive: true });
+    await writeFile(join(shotDir, `${String(++name).padStart(2, '0')}-${tag}.png`), Buffer.from(data, 'base64'));
+  }
+
+  const myTurn = (g) => g.driver === 'human' && g.phase === 'Action';
+  const passed = new Map();
+  async function pass(p) {
+    const g = await p.game('state');
+    if (!myTurn(g) || passed.get(p.name) === g.turn) return;
+    passed.set(p.name, g.turn);
+    await p.game('act', { steps: ['end_turn'] });
+  }
+  const turnOf = (p, other, left) => until(`${p.name}'s turn`, async () => {
+    if (!myTurn(await p.game('state'))) { await pass(other); return false; }
+    const g = await p.game('state');
+    if (g.ticks_left != null && g.ticks_left < left) { await pass(p); return false; }
+    return g;
+  }, 120_000);
+
+  /** A new common checkpoint after `after`, with the same hash on both pages. */
+  const agree = (after) => until('equal worlds on both pages', async () => {
+    if (!live) for (const p of [A, B]) await pass(p);
+    const pair = await both();
+    if (!pair.every((g) => at(g) > after) || at(pair[0]) !== at(pair[1])) return false;
+    assert.equal(last(pair[0]), last(pair[1]), 'the two pages show different worlds');
+    return at(pair[0]);
+  }, 90_000);
+
+  async function pointer(p, type, x, y) {
+    if (p.touch) {
+      await send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[type],
+        touchPoints: type === 'up' ? [] : [{ id: 7, x: Math.round(x), y: Math.round(y), force: 1 }] }, p.sid);
+    } else {
+      await send('Input.dispatchMouseEvent', { type: { down: 'mousePressed', move: 'mouseMoved', up: 'mouseReleased' }[type], x, y,
+        button: type === 'move' ? 'none' : 'left', buttons: type === 'down' ? 1 : 0, clickCount: type === 'move' ? 0 : 1 }, p.sid);
+    }
+  }
+  const frames = async (p, n = 3) => {
+    const want = (await p.ui('view')).frame + n;
+    await until(`${p.name}'s next frames`, async () => (await p.ui('view')).frame >= want, 15_000);
+  };
+
+  /** A cast with the real mouse or finger from the recovered page, seen by both. */
+  async function cast(tag) {
+    if (live) await until('a living player', async () => (await A.game('state')).respawn?.alive, 30_000);
+    else await turnOf(A, B, 420);
+    const before = await both();
+    const seat = human(before[0])[0];
+    const from = Date.now();
+    const [x, y] = A.touch ? [A.width * 0.58, A.height * 0.44] : [A.width * 0.63, A.height * 0.34];
+    if (!A.touch) { await pointer(A, 'move', x, y); await frames(A, 2); }
+    await pointer(A, 'down', x, y);
+    await frames(A, 5);
+    if (A.touch) { await pointer(A, 'move', x - 64, y + 24); await frames(A, 3); }
+    await pointer(A, 'up', x, y);
+    await until('the cast on both pages', async () => (await both()).every((g, i) => g.cast_seq > before[i].cast_seq
+      && g.recent_casts.some((c) => c.kind === 'cast' && c.artificer === seat && c.tick >= before[i].tick)), 20_000);
+    await shot(A, tag);
+    log(`${A.name}: cast seen on both pages ${secs(Date.now() - from)} s after the press`);
+    log(`both pages agree at ${live ? 'tick' : 'turn hash'} ${await agree(Math.max(...before.map(at)))}`);
+  }
+
+  // The page that kept its picture must go on, without a pause and without a reconnect.
+  function watchPeer(from) {
+    let running = true, tick = from.tick, since = Date.now(), gap = 0;
+    const done = (async () => {
+      while (running) {
+        const g = await B.game('state');
+        assert(g.running && g.reconnects === from.reconnects, 'the other player lost the match');
+        if (g.tick > tick) { gap = Math.max(gap, Date.now() - since); since = Date.now(); tick = g.tick; }
+        await sleep(150);
+      }
+      return { ticks: tick - from.tick, gap: Math.max(gap, Date.now() - since) };
+    })();
+    done.catch(() => {});
+    return () => { running = false; return done; };
+  }
+
+  /** Back in the same seat and in step with the other page. Returns the seconds since `from`. */
+  async function back(seat, level, from, tag) {
+    await until('the player back in step', async () => {
+      const [a, b] = await Promise.all([A.game('state').catch(() => null), B.game('state')]);
+      if (!a?.running) return false;
+      assert.deepEqual(human(a), [seat], 'another seat after the reload');
+      assert.equal(a.level_hash, level, 'another map after the reload');
+      return !a.catching_up && (live ? Math.abs(a.tick - b.tick) <= 45 : a.turn === b.turn && a.hashes === b.hashes);
+    }, 90_000);
+    const away = Date.now() - from;
+    const s = await A.snap();
+    assert.equal(s.active_screen, 'screen.match_hud');
+    assert.deepEqual(s.open_modals, [], 'a question stands in the way of the match');
+    assert.equal(await pic.dialog(A), null);
+    await shot(A, tag);
+    return { away_s: secs(away), page_ms: await A.eval('window.__return') };
+  }
+
+  async function automatic(tag) {
+    const [a, b] = await both();
+    const seat = human(a)[0];
+    const stop = watchPeer(b);
+    const loss = await pic.lose(A, RESTORE_AFTER_MS);
+    assert.match(loss.seen.text, /^Restoring the picture/);
+    const fresh = await pic.reloaded(A, loss.doc);
+    const r = await back(seat, a.level_hash, loss.at, `${tag}-back`);
+    const peer = await stop();
+    if (live) assert(peer.gap < 2_500, `the other page stood still for ${peer.gap} ms`);
+    const doc = await pic.origin(A);
+    return { loss, doc, a, b, ...r, reload_after_s: secs(fresh - loss.at), peer_gap_ms: peer.gap };
+  }
+  const line = (r) => ({ away_s: r.away_s, picture_gone_s: RESTORE_AFTER_MS / 1000, reload_after_s: r.reload_after_s, page_ms: r.page_ms, peer_gap_ms: r.peer_gap_ms });
+
+  async function manual(loss, before, tag) {
+    const pressed = await pic.press(A);
+    await pic.reloaded(A, loss.doc);
+    const r = await back(human(before)[0], before.level_hash, pressed, `${tag}-back`);
+    return { after_press_s: r.away_s, page_ms: r.page_ms };
+  }
+
+  // --- The match is running on both pages.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${recordReturn})()` }, A.sid);
+  if (live) await until('the middle of a Live Trial', async () => (await both()).every((g) => g.live && g.tick >= (part === 'late' ? 10_920 : 1_800)), 260_000);
+  else {
+    await until('the third turn', async () => { for (const p of [A, B]) await pass(p); return (await both()).every((g) => g.turn >= 2); }, 120_000);
+    await turnOf(B, A, 900);
+  }
+  await shot(A, 'before');
+
+  if (part === 'late') {
+    const [a] = await both();
+    const loss = await pic.lose(A, RESTORE_AFTER_MS);
+    await pic.reloaded(A, loss.doc);
+    const s = await until('the page after its late return', async () => {
+      const s = await A.snap().catch(() => null);
+      return s?.active_screen === 'screen.title' && s.nodes['toast.lobby.late_return']?.bounds
+        && await A.eval('!document.getElementById("artificers-loading")') && s;
+    });
+    report.late = { away_s: secs(Date.now() - loss.at), dialog: loss.seen.text, says: s.nodes['toast.lobby.late_return'].label };
+    await shot(A, 'late-refused');
+    const over = await until('the other player winning', async () => { const g = await B.game('state'); return g.outcome && g; }, 15_000);
+    assert.equal(over.lives[human(a)[0]], 0);
+  } else if (part === 'forever') {
+    const [a] = await both();
+    const loss = await pic.lose(A, null);
+    await shot(A, 'gone-restoring');
+    const texts = await pic.stays(A, loss, QUIET_MS);
+    assert.match(texts[0], /^Restoring the picture/);
+    assert.equal(texts.length, 2, 'the dialog changes once');
+    assert.doesNotMatch(texts[1], /Restoring/);
+    await shot(A, 'gone-for-good');
+    report.forever = { dialog: texts, ...await manual(loss, a, 'gone') };
+    await cast('gone-cast');
+  } else {
+    const first = await automatic('first');
+    report.first = line(first);
+    log(`case 1: ${JSON.stringify(report.first)}`);
+    await cast('first-cast');
+    if (part === 'recovery') {
+      assert(Date.now() - first.loss.at < COOLDOWN_MS - QUIET_MS - 5_000, 'too slow to lose the picture twice within two minutes');
+      const [a] = await both();
+      const again = await pic.lose(A, RESTORE_AFTER_MS);
+      assert.doesNotMatch(again.seen.text, /Restoring/, 'promises a reload that will not come');
+      const texts = await pic.stays(A, again, QUIET_MS);
+      assert.equal(texts.length, 1);
+      await shot(A, 'second-dialog');
+      report.second = { seconds_after_first: secs(again.at - first.loss.at), dialog: texts[0], ...await manual(again, a, 'second') };
+      log(`case 3: ${JSON.stringify(report.second)}`);
+      await cast('second-cast');
+      if (!live) await ownTurn(first.loss.at);
+    }
+  }
+
+  // In the player's own turn, with a spell chosen and the aim set, after the two minutes have passed.
+  async function ownTurn(firstLoss) {
+    await until('two minutes since the first loss', async () => Date.now() - firstLoss > COOLDOWN_MS + 2_000, 130_000);
+    await turnOf(B, A, 0);
+    await turnOf(A, B, 900);
+    const look = async () => {
+      const [g, s, o] = [await A.game('state'), await A.snap(), await A.game('observe', 'brief')];
+      const value = (id) => s.nodes[id]?.value ?? s.nodes[id]?.label ?? null;
+      const me = (o.artificers ?? []).find((w) => w.you || w.seat === human(g)[0] || w.id === g.active_wizard);
+      return { turn: g.turn, mine: myTurn(g), left_s: g.ticks_left == null ? null : secs(g.ticks_left / 60 * 1000),
+        spell: value('hud.selected_spell'), angle: value('hud.aim.angle'), power: value('hud.aim.power'), at: me?.pos ?? null };
+    };
+    const start = await look();
+    const key = (type, code, vk, text) => send('Input.dispatchKeyEvent', { type, code, key: text, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && { text }) }, A.sid);
+    await key('keyDown', 'Digit3', 51, '3'); await key('keyUp', 'Digit3', 51, '3');
+    await key('keyDown', 'KeyD', 68, 'd'); await sleep(500); await key('keyUp', 'KeyD', 68, 'd');
+    if (!A.touch) await pointer(A, 'move', A.width * 0.4, A.height * 0.2);
+    await frames(A, 8);
+    await shot(A, 'own-turn-aimed');
+    const before = await look();
+    const r = await automatic('own-turn');
+    const after = await look();
+    report.own_turn = { ...line(r), start, before, after, same_turn: after.turn === before.turn && after.mine };
+    log(`case 2: ${JSON.stringify(report.own_turn)}`);
+    await cast('own-turn-cast');
+  }
+
+  // With a bot left in the match a surrender does not end it. The equal worlds after the cast are the proof there.
+  if (part !== 'late' && !(part === 'host' && live)) {
+    await A.act({ Key: 'Escape' });
+    await A.click('btn.pause.forfeit');
+    await A.click('btn.forfeit.confirm');
+    const end = await until('the same result on both pages', async () => {
+      const pair = await both();
+      return pair.every((g) => g.outcome) && last(pair[0]) === last(pair[1]) && pair;
+    }, 30_000);
+    assert.deepEqual(end[0].outcome, end[1].outcome);
+    assert.equal(end[1].reconnects, 0, 'the other page was never dropped');
+    report.end = last(end[0]).split(':')[0];
+  }
+  const errors = consoleErrors.filter((e) => !ERRORS_OF_A_LOSS.test(e));
+  report.expected_errors = consoleErrors.length - errors.length;
+  assert.deepEqual(errors, []);
+  console.log(`lost-picture: PASS ${JSON.stringify(report)}`);
+  return 0;
+}
+
+/** Two tabs of one browser in a party: one plays a friend, the other watches it and loses its picture. */
+export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log }) {
+  const pic = pictures({ send, log, until: (what, check, ms) => until(what, check, ms) });
+  const lobby = (s) => s.active_screen === 'screen.lobby_room';
+  const players = [host, player];
+  const all = (f) => Promise.all(players.map(f));
+  phase('the friend plays one tab, the other tab stays out');
+  await hit(host, 'station.hub.simulator');
+  await hit(host, 'btn.title.quick_duel');
+  await Promise.all([hit(tab, 'btn.party.follow_cancel'), hit(player, 'btn.party.follow_now', lobby)]);
+  await until('two players', async () => (await all((p) => p.snap())).every((s) => lobby(s) && s.nodes['list.lobby.players']?.value?.startsWith('2/')));
+  if (live) {
+    await hit(host, 'select.lobby.play_style');
+    const b = await until('Live Trial option', () => host.eval("window.__artificers_ui.options('select.lobby.play_style').find(o=>o.label==='Live Trial')?.rect"));
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) { await mouse(host, type, b.x + b.w / 2, b.y + b.h / 2); await frames(host); }
+    await until('Live Trial', async () => (await all((p) => p.snap())).every((s) => s.nodes['select.lobby.play_style']?.value === 'Live Trial'));
+  }
+  await all((p) => hit(p, 'btn.lobby.toggle_ready', (s) => s.nodes['btn.lobby.toggle_ready']?.selected));
+  await hit(host, 'btn.lobby.start_match');
+  await until('the match', async () => (await all((p) => p.game())).every((g) => g.running));
+  const owns = (p) => p.eval("localStorage.getItem('artificers.seat.v1') !== null");
+  await until('the seat in the shared storage', () => owns(tab));
+  phase('watch the other tab');
+  await hit(tab, 'btn.party.watch');
+  const watching = () => until('the tab watching', async () => {
+    const g = await tab.game().catch(() => null);
+    return g?.running && !g.catching_up && !g.your_seats?.length;
+  }, 90_000);
+  await watching();
+  await frames(tab, 4);
+  await shot(tab, 'lost-watching');
+  const before = await all((p) => p.game());
+  const kept = async (why) => {
+    const now = await all((p) => p.game());
+    assert(now.every((g, i) => g.running && !g.outcome && g.reconnects === before[i].reconnects), `${why}: a player was dropped ${JSON.stringify(now.map((g) => [g.running, g.reconnects]))}`);
+    assert.deepEqual(now.map((g) => g.your_seats), before.map((g) => g.your_seats), why);
+  };
+  const plays = async (why) => {
+    const p = live ? player : await until('a turn with time left', async () => {
+      const g = await player.game();
+      if (g.driver === 'human' && g.phase === 'Action' && g.ticks_left > 300) return player;
+      const h = await host.game();
+      if (h.driver === 'human' && h.phase === 'Action') await host.eval("window.__artificers_game.act({steps:['end_turn']})");
+      return false;
+    }, 90_000);
+    const from = await all((q) => q.game());
+    await chargedShot(p);
+    await until(`${why}: the player's cast on both pages`, async () => (await all((q) => q.game())).every((g, i) => g.cast_seq > from[i].cast_seq), 20_000);
+    const at = (g) => Number((live ? g.live_hash?.split(':')[0] : g.hashes) ?? 0);
+    await until(`${why}: equal worlds`, async () => {
+      const [a, b] = await all((q) => q.game());
+      if (at(a) !== at(b) || at(a) <= at(from[0])) return false;
+      assert.equal(live ? a.live_hash : a.hash, live ? b.live_hash : b.hash, 'different worlds');
+      return true;
+    }, 60_000);
+  };
+  phase('the watching tab loses its picture');
+  const loss = await pic.lose(tab, RESTORE_AFTER_MS);
+  const texts = await pic.stays(tab, loss, QUIET_MS, () => kept('while the dialog is open'));
+  assert.equal(texts.length, 1);
+  assert.doesNotMatch(texts[0], /Restoring|rejoin/i, 'the watching tab has no seat to rejoin');
+  const { data } = await tab.send('Page.captureScreenshot', { format: 'png' });
+  await shot.raw(tab, 'lost-dialog', data);
+  await plays('dialog open');
+  phase('press Reload in the watching tab');
+  await pic.press(tab);
+  await pic.reloaded(tab, loss.doc);
+  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(300)) await kept('after Reload in the watching tab');
+  await watching();
+  await frames(tab, 4);
+  await shot(tab, 'lost-watching-again');
+  await shot(player, 'lost-player-kept');
+  await plays('after the reload');
+  await kept('at the end');
+  phase('now the playing tab loses its picture');
+  assert(await owns(player), 'the seat is no longer stored: the playing tab could not come back');
+  const mine = await pic.lose(player, RESTORE_AFTER_MS);
+  await pic.reloaded(player, mine.doc);
+  await until('the player back in the same seat', async () => {
+    const [g, h] = await Promise.all([player.game().catch(() => null), host.game()]);
+    if (!g?.running || g.catching_up) return false;
+    assert.deepEqual(g.your_seats, before[1].your_seats);
+    return live ? Math.abs(g.tick - h.tick) <= 45 : g.turn === h.turn && g.hashes === h.hashes;
+  }, 90_000);
+  await frames(player, 4);
+  await shot(player, 'lost-player-back');
+  before[1].reconnects = (await player.game()).reconnects;
+  await plays('the player back');
+  await kept('after the player came back');
+  await watching();
+  console.log(`lost-picture: PASS ${JSON.stringify({ part: 'watching', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}`, dialog: texts[0] })}`);
+}
