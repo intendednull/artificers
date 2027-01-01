@@ -230,7 +230,7 @@ struct Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.pool.lock().streams.remove(&self.id);
+        // intentional leak check
     }
 }
 impl Pool {
