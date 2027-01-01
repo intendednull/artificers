@@ -6208,3 +6208,155 @@ fn phone_live_overflowing_spell_keeps_shortened_text_on_next_frame_status_change
 
     core::with(|c| *c = core::Core::new());
 }
+
+#[test]
+fn desktop_anvil_three_notices_never_flash_over_header_on_first_frames() {
+    use ui::shell::Storage;
+
+    let size = Vec2::new(2560., 1080.);
+    // Test both mid-session arrival (checks Right probe frame 1 directly) and initial arrival
+    // with full party + full books (checks both Right and Left probe frames before Scroll).
+    for (case_name, with_party_and_books, arrive_after_open, expect_left) in [
+        ("three_notices_after_open", false, true, true),
+        ("three_notices_party_and_books", true, false, false),
+        (
+            "three_notices_party_and_books_after_open",
+            true,
+            true,
+            false,
+        ),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::Desktop);
+        c.shell.model.set_layout(LayoutMode::Desktop);
+        if with_party_and_books {
+            c.act(UiAction::Party(ui::PartyUiEvent::Welcome {
+                member_id: proto::MemberId(2),
+                state: Box::new(proto::PartyState {
+                    code: proto::PartyCode("23456789ABCDE".into()),
+                    leader: proto::MemberId(1),
+                    members: (0..8)
+                        .map(|i| proto::PartyMember {
+                            id: proto::MemberId(i as u16 + 1),
+                            name: format!("Friend {i}"),
+                            online: true,
+                            presence: if i == 0 {
+                                proto::Presence::InMatch
+                            } else {
+                                proto::Presence::AtStation(1)
+                            },
+                        })
+                        .collect(),
+                    open: true,
+                    members_can_launch: true,
+                    lab: None,
+                    practice: None,
+                    game: Some(proto::RoomCode("ABC234".into())),
+                    watchable: true,
+                    live_watch: Some(proto::LiveWatch::All),
+                }),
+            }));
+        }
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        if with_party_and_books {
+            for _ in 0..7 {
+                c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+            }
+        }
+        let fire_notices = |c: &mut core::Core| {
+            c.act(UiAction::LateReturn);
+            c.act(UiAction::ReplayImportFailed(
+                "Not a valid replay code (expected arrp1.… container)".into(),
+            ));
+            c.act(UiAction::Profile(ui::ProfileEvent::Notice(
+                ui::codex::FULL.into(),
+            )));
+        };
+        if !arrive_after_open {
+            fire_notices(&mut c);
+        }
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, SafeAreaInsets::default());
+        if arrive_after_open {
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(fire_notices);
+        }
+        let mut final_visible = 0usize;
+        for frame in 1..=6 {
+            app.update();
+            let header_rects: Vec<(QaId, ui::Rect)> = core::with(|c| {
+                c.bounds
+                    .iter()
+                    .filter(|(id, _)| {
+                        matches!(
+                            id.as_str(),
+                            "btn.craft.cancel"
+                                | "input.craft.book_name"
+                                | "input.craft.spell_name"
+                                | "btn.craft.combos"
+                                | "btn.craft.export"
+                                | "btn.craft.import"
+                                | "btn.party.open"
+                                | "btn.feedback.open"
+                                | "btn.craft.duel"
+                                | "btn.craft.save_back"
+                        )
+                    })
+                    .map(|(id, &r)| (id.clone(), r))
+                    .collect()
+            });
+            let testbox_y = core::with(|c| {
+                c.bounds
+                    .get(&ids::CANVAS_CRAFT_TESTBOX.id())
+                    .map_or(0, |r| r.y)
+            });
+            let world = app.world_mut();
+            let mut q = world.query::<(
+                &QaTag,
+                &ComputedNode,
+                &UiGlobalTransform,
+                &InheritedVisibility,
+            )>();
+            let mut visible_now = 0usize;
+            for (tag, cn, xf, vis) in q.iter(world) {
+                if !tag.0.as_str().starts_with("toast.") || !vis.get() {
+                    continue;
+                }
+                visible_now += 1;
+                let r = rect_of(cn, xf);
+                let qr = to_qa_rect(r);
+                assert!(
+                    qr.y + qr.h > testbox_y + 2,
+                    "{case_name} frame {frame}: visible {} at {qr:?} flashed above testbox y={testbox_y}",
+                    tag.0
+                );
+                for (hid, hr) in &header_rects {
+                    assert!(
+                        !overlap(qr, *hr),
+                        "{case_name} frame {frame}: visible {} at {qr:?} flashed over header {} {hr:?}",
+                        tag.0,
+                        hid
+                    );
+                }
+                if expect_left && frame == 6 {
+                    assert!(
+                        qr.x < 100,
+                        "{case_name} frame 6: expected {} below books in left column, got {qr:?}",
+                        tag.0
+                    );
+                }
+            }
+            final_visible = visible_now;
+        }
+        assert_eq!(
+            final_visible, 3,
+            "{case_name}: all 3 notices must be visible by frame 6"
+        );
+    }
+    core::with(|c| *c = core::Core::new());
+}

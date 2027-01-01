@@ -157,6 +157,17 @@ fn free_below(
     gap(start_y, bottom, bottom - start_y, obstacles)
 }
 
+type PlaceNodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ComputedNode,
+        &'static mut UiGlobalTransform,
+        Option<&'static mut Visibility>,
+        Option<&'static mut InheritedVisibility>,
+    ),
+>;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place(
     mut commands: Commands,
@@ -166,9 +177,9 @@ pub(super) fn place(
     window: Single<&Window, With<PrimaryWindow>>,
     safe_area: Res<super::SafeAreaInsets>,
     stack: Query<(Entity, &Children, &Stack, &ChildOf)>,
-    regions: Query<(Entity, &Region, &InheritedVisibility)>,
+    regions: Query<(Entity, &Region)>,
     children: Query<&Children>,
-    mut nodes: Query<(&ComputedNode, &mut UiGlobalTransform)>,
+    mut nodes: PlaceNodes,
     // The cast hint is published on the main thread.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -177,8 +188,10 @@ pub(super) fn place(
         reading.ms = 0.;
         return;
     };
-    let area = |e| nodes.get(e).ok().map(|(n, xf)| rect_of(n, xf));
-    let Some(frame) = area(group) else { return };
+    let Ok((frame_node, frame_xf, ..)) = nodes.get(group) else {
+        return;
+    };
+    let frame = rect_of(frame_node, frame_xf);
     let height = frame.height();
     if height <= 0. {
         return;
@@ -186,9 +199,10 @@ pub(super) fn place(
     let centre = frame.center().x;
     let (y, space) = match stack {
         Stack::Editor => {
-            let Some(strip) = area(parent.parent()) else {
+            let Ok((strip_node, strip_xf, ..)) = nodes.get(parent.parent()) else {
                 return;
             };
+            let strip = rect_of(strip_node, strip_xf);
             (
                 strip.min.y + ((strip.height() - height).max(0.) * 0.5).round(),
                 strip.height(),
@@ -202,13 +216,17 @@ pub(super) fn place(
             let mut testbox_rect: Option<Rect> = None;
             let mut books_rect: Option<Rect> = None;
             let mut visible_regions: Vec<Rect> = Vec::new();
-            for (e, region, visible) in &regions {
-                if !visible.get() || region.0 == "top" {
-                    continue;
-                }
-                let Some(r) = area(e).filter(|r| !r.is_empty()) else {
+            for (e, region) in &regions {
+                let Ok((n, xf, _, iv)) = nodes.get(e) else {
                     continue;
                 };
+                if !iv.is_some_and(|v| v.get()) || region.0 == "top" {
+                    continue;
+                }
+                let r = rect_of(n, xf);
+                if r.is_empty() {
+                    continue;
+                }
                 if region.0 == "testbox" {
                     testbox_rect = Some(testbox_rect.map_or(r, |b| b.union(r)));
                 } else if region.0 == "books" {
@@ -232,39 +250,42 @@ pub(super) fn place(
                 margin,
                 &visible_regions,
             );
-            let hide_probe = |commands: &mut Commands, synced: &mut super::Synced| {
-                commands.entity(group).insert(Visibility::Hidden);
-                synced.notice_clip = Some(Rect::EMPTY);
-                synced.measure_dirty = true;
+            let next = match *col {
+                ForgeColumn::Right if height <= right_space + 0.5 => Ok((right_y, right_space)),
+                ForgeColumn::Right => Err(ForgeColumn::Left),
+                ForgeColumn::Left if height <= left_space + 0.5 => Ok((left_y, left_space)),
+                ForgeColumn::Left if left_space >= right_space => {
+                    synced.forge_col = ForgeColumn::Scroll { left: true };
+                    Ok((left_y, left_space))
+                }
+                ForgeColumn::Left => Err(ForgeColumn::Scroll { left: false }),
+                ForgeColumn::Scroll { left: true } => Ok((left_y, left_space)),
+                ForgeColumn::Scroll { left: false } => Ok((right_y, right_space)),
             };
-            match *col {
-                ForgeColumn::Right => {
-                    if height <= right_space + 0.5 {
-                        (right_y, right_space)
-                    } else {
-                        synced.forge_col = ForgeColumn::Left;
-                        hide_probe(&mut commands, &mut synced);
-                        return;
+            match next {
+                Ok(placed) => placed,
+                Err(next_col) => {
+                    // The group starts hidden; keep it and its descendants hidden immediately
+                    // on probe frames instead of deferring Visibility::Hidden via Commands.
+                    synced.forge_col = next_col;
+                    synced.notice_clip = Some(Rect::EMPTY);
+                    synced.measure_dirty = true;
+                    for entity in std::iter::once(group).chain(children.iter_descendants(group)) {
+                        if let Ok((_, _, vis, iv)) = nodes.get_mut(entity) {
+                            if entity == group
+                                && let Some(mut v) = vis
+                                && *v != Visibility::Hidden
+                            {
+                                *v = Visibility::Hidden;
+                            }
+                            if let Some(mut iv) = iv
+                                && iv.get()
+                            {
+                                *iv = InheritedVisibility::HIDDEN;
+                            }
+                        }
                     }
-                }
-                ForgeColumn::Left => {
-                    if height <= left_space + 0.5 {
-                        (left_y, left_space)
-                    } else if left_space >= right_space {
-                        synced.forge_col = ForgeColumn::Scroll { left: true };
-                        (left_y, left_space)
-                    } else {
-                        synced.forge_col = ForgeColumn::Scroll { left: false };
-                        hide_probe(&mut commands, &mut synced);
-                        return;
-                    }
-                }
-                ForgeColumn::Scroll { left } => {
-                    if left {
-                        (left_y, left_space)
-                    } else {
-                        (right_y, right_space)
-                    }
+                    return;
                 }
             }
         }
@@ -273,20 +294,24 @@ pub(super) fn place(
             let margin = (4. * scale).ceil();
             let half = notices
                 .iter()
-                .filter_map(area)
+                .filter_map(|e| nodes.get(e).ok().map(|(n, xf, ..)| rect_of(n, xf)))
                 .map(|r| r.width() * 0.5)
                 .fold(0., f32::max);
             let mut top = frame.min.y;
             let mut bottom = (window.height() - safe_area.bottom) * scale;
             let mut obstacles = Vec::new();
-            for (e, region, visible) in &regions {
-                // HUD regions exist only while shown. The joystick is persistent.
-                if region.0 == "joystick" && !visible.get() {
-                    continue;
-                }
-                let Some(r) = area(e).filter(|r| !r.is_empty()) else {
+            for (e, region) in &regions {
+                let Ok((n, xf, _, iv)) = nodes.get(e) else {
                     continue;
                 };
+                // HUD regions exist only while shown. The joystick is persistent.
+                if region.0 == "joystick" && !iv.is_some_and(|v| v.get()) {
+                    continue;
+                }
+                let r = rect_of(n, xf);
+                if r.is_empty() {
+                    continue;
+                }
                 match region.0 {
                     "top" => top = r.max.y + margin,
                     "watch" if *watching => bottom = bottom.min(r.min.y - margin),
@@ -330,12 +355,26 @@ pub(super) fn place(
     } else {
         reading.ms = 0.;
     }
+    let reveal_forge = matches!(stack, Stack::Forge(_));
     for entity in std::iter::once(group).chain(children.iter_descendants(group)) {
-        if let Ok((_, mut xf)) = nodes.get_mut(entity) {
+        if let Ok((_, mut xf, vis, iv)) = nodes.get_mut(entity) {
             let mut transform = xf.affine();
             transform.translation = target + (transform.translation - origin) * factor;
             transform.matrix2 *= factor;
             *xf = transform.into();
+            if reveal_forge {
+                if entity == group
+                    && let Some(mut v) = vis
+                    && *v != Visibility::Inherited
+                {
+                    *v = Visibility::Inherited;
+                }
+                if let Some(mut iv) = iv
+                    && !iv.get()
+                {
+                    *iv = InheritedVisibility::VISIBLE;
+                }
+            }
             if let Some(clip) = synced.notice_clip {
                 commands.entity(entity).insert(
                     CalculatedClip::default().with_rect(clip, &UiGlobalTransform::default()),

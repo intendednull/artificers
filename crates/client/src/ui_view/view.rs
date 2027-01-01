@@ -1108,7 +1108,10 @@ pub fn build(
                                 && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
                         });
                     } else if in_desktop_forge {
-                        group.insert(super::notices::Stack::Forge(ctx.forge_col));
+                        group.insert((
+                            super::notices::Stack::Forge(ctx.forge_col),
+                            Visibility::Hidden,
+                        ));
                     }
                     group.with_children(|r| {
                         for (id, n) in toasts {
