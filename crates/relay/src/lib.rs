@@ -381,6 +381,11 @@ impl Relay {
         self.app.activity.sockets.get()
     }
 
+    /// Bytes currently held across live-room history pools on this Machine.
+    pub fn history_bytes(&self) -> usize {
+        self.rooms.history.bytes()
+    }
+
     /// Keeps the idle time that `/healthz` reports, and resolves with it once there has been no
     /// room, party or socket for `after` (`None`: never). By then the relay takes no new rooms or
     /// parties and accepts no connections, and the process should exit.
