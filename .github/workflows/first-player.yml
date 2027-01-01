@@ -11,7 +11,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: first-player-50b
+  group: first-player-50c
   cancel-in-progress: true
 
 jobs:

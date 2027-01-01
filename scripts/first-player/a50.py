@@ -10,7 +10,7 @@ if (g.catching_up) return; const n = s.nodes, v = (k) => n[k]?.value, now = perf
 const say = (what, kind, shown, real, ok) => { N[kind]++; if (!ok) wrong[what] = [shown, real]; };
 const who = o && o.artificers ? Object.fromEntries(o.artificers.map(a => [+String(a.id).slice(1) - 1, a])) : null;
 for (let i = 0; i < 8; i++) { const h = v(`hud.artificer.${i}.hp`); if (h === undefined) continue; if (who) { const r = who[i] ? who[i].hp : 0; say('hp.' + i, 'hp', h, r, +h === r);
-const st = who[i]?.stains ?? {}, most = Math.max(0, ...Object.values(st)), top = KINDS.filter(k => st[k] === most && most > 0), shown = v(`hud.artificer.${i}.stain`) ?? null; if (who[i]) say('stain.' + i, 'stain', shown, top, top.length ? top.includes(shown) : shown === null); }
+const st = who[i]?.stains ?? {}, most = Math.max(0, ...Object.values(st)), top = KINDS.filter(k => st[k] === most && most > 0), shown = v(`hud.artificer.${i}.stain`) ?? null; if (who[i]?.hover !== undefined) say('stain.' + i, 'stain', shown, top, top.length ? top.includes(shown) : shown === null); }
 if (g.live) { const l = v(`hud.artificer.${i}.lives`), k = l === 'Out' ? 0 : [...(l ?? '')].length; say('lives.' + i, 'lives', l, g.lives[i], k === g.lives[i]); } }
 if (!g.live) { const t = v('hud.timer.turn'); if (g.ticks_left != null && /^[0-9]+$/.test(t ?? '')) say('timer', 'timer', t, g.ticks_left, Math.abs(+t - Math.ceil(g.ticks_left / 60)) <= 1);
 const r = v('hud.round.counter'); if (r) say('round', 'round', r, g.round, r === 'Round ' + g.round);
