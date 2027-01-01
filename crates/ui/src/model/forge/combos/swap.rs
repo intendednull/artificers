@@ -161,9 +161,7 @@ impl Trial {
         };
         s.choice = (s.choice as isize + by).rem_euclid(s.choices.len() as isize) as usize;
         let b = &s.choices[s.choice];
-        self.pick = 1;
         self.spells[1].clone_from(&b.spell);
-        *self.book.slot_mut(slot).unwrap().0 = b.spell.clone();
         self.display.recipes[1] = glyphs(t, &b.spell);
         self.display.result[1] = format!("Swap · {}", b.name);
         let max = sim::BOOK_MAX_PTS;
@@ -178,6 +176,7 @@ impl Trial {
         } else {
             format!("With B · Book {} / {max} pts", b.total)
         };
+        self.show_side(slot, 1);
     }
 }
 
@@ -397,6 +396,46 @@ mod tests {
         try_action(&mut m, UiAction::Key("Ctrl+KeyZ".into()));
         assert!(m.books_on_desk().same(&before));
         assert!(m.books_on_desk().entries[0].handle.is_none());
+    }
+
+    #[test]
+    fn a_screen_change_discards_the_swap_without_writing_anything() {
+        let mut m = starter();
+        let saved = m.codex.clone();
+        let draft = m.active_book();
+        try_action(&mut m, UiAction::Click(BTN_CRAFT_TRY_SWAP.id()));
+        assert!(m.swapping());
+        let out = m.update(UiAction::TrialEnded(sim::Outcome::Draw));
+        assert!(!m.swapping());
+        assert_eq!(m.active_book(), draft);
+        assert!(m.codex.same(&saved));
+        assert!(!m.modals().contains(&Modal::ConfirmDiscard));
+        assert!(!out.iter().any(|e| matches!(e, UiEffect::Storage(_))));
+    }
+
+    #[test]
+    fn the_swap_picker_starts_from_the_original_each_time_and_preserves_the_previous_undo() {
+        let mut m = starter();
+        let original = m.active_book();
+        try_action(&mut m, UiAction::Key("KeyS".into()));
+        try_action(&mut m, UiAction::Key("KeyK".into()));
+        let kept = m.active_book();
+        try_action(&mut m, UiAction::Key("KeyS".into()));
+        for (target, _) in m.options(&SELECT_COMBO_RUNE.id()) {
+            try_action(
+                &mut m,
+                UiAction::Select {
+                    id: SELECT_COMBO_RUNE.id(),
+                    option: target,
+                },
+            );
+            assert_eq!(&m.comparison_spells().unwrap()[0], kept.slot(0).unwrap().0);
+            assert!(sim::validate_spellbook(&m.cat.tables, m.forge_preview().0).is_ok());
+        }
+        try_action(&mut m, UiAction::Key("Escape".into()));
+        assert_eq!(m.active_book(), kept);
+        try_action(&mut m, UiAction::Click(BTN_CRAFT_CLEAR_SPELL.id()));
+        assert_eq!(m.active_book(), original);
     }
 
     #[test]

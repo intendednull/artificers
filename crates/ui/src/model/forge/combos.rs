@@ -696,6 +696,14 @@ fn practice_book(t: &sim::Tables) -> Spellbook {
 }
 
 impl Trial {
+    fn show_side(&mut self, slot: u8, side: usize) {
+        self.pick = side;
+        if let Some((spell, _)) = self.book.slot_mut(slot) {
+            spell.clone_from(&self.spells[side]);
+            self.book.spell_names[usize::from(slot)].clone_from(&self.labels[side]);
+        }
+    }
+
     fn build(t: &sim::Tables, slot: u8, pair: usize) -> Option<Self> {
         let demo = lessons(t).get(pair)?;
         let spells = [demo.resolve(t, 0)?, demo.resolve(t, 1)?];
@@ -773,11 +781,7 @@ impl Trial {
             self.display.result = self.spells.each_ref().map(|s| cadence(t, s));
         }
         self.display.recipes = self.spells.each_ref().map(|s| glyphs(t, s));
-        self.pick = 1;
-        if let Some((spell, _)) = self.book.slot_mut(slot) {
-            *spell = self.spells[1].clone();
-        }
-        self.book.spell_names[usize::from(slot)].clone_from(&self.labels[1]);
+        self.show_side(slot, 1);
     }
 
     /// B is the draft as it stands, beside the version from before the edit.
@@ -995,11 +999,7 @@ impl UiModel {
             "btn.combo.a" | "btn.combo.b" => {
                 let f = &mut self.forge;
                 if let Some(t) = &mut f.trial {
-                    t.pick = usize::from(id == "btn.combo.b");
-                    if let Some((s, _)) = t.book.slot_mut(f.spell) {
-                        *s = t.spells[t.pick].clone();
-                        t.book.spell_names[usize::from(f.spell)].clone_from(&t.labels[t.pick]);
-                    }
+                    t.show_side(f.spell, usize::from(id == "btn.combo.b"));
                     f.testbox_readout = None;
                     // An explicit tap always fires, including the active row.
                     return vec![UiEffect::Testbox(TestboxOp::Retry)];
