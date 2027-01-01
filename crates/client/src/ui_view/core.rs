@@ -1054,6 +1054,11 @@ mod tests {
                 proto::SeatKind::Bot(proto::BotKind::Easy)
             );
             assert_eq!(room.lobby.config.mode == sim::MatchMode::Live, live);
+            assert_eq!(
+                room.lobby.config.sudden_death.calamity,
+                Some(sim::Calamity::LavaTide),
+                "one tap never brings the optional finale"
+            );
             assert_eq!(c.snapshot().active_screen.as_str(), "screen.match_hud");
         }
     }

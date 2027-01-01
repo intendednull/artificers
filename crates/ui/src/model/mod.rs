@@ -332,6 +332,8 @@ pub struct UiModel {
     /// `Create Room` offers a room without a server. The messages that recommend one ask here too, so none of them
     /// points to a button that isn't there.
     offers_p2p_host: bool,
+    /// Whether hosts can choose the Alchemical Storm ([`proto::ALCHEMICAL_STORM_OFFERED`]).
+    storm_offered: bool,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
     errs: BTreeMap<QaId, String>,
@@ -427,6 +429,7 @@ impl UiModel {
             rooms_refused: false,
             can_reload: cfg!(target_arch = "wasm32"),
             offers_p2p_host: true,
+            storm_offered: proto::ALCHEMICAL_STORM_OFFERED,
             pending: None,
             errs: BTreeMap::new(),
             last_rejection: None,

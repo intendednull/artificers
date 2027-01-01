@@ -9,6 +9,11 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The next browser update on top of v0.47.0** (built, not released; same `sim_id` and protocol):
+
+- **Hosts can choose a second finale, the Alchemical Storm,** under Match Rules → Sudden Death, in turns and in both Live modes. Rising Lava Tide stays the default in every new room and one-tap fight; a rematch keeps what its host chose. `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` takes it out again. See [the weather rules](creative-design.md#alchemical-storm).
+  A desktop game of v0.47.0 can join and plays the host's storm tick for tick, because every page builds its match from the start that the room sends. Only its lobby says Rising Lava Tide. If that player runs the lobby and changes a rule there, the room goes back to the tide, for everybody.
+
 **v0.47.0 · SIM 47 · room protocol 12** (2027-01-01)
 
 - **Powder kegs can throw you into the next blast.** A few sparks no longer stop you in midair. Another keg can change your direction, but a wall still stops you. See [the keg tests](playtest/keg-launches.md).
