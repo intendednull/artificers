@@ -285,7 +285,7 @@ a spell or outfit never equips an unsaved draft.
 | `btn.hub.menu` | Button | Esc | Lab options opens from the Simulator or Escape with sound, station shortcuts, Settings, Profile and `btn.hub.reset_lab` | Refreshes the workshop without changing saved data |
 | `btn.hub.back` | Button | Esc | Returns from either panel | No room created |
 | `btn.title.quick_duel` | Button (Primary) | `Enter` inside the Simulator | Starts a Quick Duel. A solo player faces a bot. | Always available offline |
-| `btn.title.create_room` | Button | `C` | Opens `modal.lobby_create` (Fly Relay primary; browser P2P fallback) | On Native: checks `<origin>/version.json` first (`modal.version_mismatch` on skew) |
+| `btn.title.create_room` | Button | `C` | Opens `modal.lobby_create` (Fly Relay) | On Native: checks `<origin>/version.json` first (`modal.version_mismatch` on skew) |
 | `btn.title.join_room` | Button | `J` | Opens `modal.lobby_join` (6-char room code or `?room=` link; browser P2P fallback) | Same Native version check |
 | `btn.title.spellcraft` | Button | `F` | Navigates to `screen.spellcraft` | Always available offline |
 | `btn.title.world_canvas` | Button | `B` | Navigates to `screen.world_canvas` (`panel.mobile.editor_gate` on `CompactTouch`) | Always available offline |
@@ -306,8 +306,8 @@ a spell or outfit never equips an unsaved draft.
 | `modal.lobby_create` | `input.create.player_name` | TextInput | 1–16 char Artificer display name (defaults to `Artificer-XXXX`) | Empty → `err.create.empty_name` |
 | `modal.lobby_create` | `select.create.visibility` | Select | `Private (Code Only)` selected; `Public Room` disabled in v1 | — |
 | `modal.lobby_create` | `select.create.mode` | Select | `Quick Duel (1v1)` / `Squad Skirmish` / `Arcane Party (FFA)` | — |
-| `modal.lobby_create` | `btn.create.confirm` | Button | Allocates **Fly Relay (WebSocket)** room → `screen.lobby_room` | Timeout/5xx → `err.create.server_failed` + Retry & browser `btn.create.p2p_host` |
-| `modal.lobby_create` | `btn.create.p2p_host` | Button (Web only) | Starts **Serverless P2P Fallback (WebRTC)** (`modal.p2p_host`); absent on Native (`native-spec.md` §5.2) | — |
+| `modal.lobby_create` | `btn.create.confirm` | Button | Allocates **Fly Relay (WebSocket)** room → `screen.lobby_room` | Timeout/5xx → `err.create.server_failed` + Retry |
+| `modal.lobby_create` | `btn.create.p2p_host` | Button (Web only) | Starts **Serverless P2P Fallback (WebRTC)** (`modal.p2p_host`). **Hidden since 2027-01-01** (`P2P_HOST_OFFERED` in `crates/ui/src/model/mod.rs`), with the advice to use it and its warning on phones; absent on Native (`native-spec.md` §5.2) | — |
 | `modal.lobby_create` | `btn.create.cancel` | Button (`Esc`) | Closes modal → `screen.title` | — |
 | `modal.lobby_join` | `input.join.room_code` | TextInput | 6-char Fly Relay code (auto-uppercase; extracts `?room=` links) | Invalid format → `err.join.invalid_format`; P2P code pasted on Native → `err.join.p2p_browser_only` |
 | `modal.lobby_join` | `btn.join.paste_code` | Button | Pastes room code or URL from clipboard | Clipboard denied → hint |

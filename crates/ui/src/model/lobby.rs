@@ -2912,6 +2912,35 @@ mod tests {
     }
 
     #[test]
+    fn the_game_hides_hosting_without_a_server_and_still_joins_such_a_room() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        for failed in [false, true] {
+            if failed {
+                m.update(UiAction::CreateFailed);
+            }
+            let view = m.view();
+            assert_eq!(view.open_modals, [ids::MODAL_LOBBY_CREATE.id()]);
+            assert!(!view.nodes.contains_key(&ids::BTN_CREATE_P2P_HOST.id()));
+            assert!(
+                m.update(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()))
+                    .is_empty()
+            );
+            for (id, node) in &m.view().nodes {
+                let tip = node.tooltip.as_ref().map(|t| t.summary.as_str());
+                let texts = [Some(node.label.as_str()), node.value.as_deref(), tip];
+                assert!(!texts.iter().flatten().any(|t| t.contains("P2P")), "{id:?}");
+            }
+        }
+        m.update(UiAction::Click(ids::BTN_CREATE_CANCEL.id()));
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        m.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        assert_eq!(m.view().open_modals, [ids::MODAL_P2P_JOIN.id()]);
+    }
+
+    #[test]
     fn a_choice_after_a_failed_new_room_replaces_the_last_match() {
         for (last, now) in [
             (LiveMode::Crown, LiveMode::Standing),

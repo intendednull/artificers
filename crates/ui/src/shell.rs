@@ -1329,9 +1329,12 @@ pub struct HeadlessShell<R = LoopbackRooms, S = MemStorage, M = ScriptedSim, P =
 }
 
 impl HeadlessShell {
-    /// The stub catalog and stub services, booted.
+    /// The stub catalog and stub services, booted. It offers hosting without a server, which the game keeps hidden
+    /// ([`crate::model::P2P_HOST_OFFERED`]), so that the suites still walk through it.
     pub fn stub() -> HeadlessShell {
-        HeadlessShell::with_catalog(Arc::new(Catalog::stub()))
+        let mut s = HeadlessShell::with_catalog(Arc::new(Catalog::stub()));
+        s.model.offer_p2p_host(true);
+        s
     }
 
     pub fn with_catalog(cat: Arc<Catalog>) -> HeadlessShell {
@@ -1367,6 +1370,7 @@ impl HeadlessShell {
             clipboard: None,
             external_clipboard: self.external_clipboard,
         };
+        s.model.offer_p2p_host(self.model.offers_p2p_host);
         s.boot();
         s
     }

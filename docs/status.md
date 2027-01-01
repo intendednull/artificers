@@ -15,6 +15,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   A desktop game of v0.47.0 can join and plays the host's storm tick for tick, because every page builds its match from the start that the room sends. Only its lobby says Rising Lava Tide. If that player runs the lobby and changes a rule there, the room goes back to the tide, for everybody.
 - **Crown Hunt is now called Usurp.** The rules are the same. Older entries below keep the old name.
 - **The lobby's map box ends with its column on phones.** With cutouts at 640x360 it stood up to 20 px past it, beside either Live mode.
+- **Create Room no longer offers "Host Serverless P2P",** nor the advice to use it or its warning on phones. Joining such a room with a link or a code still works. `P2P_HOST_OFFERED` in `crates/ui/src/model/mod.rs` brings it back; `?p2p_host=1` shows it for the walk `--p2p`.
 
 **v0.47.0 · SIM 47 · room protocol 12** (2027-01-01)
 

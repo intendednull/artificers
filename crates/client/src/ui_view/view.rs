@@ -6508,8 +6508,8 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             .and_then(|n| n.value.as_deref())
             .filter(|s| !s.is_empty());
         let mut buckets: BTreeMap<&'static str, Vec<(usize, &QaId, &UiNode)>> = BTreeMap::new();
-        // Without a server the way to a room is to host it oneself. On a phone that button would be scrolled away
-        // just when the message recommends it.
+        // Without a server the way to a room is to host it oneself, where that is offered. On a phone that button would
+        // be scrolled away just when the message recommends it.
         let instead = compact && (snap.nodes).contains_key(&ui::ids::ERR_CREATE_SERVER_FAILED.id());
         for (id, n) in &snap.nodes {
             let s = id.as_str();
@@ -6628,11 +6628,13 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         },
                     ));
                 }
-                if matches!(
-                    modal.as_str(),
-                    "modal.lobby_create" | "modal.p2p_host" | "modal.p2p_join"
-                ) && let Some(warning) = crate::lifecycle::p2p_compact_warning(ctx.layout)
-                {
+                let p2p = match modal.as_str() {
+                    "modal.lobby_create" => {
+                        (snap.nodes).contains_key(&ui::ids::BTN_CREATE_P2P_HOST.id())
+                    }
+                    other => matches!(other, "modal.p2p_host" | "modal.p2p_join"),
+                };
+                if p2p && let Some(warning) = crate::lifecycle::p2p_compact_warning(ctx.layout) {
                     panel.spawn((
                         Text::new(warning),
                         t.body_font_px(10.0),

@@ -4003,6 +4003,7 @@ pub(super) mod tests {
 
         // 1. P2P Host: rematch disabled with clear P2P tooltip, clicking is ignored, Main Menu works.
         let mut host = UiModel::new(cat.clone(), 1);
+        host.offer_p2p_host(true);
         host.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         host.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
         host.update(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
