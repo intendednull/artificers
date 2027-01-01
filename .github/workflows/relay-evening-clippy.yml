@@ -1,0 +1,44 @@
+name: Relay evening workspace clippy
+on:
+  push:
+    branches:
+      - wip/relay-evening-clippy
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+jobs:
+  clippy:
+    name: Workspace clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v0-rust-release-client-client
+          add-job-id-key: false
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Fmt, deps, and workspace clippy
+        shell: bash
+        run: |
+          nix develop --command bash -euo pipefail -c '
+            cargo fmt --all --check
+            scripts/check-deps.sh
+            cargo clippy --workspace --all-targets -- -D warnings
+            cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
+            cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings
+          '
