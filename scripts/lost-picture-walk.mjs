@@ -329,7 +329,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   async function ownTurn(firstLoss) {
     await until('two minutes since the first loss', async () => Date.now() - firstLoss > COOLDOWN_MS + 2_000, 130_000);
     await turnOf(B, A, 0);
-    await turnOf(A, B, 1_200);
+    await turnOf(A, B, 900);
     const look = async () => {
       const [g, s, o] = [await A.game('state'), await A.snap(), await A.game('observe', 'brief')];
       const value = (id) => s.nodes[id]?.value ?? s.nodes[id]?.label ?? null;
@@ -352,7 +352,8 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     await cast('own-turn-cast');
   }
 
-  if (part !== 'late') {
+  // With a bot left in the match a surrender does not end it. The equal worlds after the cast are the proof there.
+  if (part !== 'late' && !(part === 'host' && live)) {
     await A.act({ Key: 'Escape' });
     await A.click('btn.pause.forfeit');
     await A.click('btn.forfeit.confirm');
