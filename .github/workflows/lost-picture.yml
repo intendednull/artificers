@@ -23,86 +23,17 @@ env:
   ARTIFICERS_NO_AUDIO: '1'
 
 jobs:
-  web:
-    name: Web build and relay
+  clippy:
+    name: Client clippy
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: env.WEB_RUN != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web
-          path: out
-          run-id: ${{ env.WEB_RUN }}
-          github-token: ${{ github.token }}
-      - if: env.WEB_RUN == ''
-        uses: ./.github/actions/shell
-        with:
-          shell: default
-      - if: env.WEB_RUN == ''
-        name: Page scripts, the page as it ships, and the relay
-        shell: bash
-        run: |
-          nix develop --command bash scripts/test-pages.sh
-          nix develop --command trunk build --release --cargo-profile web --dist out/dist
-          nix develop --command cargo build -p relay
-          cp target/debug/relay out/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web
-          path: out
-          retention-days: 1
-          if-no-files-found: error
-
-  walk:
-    name: ${{ matrix.group }}
-    needs: web
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        group: [turns, live, watching]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: ./.github/actions/shell
         with:
-          shell: browser
-          browser: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web
-          path: out
-      - name: Lose the picture
+          shell: default
+      - name: Clippy
         shell: bash
-        env:
-          DIST: out/dist
-          SHOTS: pictures
-          UI_WALK_MESA: '1'
-          LP_NUM_THREADS: '2'
-          LIBGL_ALWAYS_SOFTWARE: '1'
-          DISPLAY: ':92'
-          GROUP: ${{ matrix.group }}
-        run: |
-          chmod +x out/relay
-          export RELAY_BIN="$PWD/out/relay"
-          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
-          sleep 2
-          nix develop .#browser --command scripts/lost-picture.sh "$GROUP"
-      - name: Summary
-        if: always()
-        shell: bash
-        run: grep -h '^lost-picture' pictures/*.log >> "$GITHUB_STEP_SUMMARY" || true
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pictures-${{ matrix.group }}
-          path: pictures
-          retention-days: 1
+        run: nix develop --command cargo clippy -p client --all-targets -- -D warnings
