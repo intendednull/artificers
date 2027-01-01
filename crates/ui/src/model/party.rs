@@ -439,7 +439,7 @@ impl UiModel {
                     self.modals.clear();
                     self.suggest_create_mode();
                     self.lobby.create_name = self.profile_name.clone();
-                    self.lobby.next_setup = None;
+                    self.lobby.retry = None;
                     self.submit_create(crate::RoomTransport::Relay)
                 }
                 None => Vec::new(),
@@ -2127,6 +2127,127 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
         assert!(sh.model.party().unwrap().game.is_none());
         assert_eq!(sh.effects.iter().filter(|e| publishes(e)).count(), 2);
+    }
+
+    /// The rules of a finished match go to the one room that "New Room" makes after it. That room failed, and the
+    /// next Quick Duel got its finale, its rules and its map without anybody choosing them.
+    #[test]
+    fn a_failed_new_room_leaves_nothing_behind_for_the_next_duel() {
+        use crate::model::hud::tests::two_player_lobby;
+        use crate::model::live_mode::LiveMode;
+        let mut sh = leader();
+        let mut state = sh.model.party().unwrap().clone();
+        state.members.push(PartyMember {
+            id: MemberId(9),
+            name: "Mira".into(),
+            presence: Presence::InLab,
+            online: true,
+        });
+        let map = sh.model.catalog().arenas.last().unwrap().1.to_bytes();
+        let map = sim::BlobHash::of(&map);
+        let storm = Some(sim::Calamity::AlchemicalStorm);
+        let m = &mut sh.model;
+        m.update(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+
+        // What a new room is asked to play, and where.
+        let opens = |m: &mut crate::UiModel| {
+            let mut lobby = two_player_lobby();
+            lobby.started = false;
+            let out = m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(proto::SeatId(0)),
+            });
+            let rules = out.iter().find_map(|e| match e {
+                UiEffect::Lobby(proto::LobbyOp::SetConfig(c)) => Some(c.clone()),
+                _ => None,
+            });
+            let level = out.iter().find_map(|e| match e {
+                UiEffect::Lobby(proto::LobbyOp::SetLevel(l)) => Some(*l),
+                _ => None,
+            });
+            (rules, level)
+        };
+        let creates = |out: &[UiEffect]| {
+            out.iter().find_map(|e| match e {
+                UiEffect::CreateRoom { mode, .. } => Some(*mode),
+                _ => None,
+            })
+        };
+
+        let mut ended = two_player_lobby();
+        LiveMode::Crown.set(&mut ended.config);
+        ended.config.sudden_death.calamity = storm;
+        ended.config.hp = 77;
+        ended.level = Some(map);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(ended),
+            seat: Some(proto::SeatId(0)),
+        });
+        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+            gave_up: false,
+            why: None,
+        })));
+        let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert_eq!(creates(&out), Some(sim::MatchMode::Live));
+        m.update(UiAction::CreateFailed);
+        let shown =
+            |m: &crate::UiModel| m.view().nodes[&ids::SELECT_CREATE_MODE.id()].value.clone();
+        assert_eq!(shown(m).as_deref(), Some(LiveMode::Crown.name()));
+
+        // Once more, and once more after that failed too: the same rules on the same map.
+        for failures in 0..2 {
+            let mut m = m.clone();
+            for _ in 0..failures {
+                m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
+                m.update(UiAction::CreateFailed);
+            }
+            let out = m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
+            assert_eq!(creates(&out), Some(sim::MatchMode::Live));
+            let (rules, level) = opens(&mut m);
+            let rules = rules.expect("the last match's rules");
+            assert_eq!(rules.sudden_death.calamity, storm, "{failures}");
+            assert_eq!(LiveMode::of(&rules), Some(LiveMode::Crown));
+            assert_eq!((rules.hp, level), (77, Some(map)));
+        }
+
+        // Given up, in either way.
+        for give_up in [
+            UiAction::Click(ids::BTN_CREATE_CANCEL.id()),
+            UiAction::Key("Escape".into()),
+        ] {
+            let mut m = m.clone();
+            m.update(give_up.clone());
+            assert!(m.view().open_modals.is_empty(), "{give_up:?}");
+            m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+
+            // Create Room starts with the player's own choice again.
+            let mut window = m.clone();
+            window.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+            assert_eq!(shown(&window).as_deref(), Some("Quick Duel (1v1)"));
+
+            let play = |m: &mut crate::UiModel, id: ids::FixedId| {
+                let out = m.update(UiAction::Click(id.id()));
+                assert_eq!(creates(&out), Some(sim::MatchMode::Duel), "{give_up:?}");
+            };
+            play(&mut m, ids::BTN_TITLE_QUICK_DUEL);
+            // A duel that fails is tried again as a duel.
+            let mut again = m.clone();
+            again.update(UiAction::CreateFailed);
+            assert_eq!(shown(&again).as_deref(), Some("Quick Duel (1v1)"));
+            play(&mut again, ids::BTN_CREATE_RETRY);
+            for mut m in [m, again] {
+                // Nothing is asked for: the room keeps the rules and the map it opened with.
+                assert_eq!(opens(&mut m), (None, None), "{give_up:?}");
+                let rules = &m.room().unwrap().lobby.config;
+                assert_eq!(*rules, sim::MatchConfig::duel());
+                assert_eq!(rules.sudden_death.calamity, Some(sim::Calamity::LavaTide));
+            }
+        }
     }
 
     #[test]

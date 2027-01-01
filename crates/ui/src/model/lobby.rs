@@ -272,10 +272,11 @@ pub(super) struct LobbyForms {
     /// The player picked `create_mode`; until then a party of three or more starts with
     /// Arcane Party.
     mode_chosen: bool,
-    /// `New Room` after a relay match: the match's rules and map, for the room being created.
-    pub(super) next_setup: Option<(sim::MatchConfig, Option<sim::BlobHash>)>,
+    /// What `Create Room` shows and sends again after a failed creation that didn't come from it. Whatever opens the
+    /// window sets this, so that it never outlives the window.
+    pub(super) retry: Option<RoomRules>,
     /// What the pending `CreateRoom` asked for.
-    pub(super) creating: Option<RoomTransport>,
+    pub(super) creating: Option<Creation>,
     pub(super) join_code: String,
     pub(super) join_name: String,
     /// Host: the last generated invite.
@@ -286,6 +287,45 @@ pub(super) struct LobbyForms {
     invite_in: String,
     /// Guest: the generated answer.
     answer_out: Option<String>,
+}
+
+/// The rules of a room that is being made. They belong to that one creation ([`Creation`]).
+#[derive(Clone, Debug)]
+pub(super) enum RoomRules {
+    /// An entry of [`MODES`] with its usual rules.
+    Mode(u8),
+    /// `New Room` after a relay match: that match's rules and map once more.
+    Again(Box<sim::MatchConfig>, Option<sim::BlobHash>),
+}
+
+impl RoomRules {
+    /// The entry of [`MODES`].
+    fn mode(&self) -> u8 {
+        match self {
+            Self::Mode(mode) => *mode,
+            Self::Again(config, _) => create_mode_of(config),
+        }
+    }
+
+    fn live_mode(&self) -> Option<LiveMode> {
+        LiveMode::by_name(MODES.get(usize::from(self.mode()))?)
+    }
+
+    fn match_mode(&self) -> sim::MatchMode {
+        match self.mode() {
+            _ if self.live_mode().is_some() => sim::MatchMode::Live,
+            1 => sim::MatchMode::Squad,
+            2 => sim::MatchMode::FreeForAll,
+            _ => sim::MatchMode::Duel,
+        }
+    }
+}
+
+/// A `CreateRoom` under way. It ends with the room or with the failure, and its rules with it.
+#[derive(Clone, Debug)]
+pub(super) struct Creation {
+    pub(super) transport: RoomTransport,
+    pub(super) rules: RoomRules,
 }
 
 /// How the local client is in its room.
@@ -533,9 +573,9 @@ impl UiModel {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0);
         if id.as_str() == "select.create.mode" {
             let chosen = pos(MODES) as u8;
-            if chosen != self.lobby.create_mode {
+            if chosen != self.window_rules().mode() {
                 // A new choice, not the last match's rules once more.
-                self.lobby.next_setup = None;
+                self.lobby.retry = None;
             }
             self.lobby.create_mode = chosen;
             self.lobby.mode_chosen = true;
@@ -753,38 +793,42 @@ impl UiModel {
             return Vec::new();
         }
         self.errs.remove(&ids::ERR_CREATE_SERVER_FAILED.id());
-        self.lobby.creating = Some(transport);
+        let rules = self.window_rules();
+        vec![self.create_room(name, rules.match_mode(), transport, rules)]
+    }
+
+    /// Every room made elsewhere than in this page starts here and brings its own rules.
+    pub(super) fn create_room(
+        &mut self,
+        name: String,
+        mode: sim::MatchMode,
+        transport: RoomTransport,
+        rules: RoomRules,
+    ) -> UiEffect {
+        self.lobby.creating = Some(Creation { transport, rules });
         self.set_pending(Pending::Create);
-        let mode = self.create_match_mode();
-        vec![UiEffect::CreateRoom {
+        UiEffect::CreateRoom {
             name,
             mode,
             transport,
-        }]
-    }
-
-    fn created_live_mode(&self) -> Option<LiveMode> {
-        LiveMode::by_name(MODES.get(usize::from(self.lobby.create_mode))?)
-    }
-
-    fn create_match_mode(&self) -> sim::MatchMode {
-        match self.lobby.create_mode {
-            _ if self.created_live_mode().is_some() => sim::MatchMode::Live,
-            1 => sim::MatchMode::Squad,
-            2 => sim::MatchMode::FreeForAll,
-            _ => sim::MatchMode::Duel,
         }
+    }
+
+    /// What `Create Room` shows and sends.
+    fn window_rules(&self) -> RoomRules {
+        let chosen = RoomRules::Mode(self.lobby.create_mode);
+        self.lobby.retry.clone().unwrap_or(chosen)
     }
 
     pub(super) fn create_failed(&mut self) -> Vec<UiEffect> {
         self.pending = None;
-        self.lobby.creating = None;
+        let failed = self.lobby.creating.take();
         if self.lobby.create_name.is_empty() {
             self.lobby.create_name = self.profile_name.clone();
         }
         // `New Room` after a match never went through this window: show what is still to be sent.
-        if let Some((config, _)) = &self.lobby.next_setup {
-            self.lobby.create_mode = create_mode_of(config);
+        if !self.modals.contains(&Modal::LobbyCreate) {
+            self.lobby.retry = failed.map(|c| c.rules);
         }
         self.open(Modal::LobbyCreate);
         self.reject(
@@ -946,7 +990,11 @@ impl UiModel {
     pub(super) fn room_joined(&mut self, lobby: LobbyState, seat: Option<SeatId>) -> Vec<UiEffect> {
         let pending = self.pending();
         self.pending = None;
-        let kind = match (pending, self.lobby.creating.take()) {
+        let creation = self.lobby.creating.take();
+        let rules = (creation.as_ref())
+            .filter(|_| pending == Some(Pending::Create))
+            .map(|c| c.rules.clone());
+        let kind = match (pending, creation.map(|c| c.transport)) {
             (Some(Pending::QuickDuel | Pending::CraftDuel), _) => RoomKind::Local,
             (_, Some(RoomTransport::P2pHost)) => RoomKind::P2pHost,
             (_, Some(RoomTransport::Local)) => RoomKind::Local,
@@ -1012,15 +1060,12 @@ impl UiModel {
         });
         // The room after a match plays by the same rules on the same map. A map this player does
         // not have stays behind, with the gravity and wind that belong to it.
-        let next = self
-            .lobby
-            .next_setup
-            .take()
-            .filter(|_| kind == RoomKind::Relay && pending == Some(Pending::Create));
-        if let Some((mut cfg, level)) = next
+        if kind == RoomKind::Relay
+            && let Some(RoomRules::Again(cfg, level)) = &rules
             && seat == Some(lobby.admin)
             && !lobby.started
         {
+            let mut cfg = (**cfg).clone();
             match level.and_then(|l| Some((l, self.arena_name(Some(l))?))) {
                 Some((level, name)) => {
                     map_name = name;
@@ -1039,9 +1084,11 @@ impl UiModel {
             && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
         {
             let mut cfg = lobby.config.clone();
-            let created = pending == Some(Pending::Create) && kind != RoomKind::Local;
-            if created && kind == RoomKind::Relay {
-                cfg.mode = self.create_match_mode();
+            let created = rules.filter(|_| kind != RoomKind::Local);
+            if kind == RoomKind::Relay
+                && let Some(rules) = &created
+            {
+                cfg.mode = rules.match_mode();
             }
             let mut changed = false;
             let calamity = proto::fallback_calamity(cfg.sudden_death.calamity, self.storm_offered);
@@ -1050,10 +1097,10 @@ impl UiModel {
                 changed = true;
             }
             // `CreateRoom` carries the mode alone. The room needs the rules of this one, too.
-            if created && let Some(mode) = self.created_live_mode() {
+            if let Some(mode) = created.and_then(|r| r.live_mode()) {
                 let before = cfg.live_rules;
                 mode.set(&mut cfg);
-                changed = cfg.live_rules != before;
+                changed |= cfg.live_rules != before;
             }
             if let Some(slot) = self.preferred_map
                 && let Some(doc) = self.maps.get(slot).cloned()
@@ -1802,6 +1849,7 @@ impl UiModel {
         let f = &self.lobby;
         match m {
             Modal::LobbyCreate => {
+                let shown = self.window_rules().mode();
                 v.put(
                     ids::INPUT_CREATE_PLAYER_NAME,
                     UiNode::new(Role::TextInput, "Display Name").val(f.create_name.clone()),
@@ -1814,9 +1862,9 @@ impl UiModel {
                 );
                 v.put(
                     ids::SELECT_CREATE_MODE,
-                    UiNode::new(Role::Select, "Mode").val(opt(MODES, f.create_mode)),
+                    UiNode::new(Role::Select, "Mode").val(opt(MODES, shown)),
                 );
-                let mode = MODES[usize::from(f.create_mode).min(MODES.len() - 1)];
+                let mode = MODES[usize::from(shown).min(MODES.len() - 1)];
                 v.put(
                     ids::READOUT_CREATE_MODE,
                     UiNode::new(Role::Readout, "About this mode")
@@ -2841,7 +2889,10 @@ mod tests {
         assert_eq!(told.as_deref(), Some(crate::model::OTHER_VERSION));
         // And their host.
         let mut m = fresh();
-        m.lobby.creating = Some(RoomTransport::P2pHost);
+        m.lobby.creating = Some(super::Creation {
+            transport: RoomTransport::P2pHost,
+            rules: super::RoomRules::Mode(0),
+        });
         let mut lobby = two_player_lobby();
         lobby.started = false;
         m.update(UiAction::RoomJoined {
