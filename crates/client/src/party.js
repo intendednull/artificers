@@ -54,6 +54,15 @@ export function party_resume_watch() {
     return code || '';
   } catch { return ''; }
 }
+// Before the party is back: did this tab watch a match when it was reloaded?
+export function party_was_watching() {
+  try { return !resumed && !!sessionStorage.getItem(watchSlot); } catch { return false; }
+}
+// This tab plays now. What it watched once must not keep it from its own seat after a reload.
+export function party_forget_watch() {
+  storedWatch = '';
+  try { sessionStorage.removeItem(watchSlot); } catch {}
+}
 export function party_watching(room) {
   if (room !== storedWatch) {
     storedWatch = room;

@@ -1119,6 +1119,18 @@ impl PartyService for ClientParty {
     }
 }
 
+/// Whether this tab watched a match when it was reloaded. Only until the party is back.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn was_watching() -> bool {
+    web::party_was_watching()
+}
+
+/// This tab has a seat of its own now.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn forget_watch() {
+    web::party_forget_watch();
+}
+
 /// Consume the scrubbed invitation before displaying anything. A known
 /// party may silently resume. An unfamiliar party needs a deliberate choice.
 #[cfg(target_arch = "wasm32")]
@@ -1276,6 +1288,8 @@ mod web {
         pub(super) fn party_is_hidden() -> bool;
         pub(super) fn party_watching(room: &str);
         pub(super) fn party_resume_watch() -> String;
+        pub(super) fn party_was_watching() -> bool;
+        pub(super) fn party_forget_watch();
         pub(super) fn party_store_room(party: &str, room: &str);
         pub(super) fn party_creator_room(party: &str) -> String;
         pub(super) fn party_is_suspended() -> bool;

@@ -4272,6 +4272,8 @@ impl ClientRooms {
                         && let Some(token) = with_net(|n| n.session.token().cloned()).flatten()
                     {
                         crate::seat_storage::save(&l.room.0, &token);
+                        #[cfg(target_arch = "wasm32")]
+                        crate::party::forget_watch();
                     }
                     let returns_to_watch = was_rejoining
                         && l.started
