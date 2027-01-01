@@ -129,6 +129,13 @@ mod web {
 #[cfg(target_arch = "wasm32")]
 pub use web::{clear, gave_up, load, mark_gave_up, save};
 
+/// Whether a page that starts takes the stored seat. Not if this tab watched a match before its reload: then the
+/// seat is another tab's, which would be thrown out. Whoever gave up and looks on still holds their own seat.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn returns_to_seat(token: &SeatToken, was_watching: bool) -> bool {
+    !was_watching || gave_up(token)
+}
+
 /// A different tab can replace the stored seat even while this page is hidden.
 pub fn matches_session(room: &str, token: Option<&SeatToken>, watching: bool) -> bool {
     !watching
@@ -209,6 +216,21 @@ mod tests {
         assert!(!matches_session("ABC234", None, false));
         clear();
         assert!(!matches_session("ABC234", Some(&mine), false));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_tab_that_watched_leaves_the_seat_to_the_tab_that_plays() {
+        let token = SeatToken([1; 16]);
+        clear();
+        assert!(returns_to_seat(&token, false));
+        assert!(!returns_to_seat(&token, true));
+        mark_gave_up(&token);
+        assert!(
+            returns_to_seat(&token, true),
+            "looks on from their own seat"
+        );
+        clear();
     }
 
     #[test]

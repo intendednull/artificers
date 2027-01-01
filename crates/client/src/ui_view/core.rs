@@ -312,6 +312,7 @@ impl Core {
             self.party_invite = crate::party::take_new_invite();
             if crate::p2p_link::url_p2p_invite().is_none()
                 && let Some((room, token)) = crate::seat_storage::load()
+                && crate::seat_storage::returns_to_seat(&token, crate::party::was_watching())
             {
                 // Rejoining a match outranks an unrelated new invitation.
                 // The latter cannot opt a returning seat into another party.
