@@ -1345,6 +1345,21 @@ class QaSeat {
         return;
       }
 
+      case 'pictures': {
+        // Only looks: pictures of the page and words from it, whatever state it is in. `js` runs after the first picture.
+        const dir = join(this.dir, 'film', String(cmd.name)); await mkdir(dir, {recursive: true}); const log = [], t0 = Date.now();
+        const soon = (p) => Promise.race([p, sleep(2500).then(() => null)]).catch(() => null);
+        for (let n = 0; Date.now() - t0 < Number(cmd.ms); n++) {
+          const at = Date.now() - t0, got = await soon(this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid));
+          if (got) await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(got.data, 'base64'));
+          log.push({n, at, picture: !!got, says: cmd.says ? await soon(this.evaluate(cmd.says, this.sid)) : null});
+          if (n === 1 && cmd.js) await soon(this.evaluate(cmd.js, this.sid));
+          await sleep(Math.max(0, Number(cmd.every ?? 300) - (Date.now() - t0 - at)));
+        }
+        await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        return;
+      }
+
       case 'film_loading': {
         // What a player sees from the first moment on: pictures while the page loads, whatever state it is in.
         const dir = join(this.dir, 'film', String(cmd.name ?? 'loading')); await mkdir(dir, {recursive: true});
