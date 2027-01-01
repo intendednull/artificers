@@ -704,7 +704,6 @@ pub fn update(
             node.top = Val::Auto;
             node.bottom = Val::Px(a.edge_inset);
         }
-        st.shown_at = Rect::EMPTY;
     } else {
         // Desktop cards are positioned after `UiSystems::PostLayout` in `place` using Bevy's
         // real measured size for this frame's children, so neither first opens nor live status
@@ -723,22 +722,23 @@ pub fn update(
 }
 
 /// Translates the laid-out desktop tooltip card after `UiSystems::PostLayout` using its real
-/// measured size, eliminating 1-frame drops over dock buttons on status ticks and first opens.
+/// measured size, and records `shown_at` for both desktop cards and compact strips (without
+/// moving compact strips).
 pub fn place(
     window: Single<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
     state: Option<ResMut<TooltipState>>,
-    root_q: Query<(Entity, &ComputedNode), With<TooltipRoot>>,
+    root_q: Query<(Entity, &ComputedNode, &Visibility), With<TooltipRoot>>,
     children: Query<&Children>,
     mut transforms: Query<&mut UiGlobalTransform>,
 ) {
     let Some(mut state) = state else { return };
-    let Some((id, anchor_ui)) = state.desktop_anchor.clone() else {
+    let Ok((root_entity, computed, vis)) = root_q.single() else {
         return;
     };
-    let Ok((root_entity, computed)) = root_q.single() else {
+    if *vis != Visibility::Visible {
         return;
-    };
+    }
     let inv = computed.inverse_scale_factor;
     if computed.size.x <= 1.0 || computed.size.y <= 1.0 || inv <= 0.0 {
         return;
@@ -748,19 +748,25 @@ pub fn place(
     };
     let measured_ui = computed.size * inv;
     let ui_scale = scale.0.max(0.01);
-    let ui_vp = Vec2::new(window.width(), window.height()) / ui_scale;
-    let pos_ui = clamp_desktop_pos(&id, anchor_ui, measured_ui, ui_vp).round();
     let current_min_phys = super::rect_of(computed, root_xf).min;
-    let delta_phys = pos_ui / inv - current_min_phys;
-    if delta_phys.abs().max_element() > 1e-4 {
-        for entity in std::iter::once(root_entity).chain(children.iter_descendants(root_entity)) {
-            if let Ok(mut xf) = transforms.get_mut(entity) {
-                let mut affine = xf.affine();
-                affine.translation += delta_phys;
-                *xf = affine.into();
+    let pos_ui = if let Some((id, anchor_ui)) = state.desktop_anchor.clone() {
+        let ui_vp = Vec2::new(window.width(), window.height()) / ui_scale;
+        let pos_ui = clamp_desktop_pos(&id, anchor_ui, measured_ui, ui_vp).round();
+        let delta_phys = pos_ui / inv - current_min_phys;
+        if delta_phys.abs().max_element() > 1e-4 {
+            for entity in std::iter::once(root_entity).chain(children.iter_descendants(root_entity))
+            {
+                if let Ok(mut xf) = transforms.get_mut(entity) {
+                    let mut affine = xf.affine();
+                    affine.translation += delta_phys;
+                    *xf = affine.into();
+                }
             }
         }
-    }
+        pos_ui
+    } else {
+        current_min_phys * inv
+    };
     // With the gap to the card, which the pointer crosses on its way to the button.
     state.shown_at = Rect::from_corners(
         (pos_ui - ANCHOR_GAP) * ui_scale,
