@@ -288,9 +288,10 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     await pic.reloaded(A, loss.doc);
     const s = await until('the page after its late return', async () => {
       const s = await A.snap().catch(() => null);
-      return s?.active_screen === 'screen.title' && s.nodes['toast.lobby.late_return'] && s;
+      return s?.active_screen === 'screen.title' && s.nodes['toast.lobby.late_return']?.bounds
+        && await A.eval('!document.getElementById("artificers-loading")') && s;
     });
-    report.late = { away_s: secs(Date.now() - loss.at), says: s.nodes['toast.lobby.late_return'].label };
+    report.late = { away_s: secs(Date.now() - loss.at), dialog: loss.seen.text, says: s.nodes['toast.lobby.late_return'].label };
     await shot(A, 'late-refused');
     const over = await until('the other player winning', async () => { const g = await B.game('state'); return g.outcome && g; }, 15_000);
     assert.equal(over.lives[human(a)[0]], 0);
