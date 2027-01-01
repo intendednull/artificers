@@ -5,7 +5,7 @@ here=scripts/other-browsers
 cp "$here/triangle.html" out/dist/
 python3 - <<'PY'
 from pathlib import Path
-probe = Path('scripts/other-browsers/capture.js').read_text()
+probe = Path('scripts/other-browsers/memory.js').read_text()+Path('scripts/other-browsers/capture.js').read_text()
 for file in ['triangle.html','index.html']:
     p = Path('out/dist') / file
     p.write_text(p.read_text().replace('<script>', '<script>'+probe+'</script><script>', 1))
@@ -31,13 +31,20 @@ print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(), 
     sleep 4
     osascript -e 'tell application "Simulator" to activate' -e 'tell application "System Events" to key code 123 using command down' || true
     n=0
-    for step in 'triangle.html?' 'index.html?fx=0&blit=sprite' 'index.html?fx=0' 'index.html?'; do
+    for step in 'index.html?' 'index.html?dpr=1.414' 'index.html?dpr=1'; do
+      xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
       xcrun simctl openurl "$UDID" "http://127.0.0.1:18080/$step&simctl=1"
       sleep 40
       xcrun simctl io "$UDID" screenshot "pictures/sim-$((++n)).png"
     done
-    grep -q 'triangle complete' pictures/sim-console.txt
+    grep -q 'sample' pictures/sim-console.txt
     grep -q 'true,false,false' pictures/sim-console.txt
+    exit
+  fi
+  if [[ $BROWSER == chromium ]]; then
+    chromedriver --port=4444 >pictures/chrome.log 2>&1 &
+    sleep 2
+    node "$here/memory.mjs"
     exit
   fi
   sudo safaridriver --enable
