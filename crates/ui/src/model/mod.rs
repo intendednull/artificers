@@ -1308,6 +1308,7 @@ impl UiModel {
 
     fn local_duel(&mut self, pending: Pending) -> Vec<UiEffect> {
         self.set_pending(pending);
+        self.lobby.creating = None;
         vec![UiEffect::CreateRoom {
             name: self.profile_name.clone(),
             mode: sim::MatchMode::Duel,
@@ -1319,12 +1320,12 @@ impl UiModel {
         match s {
             "btn.title.quick_duel" => {
                 if self.party_should_launch_relay() {
-                    self.set_pending(Pending::Create);
-                    vec![UiEffect::CreateRoom {
-                        name: self.profile_name.clone(),
-                        mode: sim::MatchMode::Duel,
-                        transport: crate::RoomTransport::Relay,
-                    }]
+                    vec![self.create_room(
+                        self.profile_name.clone(),
+                        sim::MatchMode::Duel,
+                        crate::RoomTransport::Relay,
+                        lobby::RoomRules::Mode(0),
+                    )]
                 } else {
                     self.local_duel(Pending::QuickDuel)
                 }
@@ -1333,7 +1334,7 @@ impl UiModel {
                 self.lobby.create_name = self.profile_name.clone();
                 self.clear_errs("err.create.");
                 self.suggest_create_mode();
-                self.lobby.next_setup = None;
+                self.lobby.retry = None;
                 self.open(Modal::LobbyCreate);
                 Vec::new()
             }
