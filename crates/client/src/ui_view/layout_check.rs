@@ -5827,26 +5827,29 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
     use ui::shell::Storage;
 
     let sizes = [
+        Vec2::new(800., 600.),
         Vec2::new(1024., 600.),
         Vec2::new(1280., 720.),
         Vec2::new(1920., 1080.),
         Vec2::new(2560., 1080.),
         Vec2::new(2560., 1440.),
     ];
-    let party_welcome = || {
+    let party_welcome = |count: usize| {
         UiAction::Party(ui::PartyUiEvent::Welcome {
             member_id: proto::MemberId(2),
             state: Box::new(proto::PartyState {
                 code: proto::PartyCode("23456789ABCDE".into()),
                 leader: proto::MemberId(1),
-                members: [proto::Presence::InMatch, proto::Presence::AtStation(1)]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, presence)| proto::PartyMember {
+                members: (0..count)
+                    .map(|i| proto::PartyMember {
                         id: proto::MemberId(i as u16 + 1),
                         name: format!("Friend {i}"),
                         online: true,
-                        presence,
+                        presence: if i == 0 {
+                            proto::Presence::InMatch
+                        } else {
+                            proto::Presence::AtStation(1)
+                        },
                     })
                     .collect(),
                 open: true,
@@ -5862,10 +5865,11 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
 
     let mut errors = BTreeSet::new();
     for size in sizes {
-        for (mode_name, three, with_party) in [
-            ("one", false, false),
-            ("three", true, false),
-            ("three+party", true, true),
+        for (mode_name, three, with_party, full_books) in [
+            ("one", false, false, false),
+            ("three", true, false, false),
+            ("three+party", true, true, false),
+            ("three+party+full_books", true, true, true),
         ] {
             let mut c = core::Core::with_mode(Mode::Real);
             c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
@@ -5873,9 +5877,14 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
             c.layout_override = Some(LayoutMode::Desktop);
             c.shell.model.set_layout(LayoutMode::Desktop);
             if with_party {
-                c.act(party_welcome());
+                c.act(party_welcome(if full_books { 8 } else { 2 }));
             }
             c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            if full_books {
+                for _ in 0..7 {
+                    c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                }
+            }
             if three {
                 c.act(UiAction::LateReturn);
                 c.act(UiAction::ReplayImportFailed(
@@ -5973,6 +5982,23 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
                         "{what}: expected price/budget readouts"
                     );
                     assert!(testbox_checked, "{what}: expected testbox fire area");
+                    if full_books {
+                        let book_count = c
+                            .shell
+                            .snapshot_arc()
+                            .nodes
+                            .keys()
+                            .filter(|k| k.as_str().starts_with("tab.craft.book."))
+                            .count();
+                        assert!(
+                            book_count >= 8,
+                            "{what}: expected full book list, got {book_count}"
+                        );
+                        assert!(
+                            c.bounds.contains_key(&ids::LIST_PARTY_MEMBERS.id()),
+                            "{what}: expected party roster in left column"
+                        );
+                    }
                 });
             };
             check_layout(&what, &mut errors);
@@ -5993,7 +6019,7 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
             }
 
             // Advance real time via c.tick() to exercise scrolling overflow and clean expiry.
-            if three && with_party && size == Vec2::new(1024., 600.) {
+            if three && with_party && !full_books && size == Vec2::new(1024., 600.) {
                 for step in 0..3 {
                     core::with(|c| c.tick(500));
                     app.world_mut()
