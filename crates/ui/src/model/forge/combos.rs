@@ -3,6 +3,7 @@
 //! spell and then reorder its runes. Links use a chosen
 //! destination before it touches the draft.
 mod links;
+mod swap;
 use super::*;
 use sim::SpellRef;
 
@@ -635,6 +636,7 @@ enum Source {
     Example(usize),
     Personal { example: usize, orders: Orders },
     Link(links::Incoming),
+    Swap(Box<swap::Swap>),
 }
 
 #[derive(Clone, Debug)]
@@ -881,6 +883,7 @@ impl UiModel {
                     return;
                 }
                 Source::Link(_) => return self.move_destination(0, dir),
+                Source::Swap(_) => return t.step_swap(&self.cat.tables, self.forge.spell, dir),
             },
         };
         let count = lessons(&self.cat.tables).len();
@@ -914,6 +917,7 @@ impl UiModel {
                 self.forge.spell = dest.slot;
                 (0, dest.book)
             }
+            None if trial.swap().is_some() => (1, self.forge.sel),
             None => (trial.pick, self.home_of(&trial)),
         };
         if home < self.books_on_desk().entries.len() {
@@ -929,7 +933,11 @@ impl UiModel {
             book: self.forge.sel,
             spell: self.forge.spell,
             entry: entry.clone(),
-            combo: true,
+            kind: if trial.swap().is_some() {
+                UndoSpell::Swap
+            } else {
+                UndoSpell::Combo
+            },
         };
         let slot = self.forge.spell;
         if trial.beside_saved() && pick == 1 {
@@ -952,6 +960,11 @@ impl UiModel {
     }
 
     pub(super) fn combo_click(&mut self, id: &str) -> Vec<UiEffect> {
+        if self.swapping() && matches!(id, "btn.combo.next" | "btn.combo.prev") {
+            self.next_combo(if id == "btn.combo.next" { 1 } else { -1 });
+            self.forge.testbox_readout = None;
+            return vec![UiEffect::Testbox(TestboxOp::Retry)];
+        }
         match id {
             "btn.craft.combos" | "btn.combo.next" => self.next_combo(1),
             "btn.combo.prev" => self.next_combo(-1),
@@ -1001,47 +1014,50 @@ impl UiModel {
         let Some(t) = &self.forge.trial else { return };
         let pair = &t.display;
         let button = |label: &str| UiNode::new(Role::Button, label);
-        v.put(ids::BTN_COMBO_BACK, button("Back"));
-        if let Source::Example(index) = t.source {
-            v.put(
-                ids::SELECT_COMBO_LESSON,
-                UiNode::new(
-                    Role::Select,
-                    format!("{} / {}", index + 1, lessons(&self.cat.tables).len()),
-                )
-                .val(pair.title.clone())
-                .tip("Choose a lesson. Both casts start with the same aim and throw strength."),
-            );
-        }
-        let can_copy = t.spells[t.pick].0.iter().any(|r| {
-            self.cat
-                .tables
-                .modules
-                .get(usize::from(r.module))
-                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
-        });
-        v.put(ids::BTN_SHARE_SPELL,button(if t.pick == 0 {"Copy A link"} else {"Copy B link"})
+        if let Some(swap) = t.swap() {
+            swap.controls(v, t);
+        } else {
+            v.put(ids::BTN_COMBO_BACK, button("Back"));
+            if let Source::Example(index) = t.source {
+                v.put(
+                    ids::SELECT_COMBO_LESSON,
+                    UiNode::new(
+                        Role::Select,
+                        format!("{} / {}", index + 1, lessons(&self.cat.tables).len()),
+                    )
+                    .val(pair.title.clone())
+                    .tip("Choose a lesson. Both casts start with the same aim and throw strength."),
+                );
+            }
+            let can_copy = t.spells[t.pick].0.iter().any(|r| {
+                self.cat
+                    .tables
+                    .modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+            });
+            v.put(ids::BTN_SHARE_SPELL,button(if t.pick == 0 {"Copy A link"} else {"Copy B link"})
             .on(can_copy)
             .tip("Copy the selected spell and its custom name, if any. Paste the link in Spellcraft."));
-        if t.incoming().is_some() {
-            v.put(
-                ids::BTN_COMBO_MINE,
-                button("Next book")
-                    .tip("Switch the local book for comparison. Nothing is saved here."),
-            );
-        } else {
-            let mine = self.forge.mine.as_ref();
-            let available = mine.is_some();
-            let orders = (self.book_on_rail().slot(self.forge.spell))
-                .is_some_and(|(s, _)| can_compare(&self.cat.tables, s));
-            let mode = if pair.personal {
-                "Examples"
-            } else if available || orders {
-                "My spell"
+            if t.incoming().is_some() {
+                v.put(
+                    ids::BTN_COMBO_MINE,
+                    button("Next book")
+                        .tip("Switch the local book for comparison. Nothing is saved here."),
+                );
             } else {
-                "Need 2 runes"
-            };
-            v.put(
+                let mine = self.forge.mine.as_ref();
+                let available = mine.is_some();
+                let orders = (self.book_on_rail().slot(self.forge.spell))
+                    .is_some_and(|(s, _)| can_compare(&self.cat.tables, s));
+                let mode = if pair.personal {
+                    "Examples"
+                } else if available || orders {
+                    "My spell"
+                } else {
+                    "Need 2 runes"
+                };
+                v.put(
                 ids::BTN_COMBO_MINE,
                 button(mode)
                     .on(available || pair.personal)
@@ -1057,29 +1073,30 @@ impl UiModel {
                         "Add an emitter and a different rune to compare their order."
                     }),
             );
+            }
+            let can_step =
+                !matches!(&t.source, Source::Personal { orders, .. } if orders.mine.pairs() < 2);
+            v.put(
+                ids::BTN_COMBO_PREV,
+                button(if pair.personal || pair.shared {
+                    "Prev"
+                } else {
+                    "Previous"
+                })
+                .on(can_step),
+            );
+            v.put(ids::BTN_COMBO_NEXT, button("Next").on(can_step));
+            v.put(
+                ids::BTN_COMBO_USE,
+                button(&self.shown_use_label(t)).tip(if t.beside_saved() && t.pick == 1 {
+                    "Go back to the editor. Your draft stays as it is.".to_owned()
+                } else {
+                    // A narrow phone has no room for the book on the button.
+                    let place = self.full_use_place(t);
+                    format!("Replace just {place}. Undo in Spellcraft, or save to keep it.")
+                }),
+            );
         }
-        let can_step =
-            !matches!(&t.source, Source::Personal { orders, .. } if orders.mine.pairs() < 2);
-        v.put(
-            ids::BTN_COMBO_PREV,
-            button(if pair.personal || pair.shared {
-                "Prev"
-            } else {
-                "Previous"
-            })
-            .on(can_step),
-        );
-        v.put(ids::BTN_COMBO_NEXT, button("Next").on(can_step));
-        v.put(
-            ids::BTN_COMBO_USE,
-            button(&self.shown_use_label(t)).tip(if t.beside_saved() && t.pick == 1 {
-                "Go back to the editor. Your draft stays as it is.".to_owned()
-            } else {
-                // A narrow phone has no room for the book on the button.
-                let place = self.full_use_place(t);
-                format!("Replace just {place}. Undo in Spellcraft, or save to keep it.")
-            }),
-        );
         v.put(
             ids::READOUT_COMBO_RULE,
             UiNode::new(Role::Readout, pair.title.clone()).val(&pair.rule),

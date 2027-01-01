@@ -463,6 +463,7 @@ pub fn structure_key(
                 "readout.post.why"
                     | "readout.combo.rule"
                     | "select.combo.lesson"
+                    | "select.combo.rune"
                     | "panel.lobby.arena"
                     | "btn.craft.paint_item"
                     | "select.craft.mat_param"
@@ -2755,7 +2756,32 @@ fn spawn_forge_left_compact(
     let paint = items
         .iter()
         .find(|(_, id, _)| **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id());
+    let swap = items
+        .iter()
+        .find(|(_, id, _)| **id == ui::ids::BTN_CRAFT_TRY_SWAP.id());
+    // Reuse the space beside Paint instead of shifting the active rail down a row.
+    let draw_swap = |row: &mut ChildSpawnerCommands, room: f32| {
+        if let Some((_, id, n)) = swap {
+            pocket::button(
+                row,
+                ctx,
+                id,
+                n,
+                live,
+                if room < 76. { "Try\nswap" } else { "Try swap" },
+                None,
+            );
+        }
+    };
+    let together = columns >= 5 && swap.is_some();
     let draw_paint = |row: &mut ChildSpawnerCommands, room: f32| {
+        let room = if together {
+            let share = (room - TOUCH_SLOT_GAP) * 0.5;
+            draw_swap(row, share);
+            share
+        } else {
+            room
+        };
         if let Some((_, id, n)) = paint {
             let hidden = n.value.as_deref() == Some("Newer art hidden");
             let label = match (hidden, room < 88.) {
@@ -3033,6 +3059,9 @@ fn spawn_forge_left_compact(
                 || *id == &ui::ids::BTN_CRAFT_BOOKS.id()
         })
         .collect();
+    if !together && let Some(button) = swap {
+        books.insert(0, button);
+    }
     if !paint_with_spells && let Some(button) = paint {
         // With a single row of spells Paint still lives beside the books. On
         // low phones put it beside the first book even before Swift opens.
@@ -3074,7 +3103,13 @@ fn spawn_forge_left_compact(
         })
         .with_children(|grid| {
             for (_, id, n) in books {
-                if **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id() {
+                if **id == ui::ids::BTN_CRAFT_TRY_SWAP.id() {
+                    grid.spawn(Node {
+                        width: Val::Px(52.),
+                        ..pocket::line()
+                    })
+                    .with_children(|row| draw_swap(row, 52.));
+                } else if **id == ui::ids::BTN_CRAFT_PAINT_ITEM.id() {
                     grid.spawn(Node {
                         width: Val::Auto,
                         flex_basis: Val::Px(120.),
@@ -7303,7 +7338,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         }
         return;
     }
-    if sel == &ui::ids::SELECT_COMBO_LESSON.id()
+    if matches!(sel.as_str(), "select.combo.lesson" | "select.combo.rune")
         && let Some(lesson) = node
     {
         combos::lesson_grid(root, ctx, sel, lesson);
@@ -8189,7 +8224,11 @@ fn button_like<'a>(
             || s == "filter.craft.category.ultimate";
         let mut label_color = if gilded {
             t.void
-        } else if is_forge && (n.selected || s == "btn.craft.duel") && !star && n.enabled {
+        } else if is_forge
+            && (n.selected || matches!(s, "btn.craft.duel" | "btn.craft.try_swap"))
+            && !star
+            && n.enabled
+        {
             t.cyan
         } else if empty_slot {
             t.ash
