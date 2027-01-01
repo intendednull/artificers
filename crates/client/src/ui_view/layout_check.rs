@@ -43,7 +43,12 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
     .add_systems(
         PostUpdate,
-        (notices::place, roster::clear_health, measure)
+        (
+            notices::place,
+            tooltip::place,
+            roster::clear_health,
+            measure,
+        )
             .chain()
             .after(UiSystems::PostLayout)
             // Measure only after both the hit order and inherited
@@ -6406,6 +6411,286 @@ fn desktop_anvil_three_notices_never_flash_over_header_on_first_frames() {
             final_visible, 3,
             "{case_name}: all 3 notices must be visible by frame 6"
         );
+    }
+    core::with(|c| *c = core::Core::new());
+}
+
+#[test]
+fn desktop_match_tooltip_never_drops_over_dock_on_next_frame_status_change() {
+    use super::tooltip::{TooltipRoot, TooltipState, setup as setup_tip, update as update_tip};
+    use std::time::Duration;
+
+    let read_card = |world: &mut World| {
+        let (root, vis, card) = {
+            let (e, cn, xf, vis) = world
+                .query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform, &Visibility), With<TooltipRoot>>()
+                .single(world)
+                .unwrap();
+            (e, *vis, rect_of(cn, xf))
+        };
+        let mut texts = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(t) = world.get::<Text>(e) {
+                texts.push(t.0.clone());
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        (vis, card, texts)
+    };
+
+    let set_cursor = |app: &mut App, pos: Vec2| {
+        let mut win = app
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>()
+            .single_mut(app.world_mut())
+            .unwrap();
+        win.set_cursor_position(Some(pos));
+    };
+
+    for size in [Vec2::new(1280., 720.), Vec2::new(1024., 600.)] {
+        for live in [true, false] {
+            let mode_name = if live { "live" } else { "turns" };
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::Desktop);
+            c.shell.model.set_layout(LayoutMode::Desktop);
+
+            // Multi-chip, multi-keyword spell matching the live dock cards where a guessed
+            // height underestimates by ~80 px and drops the card onto the dock button.
+            let rich_spell = {
+                let tables = &c.shell.model.catalog().tables;
+                let m = |name: &str| {
+                    let idx = tables
+                        .modules
+                        .iter()
+                        .position(|r| r.id == name)
+                        .unwrap_or_else(|| panic!("missing module {name}"))
+                        as u8;
+                    sim::ModuleRef {
+                        module: idx,
+                        material: None,
+                    }
+                };
+                sim::SpellRef(vec![
+                    m("ball"),
+                    m("straight"),
+                    m("explosive"),
+                    m("trail"),
+                    m("size_up"),
+                    m("on_impact"),
+                    m("gas"),
+                ])
+            };
+            let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+            if live {
+                ui::model::live_mode::WORDS[0].mode.set(&mut lobby.config);
+            }
+            let mut book = c.shell.model.hud_book_ref().clone();
+            book.spells[0] = rich_spell;
+            lobby.seats[0].spellbook = Some(book);
+            c.act(UiAction::RoomJoined {
+                lobby,
+                seat: Some(sim::SeatId(0)),
+            });
+
+            let set_hud = |c: &mut core::Core,
+                           spell_cd: u8,
+                           recovery_ticks: u16,
+                           swift_cd: u8,
+                           swift_used: bool| {
+                let mut f = c.shell.model.hud_facts().clone();
+                f.phase = Some(if live {
+                    sim::TurnPhase::Sandbox
+                } else {
+                    sim::TurnPhase::Action
+                });
+                f.active_seat = Some(sim::SeatId(0));
+                f.round = 2;
+                f.spell_cooldowns[0] = spell_cd;
+                f.swift_cooldown = swift_cd;
+                f.swift_used = swift_used;
+                f.live = live.then_some(HudLive {
+                    lives: 3,
+                    recovery_ticks,
+                    ..Default::default()
+                });
+                c.act(UiAction::HudFacts(Box::new(f)));
+            };
+            set_hud(&mut c, 0, 0, 0, false);
+            core::with(|slot| *slot = c);
+
+            let mut app = phone(size, SafeAreaInsets::default());
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(20),
+            ))
+            .init_resource::<TooltipState>()
+            .add_systems(Update, update_tip.after(sync));
+            app.world_mut().run_system_cached(setup_tip).unwrap();
+            for _ in 0..3 {
+                app.update();
+            }
+
+            let spell_id = ids::BTN_HUD_SPELL.at(0).unwrap();
+            let swift_id = ids::BTN_HUD_UTILITY.id();
+            let spell_btn = core::with(|c| c.bounds[&spell_id]);
+            let swift_btn = core::with(|c| c.bounds[&swift_id]);
+
+            let check_clear =
+                |what: &str, card: Rect, btn: ui::Rect, settled_max_y: Option<f32>| {
+                    assert!(
+                        card.min.x >= 0.0
+                            && card.min.y >= 0.0
+                            && card.max.x <= size.x + 0.5
+                            && card.max.y <= size.y + 0.5,
+                        "{what}: card {card:?} outside viewport {size:?}"
+                    );
+                    assert!(
+                        card.max.y <= btn.y as f32 - 4.0,
+                        "{what}: card {card:?} dropped over dock button {btn:?}"
+                    );
+                    if let Some(prev_max_y) = settled_max_y {
+                        assert!(
+                            (card.max.y - prev_max_y).abs() <= 1.5,
+                            "{what}: card bottom jumped from {prev_max_y} to {} ({card:?})",
+                            card.max.y
+                        );
+                    }
+                };
+
+            // 1) Spell button: check very first visible frame AND the very next frame after every
+            // countdown / recovery transition.
+            set_cursor(
+                &mut app,
+                Vec2::new(
+                    spell_btn.x as f32 + spell_btn.w as f32 * 0.5,
+                    spell_btn.y as f32 + spell_btn.h as f32 * 0.5,
+                ),
+            );
+            let mut opened = None;
+            for _ in 0..6 {
+                app.update();
+                let (vis, card, texts) = read_card(app.world_mut());
+                if vis == Visibility::Visible {
+                    opened = Some((card, texts));
+                    break;
+                }
+            }
+            let (first_card, first_texts) =
+                opened.unwrap_or_else(|| panic!("{size} {mode_name} spell: tooltip never opened"));
+            assert!(
+                first_texts.iter().any(|t| t == "Ready"),
+                "{size} {mode_name} spell first frame: {first_texts:?}"
+            );
+            check_clear(
+                &format!("{size} {mode_name} spell open frame 1"),
+                first_card,
+                spell_btn,
+                None,
+            );
+            app.update();
+            let (_, settled_spell, _) = read_card(app.world_mut());
+            check_clear(
+                &format!("{size} {mode_name} spell settled"),
+                settled_spell,
+                spell_btn,
+                Some(first_card.max.y),
+            );
+
+            let spell_steps: &[(u8, u16, &str)] = if live {
+                &[
+                    (4, 0, "Ready in 4 seconds"),
+                    (3, 0, "Ready in 3 seconds"),
+                    (0, 24, "Recovering 0.4s"),
+                    (0, 18, "Recovering 0.3s"),
+                    (0, 0, "Ready"),
+                ]
+            } else {
+                &[
+                    (3, 0, "Cooldown: 3 turns"),
+                    (2, 0, "Cooldown: 2 turns"),
+                    (1, 0, "Cooldown: 1 turn"),
+                    (0, 0, "Ready"),
+                ]
+            };
+            for &(cd, rec, expected) in spell_steps {
+                core::with(|c| set_hud(c, cd, rec, 0, false));
+                app.update();
+                let (vis, card, texts) = read_card(app.world_mut());
+                let what = format!("{size} {mode_name} spell -> {expected} (next frame)");
+                assert_eq!(vis, Visibility::Visible, "{what}");
+                assert!(
+                    texts.iter().any(|t| t == expected),
+                    "{what}: missing updated chip in {texts:?}"
+                );
+                check_clear(&what, card, spell_btn, Some(settled_spell.max.y));
+            }
+
+            // 2) Warm-scrub directly onto Swift button: check the very first frame on Swift AND
+            // the very next frame after every Swift status transition.
+            set_cursor(
+                &mut app,
+                Vec2::new(
+                    swift_btn.x as f32 + swift_btn.w as f32 * 0.5,
+                    swift_btn.y as f32 + swift_btn.h as f32 * 0.5,
+                ),
+            );
+            app.update();
+            let (vis, swift_first, swift_texts) = read_card(app.world_mut());
+            assert_eq!(
+                vis,
+                Visibility::Visible,
+                "{size} {mode_name} swift warm frame 1"
+            );
+            assert!(
+                swift_texts.iter().any(|t| t == "Ready"),
+                "{size} {mode_name} swift warm frame 1: {swift_texts:?}"
+            );
+            check_clear(
+                &format!("{size} {mode_name} swift warm frame 1"),
+                swift_first,
+                swift_btn,
+                None,
+            );
+            app.update();
+            let (_, settled_swift, _) = read_card(app.world_mut());
+            check_clear(
+                &format!("{size} {mode_name} swift settled"),
+                settled_swift,
+                swift_btn,
+                Some(swift_first.max.y),
+            );
+
+            let swift_steps: &[(u8, bool, &str)] = if live {
+                &[
+                    (4, false, "Ready in 4 seconds"),
+                    (3, false, "Ready in 3 seconds"),
+                    (1, false, "Ready in 1 second"),
+                    (0, false, "Ready"),
+                ]
+            } else {
+                &[
+                    (0, true, "Used this turn"),
+                    (2, false, "Cooldown: 2 turns"),
+                    (0, false, "Ready"),
+                ]
+            };
+            for &(scd, sused, expected) in swift_steps {
+                core::with(|c| set_hud(c, 0, 0, scd, sused));
+                app.update();
+                let (vis, card, texts) = read_card(app.world_mut());
+                let what = format!("{size} {mode_name} swift -> {expected} (next frame)");
+                assert_eq!(vis, Visibility::Visible, "{what}");
+                assert!(
+                    texts.iter().any(|t| t == expected),
+                    "{what}: missing updated chip in {texts:?}"
+                );
+                check_clear(&what, card, swift_btn, Some(settled_swift.max.y));
+            }
+        }
     }
     core::with(|c| *c = core::Core::new());
 }

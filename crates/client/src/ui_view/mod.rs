@@ -93,6 +93,7 @@ impl Plugin for UiViewPlugin {
                 PostUpdate,
                 (
                     notices::place,
+                    tooltip::place,
                     roster::clear_health,
                     measure,
                     hover_style,

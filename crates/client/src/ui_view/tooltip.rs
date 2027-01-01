@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 use bevy::text::ComputedTextBlock;
-use bevy::ui::{ComputedNode, UiScale};
+use bevy::ui::{ComputedNode, UiGlobalTransform, UiScale};
 use bevy::window::PrimaryWindow;
 use ui::{LayoutMode, QaId, Tooltip, UiAction};
 
@@ -167,6 +167,8 @@ pub struct TooltipState {
     /// release/cancel by `input::pointer_and_keys` so lifting the finger never fires `UiAction::Click`.
     suppressed_touch_fingers: BTreeSet<u64>,
     shown_key: Option<(QaId, Tooltip, LayoutMode, bool)>,
+    /// Active desktop tooltip `(id, anchor_ui)` placed after `UiSystems::PostLayout` in [`place`].
+    desktop_anchor: Option<(QaId, Rect)>,
     /// Where the card lies, window logical px.
     shown_at: Rect,
 }
@@ -499,6 +501,7 @@ pub fn update(
             node.overflow = Overflow::DEFAULT;
             state.shown_key = None;
         }
+        state.desktop_anchor = None;
         state.shown_at = Rect::EMPTY;
         return;
     };
@@ -689,46 +692,80 @@ pub fn update(
     node.height = Val::Auto;
     node.max_height = Val::Auto;
     node.overflow = Overflow::DEFAULT;
-    let measured = if !content_changed && computed.size.x > 1.0 && computed.size.y > 1.0 {
-        computed.size * computed.inverse_scale_factor
-    } else {
-        estimate_card_size(&tip, compact, card_w)
-    };
-    let pos = if let Some(a) = mobile_anchor_now {
+    if let Some(a) = mobile_anchor_now {
+        st.desktop_anchor = None;
         node.width = Val::Px(a.width);
         node.max_width = Val::Px(a.width);
         node.left = Val::Px(a.left);
         if a.at_top {
             node.top = Val::Px(a.edge_inset);
             node.bottom = Val::Auto;
-            Vec2::new(a.left, a.edge_inset)
         } else {
             node.top = Val::Auto;
             node.bottom = Val::Px(a.edge_inset);
-            Vec2::new(a.left, (ui_vp.y - a.edge_inset - measured.y).max(0.0))
         }
+        st.shown_at = Rect::EMPTY;
     } else {
+        // Desktop cards are positioned after `UiSystems::PostLayout` in `place` using Bevy's
+        // real measured size for this frame's children, so neither first opens nor live status
+        // ticks ever render at a guessed position.
         let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+        st.desktop_anchor = Some((id, anchor_ui));
         node.width = Val::Px(card_w);
         node.max_width = Val::Px(card_w);
+        node.left = Val::Px(0.0);
+        node.top = Val::Px(0.0);
         node.bottom = Val::Auto;
-        let pos = if compact {
-            clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
-        } else {
-            clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
-        };
-        node.left = Val::Px(pos.x.round());
-        node.top = Val::Px(pos.y.round());
-        pos
-    };
-    // With the gap to the card, which the pointer crosses on its way to the button.
-    state.shown_at = Rect::from_corners(
-        (pos - ANCHOR_GAP) * ui_scale,
-        (pos + measured + ANCHOR_GAP) * ui_scale,
-    );
+    }
     if *vis != Visibility::Visible {
         *vis = Visibility::Visible;
     }
+}
+
+/// Translates the laid-out desktop tooltip card after `UiSystems::PostLayout` using its real
+/// measured size, eliminating 1-frame drops over dock buttons on status ticks and first opens.
+pub fn place(
+    window: Single<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    state: Option<ResMut<TooltipState>>,
+    root_q: Query<(Entity, &ComputedNode), With<TooltipRoot>>,
+    children: Query<&Children>,
+    mut transforms: Query<&mut UiGlobalTransform>,
+) {
+    let Some(mut state) = state else { return };
+    let Some((id, anchor_ui)) = state.desktop_anchor.clone() else {
+        return;
+    };
+    let Ok((root_entity, computed)) = root_q.single() else {
+        return;
+    };
+    let inv = computed.inverse_scale_factor;
+    if computed.size.x <= 1.0 || computed.size.y <= 1.0 || inv <= 0.0 {
+        return;
+    }
+    let Ok(root_xf) = transforms.get(root_entity) else {
+        return;
+    };
+    let measured_ui = computed.size * inv;
+    let ui_scale = scale.0.max(0.01);
+    let ui_vp = Vec2::new(window.width(), window.height()) / ui_scale;
+    let pos_ui = clamp_desktop_pos(&id, anchor_ui, measured_ui, ui_vp).round();
+    let current_min_phys = super::rect_of(computed, root_xf).min;
+    let delta_phys = pos_ui / inv - current_min_phys;
+    if delta_phys.abs().max_element() > 1e-4 {
+        for entity in std::iter::once(root_entity).chain(children.iter_descendants(root_entity)) {
+            if let Ok(mut xf) = transforms.get_mut(entity) {
+                let mut affine = xf.affine();
+                affine.translation += delta_phys;
+                *xf = affine.into();
+            }
+        }
+    }
+    // With the gap to the card, which the pointer crosses on its way to the button.
+    state.shown_at = Rect::from_corners(
+        (pos_ui - ANCHOR_GAP) * ui_scale,
+        (pos_ui + measured_ui + ANCHOR_GAP) * ui_scale,
+    );
 }
 
 fn compact_card_width(viewport_w: f32, safe_area: SafeAreaInsets) -> f32 {
@@ -838,28 +875,6 @@ fn shorten_wrapped_summary(
 fn reading_ms(tip: &Tooltip) -> f32 {
     (tip.summary.chars().count() as f32 * MOBILE_READ_MS)
         .clamp(MOBILE_DISMISS_MS, MOBILE_LONGEST_MS)
-}
-
-/// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
-fn estimate_card_size(tip: &Tooltip, compact: bool, card_w: f32) -> Vec2 {
-    let w = if compact { card_w } else { card_w.min(310.0) };
-    let summary_lines = (tip.summary.chars().count() as f32 / if compact { 58.0 } else { 38.0 })
-        .ceil()
-        .max(1.0);
-    let chip_h = if tip.chips.is_empty() { 0.0 } else { 24.0 };
-    let kw_lines = tip
-        .keywords
-        .iter()
-        .filter(|k| ui::keywords::lookup(k).is_some())
-        .count()
-        .min(if compact { 1 } else { 4 }) as f32;
-    let kw_h = if kw_lines > 0.0 {
-        8.0 + kw_lines * 28.0
-    } else {
-        0.0
-    };
-    let h = 24.0 + summary_lines * 16.0 + chip_h + kw_h + 22.0;
-    Vec2::new(w, h)
 }
 
 /// Computes a clamped top-left position for a Desktop hover tooltip card (`UI-8` safe).
