@@ -26,6 +26,7 @@ Vial, Volta, Zephyr).
 | Phone spell names | `phone_names_keep_the_telling_words`, `similar_custom_and_generated_names_stay_distinct`, `a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell` | All 35 buttons, two-line trim clearance and full selected captions in turns and Live at 667×375 with and without cutouts and at 844×390. Include similar names, long words, punctuation, non-ASCII text and generated upgrades. |
 | Workshop pairs | `mist_pairs_follow_the_draft_and_both_cards`, `mist_pairs_need_two_different_active_shortcuts`, `an_idle_rune_keeps_its_explanation_above_a_live_tip`, `every_live_pair_hint_fits_on_one_line_with_cutouts` | Check both sides of a Live pairing, later stages, overridden elements, idle runes and edits. Measure all seven paired cards in Volta and Zephyr at 667×375 with cutouts. |
 | Figure batching | `figures_share_the_letter_texture_without_changing_ink_or_order`, `digits_review_shared_pages_in_every_face_density_and_world` | Compare mixed text with the separate sheet in the world and UI at four densities. Keep the glyph positions and pixels identical and use one texture per label when the font page has room. |
+| Try swap | `combos::swap::tests`, `swap_controls_and_budget_fit_beside_the_live_preview`, `the_first_swap_looks_different_on_every_starter_shortcut` | Compare Straight with Bounce and Explode on Ignis. Check the total before Keep, both rows, a different element, undo after keeping, prior unsaved edits and a forced exit. Check both preview controls and the 100-point notice at phone and desktop widths. |
 | First shots | `only_our_own_observed_terrain_impact_gets_a_mark`, `a_lower_rival_or_a_new_wall_retires_the_opening_angle`, `the_label_and_cross_give_way_to_players_and_controls`, `respawn_plugin_draws_one_touch_outline_and_retires_it_on_tap`, `a_touch_suggestion_clears_the_cutouts_on_both_sides_and_below`, `solo_portal_runs_the_real_local_lobby_for_both_fights` | At 568×320, 640×360 with cutouts, 667×375 and 1280×720 try both direct starts and Match Setup. Check the incoming side on the central pillar of The Drowned Apothecary, then pick a different landing in Live Trial and Crown Hunt. |
 | First visit | `a_swipe_across_a_lab_station_is_not_a_tap`, `the_lobby_marks_only_the_next_available_step`, `only_the_opening_preview_trades_a_pending_result_for_a_cast_hint` | On a fresh 667×375 phone and desktop, check the simulator directions, Mark Ready then Start Match, spell suggestions in both modes and the first shot in the Runic Anvil. |
 | Small figures | `figures_keep_their_identity_at_every_raster_size`, `only_health_and_turn_time_in_a_wide_enough_slot_are_bold`, `small_figures_keep_their_original_layout_and_neighbouring_letters` | Check 120 against 180 and 58 against 85 in the roster, timer and spell cards. Keep ordinary letters and line bounds stable. Repeat on desktop and at 667×375 with cutouts. |
@@ -278,9 +279,65 @@ tests below with disposable profiles, muted browsers and synthetic input.
 - **Player counts** above four over the network and 2v2 teams. Six-seat local matches with three human seats and three bots were recorded in the browser on desktop and phone.
 - **Multiplayer maps.** The Live Trial builder covers Medium Cinder Rail and Large Sunken Orchard with two relay clients. Repeat across the latency and seat-count matrix.
 - **Custom spellbooks across multiplayer transports.** Local Trial Lab covers the seven equal shortcuts. Recheck the same mixed delivery in relay and P2P play.
-- **Firefox and Safari.** The client lead owns running the browser and P2P scripts on these engines. The current driver uses Chromium.
+- **Firefox and Safari.** [The cross-browser walk](#cross-browser-walk) covers the release page and a local relay. P2P, physical touch and the iPhone software keyboard remain open.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
 - **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Ceiling Collapse / Arcane Meltdown pending). The `storm` harness example pairs Easy bots with the same seeds and maps under both finales. The third argument selects ordinary four- and six-seat Live trials (`1`) or Crown Hunt (`2`). The `storm_trail` example emits the native frame hashes for web comparison. Physical phone coverage remains open.
+
+### Cross-browser walk
+
+After the workflow reaches the default branch, run `gh workflow run other-browsers.yml`.
+It builds one release page, then drives Firefox on Linux and Safari on macOS 15.
+Use `-f suite=reference` for Chromium and Firefox. Add `-f ladder=true` to try sprite and
+mesh blits with effects off and on. All servers are loopback. Download `walk-*` artifacts
+within one day for the page console, report and PNGs. Safari also attempts a direct
+WebGL readback with a preserved drawing buffer because WebDriver may omit the canvas.
+The harness inserts diagnostic JavaScript before startup. Welcome time includes
+compilation and loading. Lab time also includes input and screenshots. These are
+observations on hosted runners, not performance targets.
+
+[Run 53202263484](https://github.com/intendednull/artificers/actions/runs/53202263484)
+on the two browser fixes reached Welcome / Lab in 3.45 / 5.61 s on Firefox 159
+and 4.41 / 8.88 s on Chromium 158. The 1200 px wide captures show similar sand,
+lava glow, gas and labels in Practice (Sand, Lava and ToxicGas strokes). Both completed
+Quick Duel and Live Trial against Easy Bot, a mouse cast, a WebDriver touch drag
+in compact Practice, typing a name, a running AudioContext, an Anvil shot, book rename
+and reload, two local relay seats and forced loss with automatic Lab recovery.
+After the first mouse cast, the duel uses the game bridge to plan turns.
+[Safari 27.2 on macOS 15](https://github.com/intendednull/artificers/actions/runs/53206548461)
+reached Welcome / Lab at 9.98 / 13.95 s on the same build. The functional checks
+passed, including both results and the two-page lobby. Safari graphics remain **open**.
+The browser returned a flat background for the game canvas even though it captured
+the DOM recovery dialog. Direct readback produced no game frame. The small triangle
+did pass 120 pixel checks. A prior cold launch lost its context. Keep this under
+observation even when the functional walk passes. Neither desktop typing nor the
+synthetic touch pointer exercises a phone keyboard.
+
+**Does the game survive startup on a real iPhone? Only a real iPhone can answer it.**
+Run `gh workflow run other-browsers.yml -f suite=simulator` for the simulator draw split,
+`-f suite=textures` for the independent 4 MiB texture steps, or `-f suite=memory`
+for desktop Safari and Chrome at an emulated 874×338 in Chrome. The simulator uses
+Safari via simctl. It records a sample every second when the main thread can run.
+The estimates count requested GL storage from allocations and deletions, excluding
+driver copies and the canvas. The [earlier phone report](../perf/2026-12-26-real-phones.md)
+also used emulation.
+
+- [Before the viewport fix](https://github.com/intendednull/artificers/actions/runs/53198399888),
+  both simulator images lost WebGL with 93.1 MiB requested at startup. The 874×338
+  viewport (3× capped at 2×) still held 42.2 MiB of obsolete 2560×1440 targets beside
+  18.0 MiB at 1748×676. One RGBA canvas adds 4.5 MiB, WASM linear memory was 57.3 MiB.
+  Halving the initial target area at 1.414× still lost the context. No continuing
+  growth was visible, but there were long gaps between samples during startup.
+- [Control run](https://github.com/intendednull/artificers/actions/runs/53201178113):
+  Chrome at the same size dropped the old targets and settled at 61.7 MiB. Desktop
+  Safari at 1× had no old 1280×720 targets by 5.6 s and settled at 48.7 MiB.
+  The simulator drew and read back 96 retained RGBA textures (384 MiB) without the game.
+- With the viewport fix, the first simulator target was 1748×676. In run 53202263484
+  it lost WebGL at 55.2 s after 78 draws with 45.8 MiB requested. WebGL restored
+  0.89 s later. Suppressing all draws survived 100.9 s. Offscreen draws alone lost
+  context at 13.7 s after 76 submissions, screen draws alone at 92.9 s.
+  This rules out a simple 50–60 MiB texture ceiling. A follow-up could split the
+  offscreen submissions by shader program and record the last completed pass.
+  These runs do not establish which driver operation failed or test physical hardware.
 
 ## 3a. Customization and sharing flows (operator addendum to rule 13, 2026-12-12)
 

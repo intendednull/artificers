@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><canvas id="triangle" width="512" height="288"></canvas>
+<script>
+const gl = document.querySelector('canvas').getContext('webgl2');
+const program = gl.createProgram();
+for (const [type, code] of [
+  [gl.VERTEX_SHADER, 'const vec2 p[3]=vec2[3](vec2(-1.,-1.),vec2(1.,-1.),vec2(0.,1.)); void main(){gl_Position=vec4(p[gl_VertexID],0.,1.);}'],
+  [gl.FRAGMENT_SHADER, 'precision highp float; uniform sampler2D t; out vec4 c; void main(){c=texelFetch(t,ivec2(gl_FragCoord.xy),0);}'],
+]) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader,'#version 300 es\n'+code);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+  gl.attachShader(program,shader);
+}
+gl.linkProgram(program);
+if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,512,288);
+const bytes = new Uint8Array(512*288*4);
+const pixel = new Uint8Array(4);
+window.framesOK = 0;
+function draw() {
+  const level = 100 + framesOK;
+  bytes.fill(level);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,512,288,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.readPixels(256,144,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+  if (gl.isContextLost() || gl.getError() || pixel[0] !== level) throw Error('triangle readback failed');
+  if (++window.framesOK < 120) requestAnimationFrame(draw);
+  else console.log('triangle complete',framesOK);
+}
+draw();
+</script>

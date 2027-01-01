@@ -3,8 +3,8 @@
 //! - **WebGL context loss (`webglcontextlost` on `#artificers`):** shows the Runic Artifice DOM
 //!   overlay `data-qa="overlay.shell.context_lost"` with one reload button (CLIP's
 //!   `artificers.seat.v1` rejoins relay rooms; local/P2P matches note that they do not survive a
-//!   reload). Auto-reloads on `visibilitychange -> visible` with context lost at most once per
-//!   30 s (`sessionStorage`).
+//!   reload). The idle Lab and saved relay seats can retry on prompt restoration or return
+//!   to the foreground, at most once per two minutes per tab.
 //! - **Reconnect:** when the visible page regains its network or returns to the foreground,
 //!   [`crate::play`] asks the relay session to reset its backoff and retry immediately.
 //! - **Screen wake lock:** requested while in a lobby room or match, re-requested on `visible`,
@@ -231,7 +231,7 @@ fn sync_lifecycle(
     });
     let info = crate::play::lifecycle_info();
     let want_wake_lock = info.in_room || screen_in_room;
-    let overlay_mode: u8 = if info.is_relay && crate::seat_storage::has_stored_seat() {
+    let overlay_mode: u8 = if info.is_relay && crate::play::owns_saved_relay_seat() {
         1
     } else if info.in_match && !info.is_relay {
         2
@@ -461,6 +461,7 @@ mod web {
             on_visible: &Closure<dyn FnMut()>,
             on_context_lost: &Closure<dyn FnMut()>,
             on_copy: &Closure<dyn FnMut(String)>,
+            owns_seat: &Closure<dyn Fn() -> bool>,
         );
         fn lifecycle_set_state(wake_lock: bool, overlay_mode: u8);
         #[allow(clippy::too_many_arguments)]
@@ -530,13 +531,16 @@ mod web {
         let on_copy = Closure::<dyn FnMut(String)>::new(|text: String| {
             crate::clipboard::write_text(&text);
         });
+        let owns_seat = Closure::<dyn Fn() -> bool>::new(crate::play::owns_saved_relay_seat);
         lifecycle_init(
             perf_enabled,
             gpu_debug_enabled,
             &on_visible,
             &on_lost,
             &on_copy,
+            &owns_seat,
         );
+        owns_seat.forget();
         on_visible.forget();
         on_lost.forget();
         on_copy.forget();

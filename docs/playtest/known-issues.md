@@ -12,6 +12,13 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**WebGL startup and recovery.** The phone case in `scripts/loading-walk.mjs` checks
+the initial backing size. `node scripts/test-lifecycle.mjs` covers foreground return,
+prompt restoration, the retry guard, blocked storage, editors and match modes.
+The [cross-browser walk](coverage-map.md#cross-browser-walk) forces a loss in the Lab.
+Simulator context loss remains open even after eliminating oversized startup targets.
+Recheck a running relay game after restoration and preserve manual Reload in editors.
+
 **Copy and save notices.** In both Anvils and the Wardrobe, copy and immediately close the share window.
 Check Mirror, the last inks and the test cavern on phones. A long notice in a desktop match must clear the dock
 and the first cast hint. In a six-seat Powder Mill match on a phone, look for the player behind the fifth health
@@ -29,6 +36,10 @@ without leaving the field, and read the price and wait on both cards in Try comb
 points in the scores. Check the log heading against the sum across players, including any indirect
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
+
+**Try swap.** The first preview could lose a custom spell title until the next click.
+`a_trial_changes_only_the_selected_element_and_put_back_preserves_an_unsaved_edit`
+checks the temporary title and the draft. Recheck a full book with the last shortcut selected.
 
 **First shots.** Check that a wall or a displaced rival retires the opening advice. The cross
 belongs at the first projectile's terrain impact and the plate on the incoming side when free.

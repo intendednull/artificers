@@ -272,6 +272,17 @@ fn main_window() -> Window {
         // web/index.html provides this canvas; ignored natively.
         canvas: Some("#artificers".into()),
         fit_canvas_to_parent: true,
+        // The first render precedes the canvas resize observer. Avoid allocating the
+        // default 1280×720 targets at phone DPR alongside the actual phone targets.
+        // Winit applies the scale factor to these CSS pixels.
+        #[cfg(target_arch = "wasm32")]
+        resolution: web_sys::window()
+            .and_then(|w| {
+                let width = w.inner_width().ok()?.as_f64()? as u32;
+                let height = w.inner_height().ok()?.as_f64()? as u32;
+                (width > 0 && height > 0).then_some((width, height).into())
+            })
+            .unwrap_or_default(),
         ..default()
     }
 }

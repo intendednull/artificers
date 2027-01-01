@@ -622,6 +622,20 @@ pub struct SessionLifecycle {
     pub is_relay: bool,
 }
 
+/// Recheck at the browser event as well as during ordinary frames. Rendering
+/// can stop before another tab takes over the shared seat.
+pub fn owns_saved_relay_seat() -> bool {
+    try_with_net(|n| {
+        n.transport_kind == TransportKind::Relay
+            && crate::seat_storage::matches_session(
+                &n.session.watch_room().0,
+                n.session.token(),
+                n.session.watching(),
+            )
+    })
+    .unwrap_or(false)
+}
+
 pub fn lifecycle_info() -> SessionLifecycle {
     with_net(|n| {
         let in_match = n.m.as_ref().is_some_and(|m| !m.over_sent);

@@ -94,6 +94,18 @@ await send('Runtime.enable');
 await send('Network.enable');
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const w = window.__walk = { blocks: [], stages: [], origin: performance.timeOrigin, longest: 0 };
+  // The first backing store can be much larger than the final one.
+  const gl = WebGL2RenderingContext.prototype;
+  for (const method of ['renderbufferStorage', 'renderbufferStorageMultisample', 'texStorage2D']) {
+    const allocate = gl[method];
+    gl[method] = function (...args) {
+      if (this.canvas.id === 'artificers') {
+        const size = [this.canvas.width, this.canvas.height];
+        if (!w.largest || size[0] * size[1] > w.largest[0] * w.largest[1]) w.largest = size;
+      }
+      return allocate.apply(this, args);
+    };
+  }
   // The longest wait for a frame once the game is on its own.
   let last = 0;
   requestAnimationFrame(function frame() {
@@ -237,6 +249,7 @@ if (part('films')) {
   const phone = await load('phone', { size: [800, 360], kbps: 16_000, meanwhile: page });
   await moves(phone);
   await handsOver(phone);
+  assert.deepEqual(await evaluate('window.__walk.largest'), [800, 360], 'oversized startup targets');
   await handsOver(await load('invite', { hash: '#p=ABCDEFGHJKMNP' }));
   const still = await load('reduced-motion', { still: true });
   await moves(still);

@@ -1,0 +1,44 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<canvas width="1024" height="1024" style="height:80vh"></canvas><output></output>
+<script>
+// No application code. Keep all RGBA8 textures live and actually sample each one.
+const c=document.querySelector('canvas'), gl=c.getContext('webgl2');
+const kept=[], pixel=new Uint8Array(4);
+function report(event) {
+  const message=JSON.stringify({event,MiB:kept.length*4,at:performance.now()});
+  document.querySelector('output').textContent=message;
+  navigator.sendBeacon('/telemetry',message);
+}
+c.addEventListener('webglcontextlost',()=>report('lost'));
+addEventListener('error',e=>report(e.message));
+const p=gl.createProgram();
+for (const [type,body] of [
+  [gl.VERTEX_SHADER,'void main(){gl_Position=vec4(float(gl_VertexID==1)*4.-1.,float(gl_VertexID==2)*4.-1.,0.,1.);}'],
+  [gl.FRAGMENT_SHADER,'precision highp float; uniform sampler2D t; out vec4 o; void main(){o=texelFetch(t,ivec2(gl_FragCoord.xy),0);}'],
+]) {
+  const shader=gl.createShader(type);
+  gl.shaderSource(shader,'#version 300 es\n'+body);
+  gl.compileShader(shader);
+  gl.attachShader(p,shader);
+}
+gl.linkProgram(p);
+if (!gl.getProgramParameter(p,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+gl.useProgram(p);
+const bytes=new Uint8Array(4*1024*1024);
+crypto.getRandomValues(bytes.subarray(0,65536));
+for(let i=65536;i<bytes.length;i+=65536) bytes.copyWithin(i,0,65536);
+function step() {
+  const tex=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,1024,1024);
+  bytes[0]=kept.length;
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,1024,1024,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+  if (gl.isContextLost() || gl.getError() || pixel[0]!==bytes[0]) return report('failed');
+  kept.push(tex);
+  report(kept.length===96?'ceiling':'step');
+  if (kept.length<96) requestAnimationFrame(step);
+}
+step();
+</script>

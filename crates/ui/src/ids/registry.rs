@@ -178,6 +178,8 @@ pub const READOUT_CRAFT_WAIT_NOTE: FixedId = FixedId("readout.craft.wait_note");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
 /// In the explanation of a rune, for whoever tapped it once.
 pub const BTN_CRAFT_ADD_RUNE: FixedId = FixedId("btn.craft.add_rune");
+pub const BTN_CRAFT_TRY_SWAP: FixedId = FixedId("btn.craft.try_swap");
+pub const SELECT_COMBO_RUNE: FixedId = FixedId("select.combo.rune");
 pub const BTN_CRAFT_COMBOS: FixedId = FixedId("btn.craft.combos");
 pub const BTN_CRAFT_RAIL_COMBOS: FixedId = FixedId("btn.craft.rail_combos");
 pub const BTN_COMBO_MINE: FixedId = FixedId("btn.combo.mine");
@@ -865,6 +867,8 @@ pub const FIXED: &[FixedId] = &[
     READOUT_CRAFT_WAIT_NOTE,
     ERR_CRAFT_MISSING_DELIVERY,
     BTN_CRAFT_ADD_RUNE,
+    BTN_CRAFT_TRY_SWAP,
+    SELECT_COMBO_RUNE,
     BTN_CRAFT_COMBOS,
     BTN_CRAFT_RAIL_COMBOS,
     BTN_COMBO_MINE,
