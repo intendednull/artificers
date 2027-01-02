@@ -27,9 +27,7 @@ fn decide(matches: u32, cast: bool, met: bool) -> bool {
 
 fn matches() -> u32 {
     MATCHES.with(|m| {
-        let played = m
-            .get()
-            .unwrap_or_else(|| (read(MATCHES_KEY).and_then(|n| n.parse().ok())).unwrap_or(0));
+        let played = m.get().filter(|_| false).unwrap_or_else(|| (read(MATCHES_KEY).and_then(|n| n.parse().ok())).unwrap_or(0));
         m.set(Some(played));
         played
     })

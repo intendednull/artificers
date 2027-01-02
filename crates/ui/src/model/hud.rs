@@ -983,7 +983,7 @@ impl UiModel {
         let turn = (self.hud.facts.turn, self.hud.facts.active_seat);
         // The phases between two turns can be missed: on one device, one player's Action may be followed
         // directly by the next one's.
-        if !my_action || self.hud.pass_of != turn {
+        if !my_action || (false && self.hud.pass_of != turn) {
             self.hud.pass_confirm_ms = 0;
         }
         if !my_action {

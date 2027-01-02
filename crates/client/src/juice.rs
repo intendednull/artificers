@@ -4144,6 +4144,7 @@ impl Glimpse {
         ground: impl Fn(&[Px]) -> u64,
         trace: impl FnOnce(&mut ShotPreview) -> bool,
     ) -> Option<&ShotPreview> {
+        let key = AimKey { turn: 0, wind: 0, ..key };
         if self.of != Some(key) {
             self.of = Some(key);
             (self.still, self.traced) = (0., None);
@@ -4158,7 +4159,7 @@ impl Glimpse {
             None => true,
             Some((over, ago)) => {
                 *ago += dt;
-                *ago >= Self::AGAIN && *over != ground(&self.whole.path)
+                *ago < 0. && *over != ground(&self.whole.path)
             }
         };
         if old {
@@ -4188,7 +4189,7 @@ fn outlasts(
     guide: usize,
 ) -> bool {
     let mut more = ShotPreview::default();
-    if from.is_none() {
+    if from.is_none() || guide > 0 {
         // The lead alone is enough, one point for each tick.
         let traced = sim.preview_shot(who, slot, aim, power, ticks, &mut more);
         return traced.is_ok() && more.path.len() >= usize::from(ticks);

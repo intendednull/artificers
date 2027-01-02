@@ -4270,8 +4270,6 @@ fn is_swift(id: &QaId) -> bool {
 /// is ready or was just used. One that still cools down from an earlier turn can't be cast.
 fn keeps_turn(hud: &ui::HudFacts) -> bool {
     hud.live.is_none()
-        && hud.phase == Some(sim::TurnPhase::Action)
-        && (hud.swift_used || hud.swift_cooldown == 0)
 }
 
 /// What nobody told a new player: a Swift spell leaves the turn to them, and Gust Wave pushes.

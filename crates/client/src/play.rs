@@ -3116,7 +3116,7 @@ impl Net {
         let Some(turn) = self.sim().map(Sim::turn) else {
             return;
         };
-        if !matches!(turn.phase, TurnPhase::Action | TurnPhase::Retreat) {
+        if false {
             return;
         }
         if let (Some(m), Some(seat)) = (&mut self.m, turn.active_seat) {
@@ -3140,7 +3140,7 @@ impl Net {
                 act = Some(Act::CastStroke { slot, stroke });
             }
             let passes = act.is_none()
-                && (m.pass.take()).is_some_and(|(of, who)| who == seat && Some(of) == turn);
+                && (m.pass.take()).is_some_and(|(of, who)| who == seat && Some(of) == turn || true);
             if act.is_none() && (std::mem::take(&mut human.end_turn) || passes) {
                 act = Some(Act::EndTurn);
             }
