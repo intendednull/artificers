@@ -227,9 +227,19 @@ fn wait_for_default_map(c: &mut Core, seat: usize) {
 }
 
 fn create_room(c: &mut Core, name: &str) {
+    create_room_of(c, name, None);
+}
+
+fn create_room_of(c: &mut Core, name: &str, mode: Option<&str>) {
     click(c, "station.hub.simulator");
     click(c, "btn.title.create_room");
     typ(c, "input.create.player_name", name);
+    if let Some(mode) = mode {
+        c.act(UiAction::Select {
+            id: QaId::parse("select.create.mode").unwrap(),
+            option: mode.into(),
+        });
+    }
     click(c, "btn.create.confirm");
     until(c, 10, "the created lobby", |c| {
         screen(c) == "screen.lobby_room"
@@ -1129,7 +1139,7 @@ fn save_own_book_and_figure(c: &mut Core, book: &str) {
 }
 
 /// Whoever opens a room and whoever joins it play their own books there, also with a saved figure: in the lobby and in
-/// the Live Trial that a new room plays.
+/// the Live Trial it plays.
 #[test]
 fn both_sides_of_a_room_bring_their_own_books_and_figures() {
     let stop = Arc::new(AtomicBool::new(false));
@@ -1157,7 +1167,7 @@ fn both_sides_of_a_room_bring_their_own_books_and_figures() {
     let host = thread::spawn(move || {
         let (mut c, _) = client(&host_conns);
         save_own_book_and_figure(&mut c, "Garden");
-        create_room(&mut c, "Morgana");
+        create_room_of(&mut c, "Morgana", Some("Live Trial"));
         open_tx.send(()).unwrap();
         until(&mut c, 20, "both books in the lobby", |c| {
             books(c) == wanted()
@@ -1172,7 +1182,7 @@ fn both_sides_of_a_room_bring_their_own_books_and_figures() {
         click(&mut c, "btn.lobby.start_match");
         until(&mut c, 10, "the match", |c| screen(c) == "screen.match_hud");
         let mode = c.shell.model.room().unwrap().lobby.config.mode;
-        assert_eq!(mode, sim::MatchMode::Live, "what a new room plays");
+        assert_eq!(mode, sim::MatchMode::Live);
         let seen = in_match();
         done_tx.send(()).unwrap();
         seen
