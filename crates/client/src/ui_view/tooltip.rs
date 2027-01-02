@@ -922,28 +922,6 @@ pub fn clamp_desktop_pos(id: &QaId, anchor: Rect, card_size: Vec2, viewport: Vec
     Vec2::new(x, y.clamp(EDGE_MARGIN, max_y))
 }
 
-/// Computes a clamped top-left position for a CompactTouch inspect strip away from the pressed target.
-pub fn clamp_mobile_strip_pos(
-    anchor: Rect,
-    card_size: Vec2,
-    viewport: Vec2,
-    safe: SafeAreaInsets,
-) -> Vec2 {
-    let min_x = safe.left + EDGE_MARGIN;
-    let max_x = (viewport.x - safe.right - card_size.x - EDGE_MARGIN).max(min_x);
-    let min_y = safe.top + EDGE_MARGIN;
-    let max_y = (viewport.y - safe.bottom - card_size.y - EDGE_MARGIN).max(min_y);
-
-    let usable_w = (viewport.x - safe.left - safe.right).max(1.0);
-    let x = (safe.left + (usable_w - card_size.x) * 0.5).clamp(min_x, max_x);
-    let y = if anchor.center().y > viewport.y * 0.5 {
-        min_y
-    } else {
-        max_y
-    };
-    Vec2::new(x, y.clamp(min_y, max_y))
-}
-
 fn chip_color(t: &Theme, chip: &str) -> Color {
     let up = chip.to_ascii_uppercase();
     if up == "ENHANCEMENT" || up.contains("APEX") || up.contains("LEGENDARY") || up.contains("ULT")
@@ -1197,28 +1175,6 @@ mod tests {
         let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), bot_right, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= EDGE_MARGIN && p.y + card.y <= bot_right.min.y);
-    }
-
-    #[test]
-    fn mobile_strip_avoids_pressed_half_and_respects_safe_area() {
-        let vp = Vec2::new(844.0, 390.0);
-        let card = Vec2::new(400.0, 80.0);
-        let safe = SafeAreaInsets {
-            top: 10.0,
-            right: 34.0,
-            bottom: 20.0,
-            left: 34.0,
-        };
-        let low_target = Rect::from_corners(Vec2::new(100.0, 310.0), Vec2::new(180.0, 360.0));
-        let p = clamp_mobile_strip_pos(low_target, card, vp, safe);
-        assert_eq!(p.y, safe.top + EDGE_MARGIN);
-        assert!(p.x >= safe.left + EDGE_MARGIN);
-        assert!(p.x + card.x <= vp.x - safe.right - EDGE_MARGIN);
-
-        let high_target = Rect::from_corners(Vec2::new(100.0, 20.0), Vec2::new(180.0, 60.0));
-        let p = clamp_mobile_strip_pos(high_target, card, vp, safe);
-        assert!(p.y + card.y <= vp.y - safe.bottom - EDGE_MARGIN);
-        assert!(p.y > 200.0);
     }
 
     /// A phone page with one node at `rect`, after its first frame.
