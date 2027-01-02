@@ -1310,7 +1310,7 @@ impl UiModel {
         }) else {
             return false;
         };
-        let line = UiNode::new(Role::Panel, "You have a game open");
+        let line = UiNode::new(Role::Panel, "Game Open").val("You have a game open");
         v.put(ids::PANEL_SEAT_OPEN, line);
         let button = UiNode::new(Role::Button, "Play here").on(ready);
         v.put(ids::BTN_SEAT_RETURN, button);

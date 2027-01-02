@@ -303,6 +303,12 @@ fn a_game_in_another_tab_is_offered_beside_everything_in_the_lab() {
                 assert!(line.x <= b.x && b.x + b.w <= line.x + line.w, "{at} {b:?}");
                 assert!(line.y <= b.y && b.y + b.h <= line.y + line.h, "{at} {b:?}");
             }
+            // Changed in place, the line must keep its words.
+            core::with(|c| c.shell.model.set_seat_open(Some(false)));
+            app.update();
+            let mut texts = app.world_mut().query::<&Text>();
+            let said = (texts.iter(app.world())).any(|t| t.0 == "You have a game open");
+            assert!(said, "{at}");
             // One row, whatever stands in it.
             assert!(line.h <= 66, "{at} {line:?}");
             assert!(line.x >= side as i32, "{at} {line:?}");

@@ -688,6 +688,19 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
     const gone = (p, why) => until(`${p.name}: no line, ${why}`, async () => !(await p.snap()).nodes[LINE], 15_000);
     const close = async (p) => send('Target.closeTarget', { targetId: p.targetId ?? (await send('Target.getTargetInfo', {}, p.sid)).targetInfo.targetId }, '');
     const size = (p, width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: p.touch }, p.sid);
+    // Not the walk's own press: these tabs are not among its pages.
+    async function push(p, id) {
+      const b = await until(`${p.name}: ${id}`, async () => { const n = (await p.snap()).nodes[id]; return n?.enabled && n.bounds?.w > 0 && n.bounds; }, 15_000);
+      const x = Math.round(b.x + b.w / 2), y = Math.round(b.y + b.h / 2);
+      if (p.touch) {
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1, force: 1 }] }, p.sid);
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, p.sid);
+      } else for (const [type, buttons] of [['mouseMoved', 0], ['mousePressed', 1], ['mouseReleased', 0]]) {
+        await send('Input.dispatchMouseEvent', { type, x, y, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, p.sid);
+        await sleep(150);
+      }
+    }
+    const state = async (p) => { const [s, g] = [await p.snap().catch(() => null), await p.game().catch(() => null)]; return `${p.name} ${s?.active_screen} reconnects ${g?.reconnects}`; };
     async function picture(p, tag) {
       const own = [p.width, p.height];
       for (const [w, h] of p.touch ? [[568, 320], [667, 375], [844, 390]] : [[960, 540], [1280, 720]]) {
@@ -711,8 +724,8 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
     await sleep(500);
     await shot(tab, 'way-back-party');
     await send('Page.bringToFront', {}, next.sid);
-    await hit(next, BUTTON);
-    await seated(next, 'played here');
+    await push(next, BUTTON);
+    await seated(next, 'played here').catch(async (e) => { log(`RACE: ${await state(next)}, ${await state(player)}`); throw e; });
     await until('the word in the tab that was replaced', async () => Object.values((await player.snap()).nodes).some((n) => n.label === 'Room is open in another tab'), 15_000);
     await shows(player, 'in the tab that was replaced');
     // Neither takes it back by itself, and the new one holds the lock.
@@ -721,12 +734,23 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
     assert((await next.game()).running);
     await seated(next, 'reloaded', (await reload(next)).old);
 
-    phase('the tab that plays is closed');
+    phase('the tab that plays is closed while another one watches it');
+    await send('Page.bringToFront', {}, tab.sid);
+    await push(tab, 'btn.party.watch');
+    await until('the watching tab', async () => (await tab.snap()).active_screen === 'screen.match_hud', 30_000);
     await close(next);
-    await sleep(1_000);
-    await shows(player, 'with nobody in the seat');
+    await sleep(5_000);
+    assert.equal((await tab.snap()).active_screen, 'screen.match_hud', 'the tab goes on watching');
+    await push(tab, 'btn.hud.leave');
+    await shows(tab, 'after watching');
+    await raw(tab, 'way-back-after-watching');
+    await push(tab, BUTTON);
+    await seated(tab, 'played after watching');
+
+    phase('with the keyboard, or a finger');
+    await shows(player, 'beside the tab that plays now');
     await send('Page.bringToFront', {}, player.sid);
-    if (player.touch) await hit(player, BUTTON);
+    if (player.touch) await push(player, BUTTON);
     else {
       const key = async (key, code) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code }, player.sid); await sleep(150); };
       for (let k = 0; (await player.eval('window.__artificers_ui.view().focus')) !== BUTTON; k++) {
@@ -748,7 +772,7 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
     await player.eval(`localStorage.setItem('artificers.seat.v1', JSON.stringify({ room: 'ZZZZ22', token: '${'12'.repeat(16)}', origin: location.origin }))`);
     await send('Page.bringToFront', {}, tab.sid);
     await shows(tab, 'for a room that has gone');
-    await hit(tab, BUTTON);
+    await push(tab, BUTTON);
     await until('the word about the end', async () => Object.values((await tab.snap()).nodes).some((n) => n.label === 'That game is over'), 30_000);
     await shot(tab, 'way-back-over');
     await gone(tab, 'after the word');

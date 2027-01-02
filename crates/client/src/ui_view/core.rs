@@ -764,11 +764,8 @@ impl Core {
             let asked = free && self.shell.rooms.asked_back;
             self.shell.model.set_seat_open(asked.then_some(false));
         } else if crate::seat_storage::changed() || came {
-            #[cfg(target_arch = "wasm32")]
-            let watching = crate::party::was_watching();
-            #[cfg(not(target_arch = "wasm32"))]
-            let watching = false;
-            let seat = crate::seat_storage::seat_to_take(watching);
+            // Also for a tab that watched: its player's tab may be closed by now.
+            let seat = crate::seat_storage::load();
             self.shell.model.set_seat_open(seat.map(|_| true));
         }
     }
