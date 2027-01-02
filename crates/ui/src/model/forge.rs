@@ -108,6 +108,7 @@ struct ClearSnapshot {
 
 #[derive(Clone, Copy, Debug)]
 enum UndoSpell {
+    Rune,
     Clear,
     Combo,
     Swap,
@@ -833,6 +834,53 @@ impl UiModel {
         self.forge.picked = picked;
     }
 
+    /// One thing to add to the first spell of a new book, and what it costs. A new book looks ready with
+    /// its seven spells, but most of its points are still there. Gone with the first change to the book.
+    fn suggestion(&self) -> Option<(u8, u16)> {
+        let f = &self.forge;
+        let book = self.book_on_rail();
+        if !self.newcomer
+            || f.trial.is_some()
+            || f.util_open
+            || f.spell != 0
+            || book.spells.first()?.0.len() != 1
+        {
+            return None;
+        }
+        let fresh = self.cat.fresh_book();
+        if book.spells != fresh.spells || book.ultimates != fresh.ultimates {
+            return None;
+        }
+        let module = self.cat.module("explosive")?;
+        let t = &self.cat.tables;
+        let mut more = fresh.clone();
+        more.spells[0].0.push(ModuleRef {
+            module,
+            material: None,
+        });
+        sim::validate_spellbook(t, &more).ok()?;
+        let price = sim::book_points(t, &more).saturating_sub(sim::book_points(t, &fresh));
+        Some((module, price))
+    }
+
+    /// An ordinary addition by the player's own press, which one press takes back.
+    fn take_suggestion(&mut self) {
+        let Some((module, _)) = self.suggestion() else {
+            return;
+        };
+        let Some(entry) = self.books_on_desk().entries.get(self.forge.sel) else {
+            return;
+        };
+        let undo = ClearSnapshot {
+            book: self.forge.sel,
+            spell: self.forge.spell,
+            entry: entry.clone(),
+            kind: UndoSpell::Rune,
+        };
+        self.add_module(module, None);
+        self.forge.undo_clear = Some(undo);
+    }
+
     fn clear_or_restore_spell(&mut self) {
         self.forge.slot = None;
         self.forge.start = 0;
@@ -875,6 +923,10 @@ impl UiModel {
         } else {
             s
         };
+        if s == "btn.craft.suggest" {
+            self.take_suggestion();
+            return Vec::new();
+        }
         if s == "btn.craft.try_swap" {
             return self.begin_swap(None);
         }
@@ -1399,6 +1451,16 @@ impl UiModel {
                 "Try the examples or compare orders of your own spell. Back keeps your draft.",
             ),
         );
+        if let Some((module, price)) = self.suggestion() {
+            let name = rail::label(&self.cat.tables.modules[usize::from(module)].id).to_owned();
+            let mut node = UiNode::new(Role::Button, format!("+ {name}"))
+                .val(crate::fmt_pts(price))
+                .tip("Adds this rune to the spell. Clear spell takes it back.");
+            node.target = ids::CARD_CRAFT_RUNE
+                .named(&slug(&self.cat.tables.modules[usize::from(module)].id))
+                .map(|card| card.to_string());
+            v.put(ids::BTN_CRAFT_SUGGEST, node);
+        }
         if rail.len() == 1 && self.cat.module("ball").is_some() {
             v.put(
                 ids::BTN_CRAFT_RAIL_COMBOS,
@@ -1414,6 +1476,7 @@ impl UiModel {
                     Some(UndoSpell::Swap) => "Undo swap",
                     Some(UndoSpell::Combo) => "Undo combo",
                     Some(UndoSpell::Clear) => "Undo clear",
+                    Some(UndoSpell::Rune) => "Undo rune",
                     None => "Clear spell",
                 },
             )
@@ -1421,6 +1484,8 @@ impl UiModel {
             .tip(
                 if matches!(restore, Some(UndoSpell::Combo | UndoSpell::Swap)) {
                     "Restore your spell from before the comparison."
+                } else if matches!(restore, Some(UndoSpell::Rune)) {
+                    "Take the new rune out again."
                 } else if undo {
                     "Restore the spell you cleared."
                 } else {
@@ -1813,13 +1878,20 @@ impl UiModel {
         );
         v.put(
             ids::METER_CRAFT_BOOK_BUDGET,
-            UiNode::new(Role::Meter, "Book left")
-                .val(format!("{remaining} / {}", sim::BOOK_MAX_PTS))
-                .err((spent > sim::BOOK_MAX_PTS).then(|| "Over budget".to_owned()))
-                .tip(format!(
-                    "{} spent across this entire book.",
-                    crate::fmt_pts(spent)
-                )),
+            UiNode::new(
+                Role::Meter,
+                if self.suggestion().is_some() {
+                    "To spend"
+                } else {
+                    "Book left"
+                },
+            )
+            .val(format!("{remaining} / {}", sim::BOOK_MAX_PTS))
+            .err((spent > sim::BOOK_MAX_PTS).then(|| "Over budget".to_owned()))
+            .tip(format!(
+                "{} spent across this entire book.",
+                crate::fmt_pts(spent)
+            )),
         );
         let summary = if rail.is_empty() {
             "Start with Ball, Line, Gas, Liquid or Brush".to_owned()
@@ -3565,6 +3637,60 @@ mod tests {
         assert_eq!(m.active_book().name, " ");
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(m.lab_book().name, "New book");
+    }
+
+    #[test]
+    fn a_new_book_offers_one_rune_that_only_a_press_adds_and_one_press_takes_back() {
+        let set = content::load(&content::builtin::files()).unwrap();
+        let mut cat = Catalog::stub();
+        cat.tables = Arc::new(content::compile(&set).unwrap());
+        cat.presets = content::spellbooks(&set, &cat.tables).unwrap();
+        let mut m = UiModel::new(Arc::new(cat), 7);
+        let suggest = ids::BTN_CRAFT_SUGGEST.id();
+        let budget = ids::METER_CRAFT_BOOK_BUDGET.id();
+        let offers = |m: &UiModel| m.view().nodes.contains_key(&suggest);
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        m.set_newcomer(true);
+        assert!(!offers(&m), "a ready-made book");
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        let fresh = m.active_book();
+        let n = m.view().nodes[&suggest].clone();
+        assert_eq!(
+            (n.label.as_str(), n.value.as_deref()),
+            ("+ Explode", Some("3 pts"))
+        );
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&crate::QaId::parse(&n.target.unwrap()).unwrap())
+        );
+        assert_eq!(m.view().nodes[&budget].value.as_deref(), Some("64 / 100"));
+        // Looking around spends nothing, and only the first spell has an offer.
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(2).unwrap()));
+        assert!(!offers(&m));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+        assert!(offers(&m));
+        assert_eq!(m.active_book(), fresh);
+
+        m.update(UiAction::Click(suggest.clone()));
+        assert!(!offers(&m));
+        assert_eq!(m.active_book().spells[0].0.len(), 2);
+        assert_eq!(m.view().nodes[&budget].value.as_deref(), Some("61 / 100"));
+        let undo = ids::BTN_CRAFT_CLEAR_SPELL.id();
+        assert_eq!(m.view().nodes[&undo].label, "Undo rune");
+        m.update(UiAction::Click(undo));
+        assert_eq!(m.active_book(), fresh);
+        assert!(offers(&m));
+
+        // Any other change of the book ends it, and nobody else sees it.
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(3).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+        assert!(!offers(&m));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        assert!(offers(&m));
+        m.set_newcomer(false);
+        assert!(!offers(&m));
     }
 
     #[test]
