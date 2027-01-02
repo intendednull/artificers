@@ -1510,6 +1510,7 @@ impl RoomCore {
             s: lobby_seat,
             token: conn_token,
             gone_since: None,
+            row: 0,
             out: false,
             level_spawns: None,
         };
@@ -1525,6 +1526,7 @@ impl RoomCore {
                 s: empty,
                 token: None,
                 gone_since: None,
+                row: 0,
                 out: true,
                 level_spawns: None,
             });

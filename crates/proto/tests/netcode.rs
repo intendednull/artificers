@@ -1084,8 +1084,8 @@ fn hot_seat_bots_kick_and_admin_migration() {
     return_with_token(&mut net, 0);
     let l = net.room.lobby();
     let ada = Some(net.clients[0].conn);
-    assert_eq!((l.admin, l.seats[3].owner), (SeatId(3), ada));
-    assert_eq!(l.seats[1].owner, ada);
+    assert_eq!((l.admin, l.seats[0].owner), (SeatId(0), ada));
+    assert_eq!((l.seats[1].owner, l.seats[2].owner), (Some(b), ada));
 }
 
 #[test]
@@ -1540,8 +1540,8 @@ fn claim_tokens_follow_the_admin() {
     // Ada returns, is admin again and hears it. Nobody else does.
     let n = net.clients[1].claims.len();
     return_with_token(&mut net, 0);
-    assert_eq!(net.room.lobby().admin, SeatId(3));
-    assert_eq!(net.clients[0].claims.last(), Some(&(SeatId(2), claim)));
+    assert_eq!(net.room.lobby().admin, SeatId(0));
+    assert_eq!(net.clients[0].claims.last(), Some(&(SeatId(3), claim)));
     assert_eq!(net.clients[1].claims.len(), n);
     assert!(net.clients[2].claims.is_empty());
 }
@@ -2289,14 +2289,14 @@ fn an_absent_player_gives_up_the_lobby_seat_after_two_minutes() {
     assert_eq!(last_error(&net, 0), Some(ErrorCode::CannotStart));
     hold(&mut net, 1);
     assert_eq!(names(&net), ["Ada", "Bo"]);
-    // Long after: the next free seat, as they left it, and they say Ready again.
+    // Long after: a seat in the old row, as they left it, and they say Ready again.
     let dee = net.join("Dee", Role::Player);
     hold(&mut net, 600_000);
     return_with_token(&mut net, 2);
-    assert_eq!(names(&net), ["Ada", "Bo", "Dee", "Cy"]);
+    assert_eq!(names(&net), ["Ada", "Bo", "Cy", "Dee"]);
     let l = net.room.lobby();
-    assert_eq!(l.seats[3].level_ack, book.level_ack);
-    assert!(!l.seats[3].ready);
+    assert_eq!(l.seats[2].level_ack, book.level_ack);
+    assert!(!l.seats[2].ready);
     let mut teams: Vec<_> = l.seats.iter().map(|s| s.team).collect();
     teams.sort_unstable();
     teams.dedup();

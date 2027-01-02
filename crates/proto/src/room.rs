@@ -326,6 +326,9 @@ pub(crate) struct Seat {
     pub(crate) token: Option<SeatToken>,
     /// When the owner dropped (close or silence).
     pub(crate) gone_since: Option<u64>,
+    /// Lobby: the seat's row at that time. A page takes the seat in this row for its own until it
+    /// loads again, so the seat has to be there when its player returns.
+    pub(crate) row: u8,
     /// Out of the match (`SeatLeft` or `Concede` logged, or vacated in Open Session).
     pub(crate) out: bool,
     /// Spawn points of the current level as this seat's client reported them
@@ -371,11 +374,12 @@ pub(crate) enum Phase {
 /// here, and a finger already on its way to the button.
 const SEATS_MOVED_MS: u64 = 1_500;
 
-/// A lobby seat was taken out, and every later one moved up.
+/// A lobby seat was taken out, and every later one moved up; or it `came` back, and they moved down.
 #[derive(Clone, Copy, Debug)]
 struct Moved {
     at: u64,
     index: u8,
+    came: bool,
     /// The admin who kicked: they expect the rows to move.
     by: Option<ConnId>,
 }
@@ -776,12 +780,14 @@ impl RoomCore {
         let seats: Vec<Seat> = body
             .seats
             .into_iter()
-            .map(|mut seat| {
+            .enumerate()
+            .map(|(i, mut seat)| {
                 seat.s.owner = None;
                 Seat {
                     s: seat.s,
                     token: seat.token,
                     gone_since: (!seat.out && counts_absence).then_some(now),
+                    row: i as u8, // < MAX_SEATS
                     out: seat.out,
                     level_spawns: seat.level_spawns,
                 }
@@ -1220,6 +1226,7 @@ impl RoomCore {
         self.conn_index(id).is_some()
             || self.seats.iter().any(|s| s.s.owner == Some(id))
             || self.moved.iter().any(|m| m.by == Some(id))
+            || self.was_host.is_some_and(|(c, _)| c == id)
             || self.desyncs.iter().any(|(_, c)| *c == id)
             || self.conns.iter().any(|c| c.rejected_donors.contains(&id))
             || match &self.phase {
@@ -1536,13 +1543,15 @@ impl RoomCore {
                             return refuse(out, ErrorCode::RoomFull);
                         }
                         while self.seats.len() < usize::from(MAX_SEATS)
-                            && let Some(p) = self.parked.iter().position(mine)
+                            && let Some((p, _)) = (self.parked.iter().enumerate())
+                                .filter(|(_, s)| mine(s))
+                                .min_by_key(|(_, s)| s.row)
                         {
                             let mut seat = self.parked.remove(p);
                             if self.seats.iter().any(|s| s.s.team == seat.s.team) {
                                 seat.s.team = self.free_team();
                             }
-                            self.seats.push(seat);
+                            self.put_back_lobby_seat(seat, now);
                         }
                     }
                     // The token was verified above. A finished trial no longer has
@@ -1593,6 +1602,7 @@ impl RoomCore {
                             s: new_seat(name.clone(), team, SeatKind::Human, Some(from)),
                             token: Some(token.clone()),
                             gone_since: None,
+                            row: 0,
                             out: false,
                             level_spawns: None,
                         });
@@ -1738,10 +1748,11 @@ impl RoomCore {
         if matches!(self.phase, Phase::Live(_)) {
             self.on_drop_conn_live(now, id, out);
         }
-        for s in &mut self.seats {
+        for (i, s) in self.seats.iter_mut().enumerate() {
             if s.s.owner == Some(id) {
                 s.s.owner = None;
                 s.gone_since = Some(gone_at);
+                s.row = i as u8; // < MAX_SEATS
             }
         }
         self.forget_early();
@@ -1918,6 +1929,7 @@ impl RoomCore {
         self.moved.push(Moved {
             at: now,
             index: i as u8, // < MAX_SEATS
+            came: false,
             by,
         });
         let removed = self.seats.remove(i);
@@ -1932,6 +1944,25 @@ impl RoomCore {
                 .map_or(SeatId(0), |i| SeatId(i as u8)); // < MAX_SEATS
         }
         removed
+    }
+
+    /// Puts a freed seat back into the row in which its player saw it, or as near as there is one.
+    /// Later seats move down one.
+    fn put_back_lobby_seat(&mut self, seat: Seat, now: u64) {
+        let i = usize::from(seat.row).min(self.seats.len());
+        if i < self.seats.len() {
+            self.forget_moves(now);
+            self.moved.push(Moved {
+                at: now,
+                index: i as u8, // < MAX_SEATS
+                came: true,
+                by: None,
+            });
+            if usize::from(self.admin.0) >= i {
+                self.admin = SeatId(self.admin.0 + 1);
+            }
+        }
+        self.seats.insert(i, seat);
     }
 
     fn forget_moves(&mut self, now: u64) {
@@ -1962,6 +1993,9 @@ impl RoomCore {
         // The sender had seen the moves before `seen`, and not those after.
         for seen in 0..=self.moved.len() {
             let now_at = self.moved[seen..].iter().try_fold(seat.0, |s, m| {
+                if m.came {
+                    return Some(if s >= m.index { s.saturating_add(1) } else { s });
+                }
                 (s != m.index).then(|| if s > m.index { s - 1 } else { s })
             });
             if let Some(s) = now_at.map(SeatId).filter(|s| self.owns(from, *s)) {
@@ -2352,6 +2386,7 @@ impl RoomCore {
                     s,
                     token,
                     gone_since: None,
+                    row: 0,
                     out: false,
                     level_spawns: None,
                 });
@@ -2390,6 +2425,7 @@ impl RoomCore {
                     s,
                     token,
                     gone_since: None,
+                    row: 0,
                     out: false,
                     level_spawns: None,
                 });
