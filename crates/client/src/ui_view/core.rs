@@ -158,6 +158,9 @@ pub struct Core {
     pub(crate) queued_spell: Option<String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) visit_after_rejoin: bool,
+    /// The browser has not said yet whether another tab plays in the stored seat.
+    #[cfg(target_arch = "wasm32")]
+    visit_waits: bool,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -269,6 +272,8 @@ impl Core {
             queued_spell: None,
             #[cfg(target_arch = "wasm32")]
             visit_after_rejoin: false,
+            #[cfg(target_arch = "wasm32")]
+            visit_waits: false,
             shell,
             mode,
             coverage,
@@ -308,6 +313,13 @@ impl Core {
     /// Only an interactive page boot runs this. Temporary QA resets and
     /// returns from an editor don't consume or create another invitation.
     pub(crate) fn begin_visit(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.visit_waits = crate::seat_storage::taken().is_none();
+            if self.visit_waits {
+                return;
+            }
+        }
         let named = self.named_profile();
         self.start_visit(named);
     }
@@ -324,7 +336,9 @@ impl Core {
         #[cfg(target_arch = "wasm32")]
         let invite = {
             self.party_invite = crate::party::take_new_invite();
-            if crate::p2p_link::url_p2p_invite().is_none()
+            let taken = crate::seat_storage::taken() == Some(true);
+            if !taken
+                && crate::p2p_link::url_p2p_invite().is_none()
                 && let Some((room, token)) =
                     crate::seat_storage::seat_to_take(crate::party::was_watching())
             {
@@ -333,6 +347,11 @@ impl Core {
                 self.visit_after_rejoin = !named || self.party_invite.is_some();
                 self.rejoin_stored(&room, token);
                 return;
+            }
+            crate::seat_storage::let_go();
+            if taken && named && self.party_invite.is_none() && !crate::party::was_watching() {
+                // To the Lab, with a word about the seat.
+                self.act(UiAction::RoomReplacedInAnotherTab);
             }
             self.party_invite.is_some()
         };
@@ -763,6 +782,10 @@ impl Core {
         self.shell.sim.modal_paused = modal;
         self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
+        #[cfg(target_arch = "wasm32")]
+        if self.visit_waits {
+            self.begin_visit();
+        }
         #[cfg(target_arch = "wasm32")]
         if self.visit_after_rejoin
             && !self.shell.rooms.rejoining_seat()
