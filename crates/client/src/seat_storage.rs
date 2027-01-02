@@ -133,7 +133,7 @@ pub use web::{clear, gave_up, load, mark_gave_up, save};
 /// then the stored one is another tab's, which would be thrown out.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn seat_to_take(was_watching: bool) -> Option<(String, SeatToken)> {
-    if was_watching { None } else { load() }
+    load().filter(|(_, token)| !was_watching || gave_up(token))
 }
 
 /// A different tab can replace the stored seat even while this page is hidden.

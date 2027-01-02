@@ -4445,7 +4445,8 @@ impl ClientRooms {
             }
             if !r.over && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false) {
                 r.over = true;
-                if owns_saved_relay_seat() {
+                let watched = with_net(|n| n.session.watching()).unwrap_or(false);
+                if r.kind == OnlineKind::Relay && !watched {
                     crate::seat_storage::clear();
                 }
             }
@@ -5246,8 +5247,7 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
-                // A duel in this page, or one watched, has no stored seat to forget. Another tab's stays.
-                if n.owns_saved_relay_seat() {
+                if n.transport_kind == TransportKind::Relay && !n.session.watching() {
                     crate::seat_storage::clear();
                 }
             } else if not_sent

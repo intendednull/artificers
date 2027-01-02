@@ -646,9 +646,7 @@ impl UiModel {
     /// who is out, was taken out of the match or gave up and looks on ([`Self::watching_room`] counts them):
     /// after a reload they go back to their seat.
     pub fn room_watched_without_seat(&self) -> Option<&str> {
-        let seated = self.room.as_ref().is_some_and(|r| r.seat.is_some());
-        let room = self.party.watching.as_ref().filter(|_| !seated)?;
-        Some(room.0.as_str())
+        self.watching_room()
     }
     // Closed is the first evidence that at least 100 s have elapsed.
     // After another 75 s the start of the 180 s ring is nearly gone.
