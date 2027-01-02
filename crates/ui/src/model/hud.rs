@@ -2757,6 +2757,9 @@ pub(super) mod tests {
             v.nodes[&ids::TOAST_PARTY_NOTICE.id()].label,
             "That match is over"
         );
+        // A watcher back in the Lab has as long to read it as a player.
+        m.update(UiAction::Tick { dt_ms: 4_900 });
+        assert!(m.view().nodes.contains_key(&ids::TOAST_PARTY_NOTICE.id()));
     }
 
     #[test]
@@ -4041,6 +4044,12 @@ pub(super) mod tests {
             .get(&ids::TOAST_LOBBY_HOST_LEFT.id())
             .expect("replaced-in-another-tab toast");
         assert_eq!(toast.label, "Room is open in another tab");
+        // Long enough to be read, and not for ever.
+        for (ms, there) in [(4_900, true), (200, false)] {
+            m.update(UiAction::Tick { dt_ms: ms });
+            let nodes = m.view().nodes;
+            assert_eq!(nodes.contains_key(&ids::TOAST_LOBBY_HOST_LEFT.id()), there);
+        }
     }
 
     #[test]

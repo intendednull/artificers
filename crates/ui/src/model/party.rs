@@ -1015,7 +1015,12 @@ impl UiModel {
                 self.party.forget_rooms();
                 self.party.last_sent_presence = None;
                 if matches!(ended, PartyUiEvent::Kicked) {
-                    self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
+                    let why = "You were removed from the party";
+                    if self.party.watching.is_some() {
+                        self.landing_notice(why);
+                    } else {
+                        self.toast(ids::TOAST_PARTY_NOTICE, why);
+                    }
                 }
                 if self.party.watching.is_some() {
                     self.go_title()
