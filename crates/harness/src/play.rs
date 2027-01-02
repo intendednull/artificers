@@ -72,6 +72,8 @@ pub struct MatchReport {
     pub turns: u32,
     pub rounds: u16,
     pub trail: Vec<TurnHash>,
+    /// What a room would have logged, without its `Start`.
+    pub log: Vec<LogEntry>,
     /// Final artificer states.
     pub artificers: Vec<sim::ArtificerView>,
     /// Per seat: casts, passes, steps that failed, inputs the sim rejected.
@@ -277,6 +279,7 @@ pub fn run(
         turns: t.turn + 1,
         rounds: t.round,
         trail,
+        log: ls.log().to_vec(),
         artificers: ls.sim().artificers(),
         seats: stats,
         replay_matches,

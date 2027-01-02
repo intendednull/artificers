@@ -1,9 +1,10 @@
-//! Bounded, sequence-addressable storage for real-time rooms.
+//! Bounded, sequence-addressable storage: the last minutes of real-time rooms, and the whole log of
+//! a turn-based match.
 use crate::room::{Phase, RoomCore};
 use crate::{LogEntry, Seq, room_live::LiveLogItem};
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{SeqAccess, Visitor},
+    de::{DeserializeOwned, SeqAccess, Visitor},
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -84,7 +85,7 @@ impl Page {
     fn next(&self) -> Seq {
         self.first.saturating_add(self.count.into())
     }
-    fn iter(&self, from: Seq) -> impl Iterator<Item = LiveLogItem> + '_ {
+    fn iter<T: DeserializeOwned>(&self, from: Seq) -> impl Iterator<Item = T> + '_ {
         let start = from
             .saturating_sub(self.first)
             .max(self.skip.into())
@@ -94,6 +95,86 @@ impl Page {
             let bytes = &self.data[self.offset(i)..self.offset(i + 1)];
             crate::decode(bytes).expect("stored log entry")
         })
+    }
+}
+
+/// The log of a turn-based match, in the same pages. Nothing in it ever goes: a page that comes back
+/// reads it from the start. So the room ends a match that outgrows its limit.
+#[derive(Clone, Default)]
+pub(crate) struct TurnLog {
+    pages: Vec<Page>,
+    len: usize,
+}
+impl std::fmt::Debug for TurnLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnLog").field("len", &self.len).finish()
+    }
+}
+impl TurnLog {
+    /// `false` if the entry is larger than a page. No room makes such a one.
+    #[must_use]
+    pub(crate) fn push(&mut self, entry: &LogEntry) -> bool {
+        let bytes = crate::encode(entry);
+        if bytes.is_empty() || bytes.len() > DATA - 2 {
+            return false;
+        }
+        if !self.pages.last_mut().is_some_and(|p| p.append(&bytes)) {
+            let mut page = Page::new(self.len as Seq);
+            if !page.append(&bytes) {
+                return false;
+            }
+            self.pages.push(page);
+        }
+        self.len += 1;
+        true
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    pub(crate) fn iter(&self, from: usize) -> impl Iterator<Item = LogEntry> + '_ {
+        let from = Seq::try_from(from).unwrap_or(Seq::MAX);
+        let start = self.pages.partition_point(|p| p.next() <= from);
+        self.pages[start..].iter().flat_map(move |p| p.iter(from))
+    }
+    pub(crate) fn bytes(&self) -> usize {
+        self.pages.len() * PAGE_BYTES
+    }
+}
+
+// In a handoff it is the sequence of entries that it always was.
+impl Serialize for TurnLog {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = s.serialize_seq(Some(self.len))?;
+        for entry in self.iter(0) {
+            seq.serialize_element(&entry)?;
+        }
+        seq.end()
+    }
+}
+impl<'de> Deserialize<'de> for TurnLog {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
+            type Value = TurnLog;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("match log")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TurnLog, A::Error> {
+                use serde::de::Error;
+                let mut log = TurnLog::default();
+                while let Some(entry) = seq.next_element::<LogEntry>()? {
+                    if !log.push(&entry) {
+                        return Err(A::Error::custom("invalid log entry"));
+                    }
+                }
+                Ok(log)
+            }
+        }
+        d.deserialize_seq(Entries)
     }
 }
 
@@ -458,6 +539,47 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recorded match reads the same from pages, byte for byte: in a handoff, from any place on for
+    /// whoever comes back, and as the whole log.
+    #[test]
+    fn a_recorded_match_reads_the_same_from_pages() {
+        let file: &[u8] =
+            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay");
+        let file = crate::decode_replay_file(file, &mut |_, _| Ok(())).unwrap();
+        let mut entries = vec![LogEntry::Start(file.replay.start)];
+        // Many times over, for many pages.
+        for _ in 0..20 {
+            entries.extend(file.replay.log.iter().cloned());
+        }
+        let before = crate::encode(&entries);
+        let log: TurnLog = crate::decode(&before).unwrap();
+        assert!(log.pages.len() > 3, "{} pages", log.pages.len());
+        assert_eq!(log.len(), entries.len());
+        assert!(crate::encode(&log) == before);
+        let mut pushed = TurnLog::default();
+        assert!(entries.iter().all(|e| pushed.push(e)));
+        assert!(crate::encode(&pushed) == before);
+        for from in (0..entries.len()).step_by(97).chain([entries.len()]) {
+            let rest: Vec<LogEntry> = log.iter(from).collect();
+            assert!(rest == entries[from..], "from {from}");
+        }
+        println!(
+            "{} entries: {} bytes in a handoff, {} in pages, {} decoded",
+            entries.len(),
+            before.len(),
+            log.bytes(),
+            entries.iter().map(decoded_bytes).sum::<usize>()
+        );
+    }
+
+    fn decoded_bytes(entry: &LogEntry) -> usize {
+        let runs = match entry {
+            LogEntry::Input { frames, .. } => frames.0.len(),
+            _ => 0,
+        };
+        size_of::<LogEntry>() + runs * size_of::<(sim::TickInput, u16)>()
+    }
 
     fn item(seq: Seq) -> LiveLogItem {
         LiveLogItem {

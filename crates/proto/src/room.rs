@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use sim::{MatchMode, SeatId, SpellRef, Spellbook, TeamId, TombstoneMask, UtilityId};
 
+use crate::history::TurnLog;
 use crate::lockstep::BATCH_TICKS;
 use crate::{
     BlobHash, BotKind, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbySeat, LobbyState,
@@ -77,6 +78,12 @@ const MAX_EARLY_INPUTS: usize = MAX_EARLY_TICKS.div_ceil(BATCH_TICKS) + 20;
 const MAX_EARLY_TICKS: usize = crate::lockstep::MAX_UNCONFIRMED_TICKS;
 /// Late disagreements a room remembers, each of them once.
 const MAX_DESYNCS: usize = 64;
+/// The most that a turn-based match may keep for its log and for input ahead of its turn: more than two hours of
+/// moves without a pause. Then it ends without a result.
+pub const MAX_TURN_LOG_BYTES: usize = 4 << 20;
+/// What a turn-based match has for itself from its start to its end, whatever the others use. Without it, it
+/// doesn't start.
+pub const TURN_LOG_RESERVE: usize = 256 << 10;
 /// Turn-hash records kept for late desync detection.
 const HASH_TURNS_KEPT: u32 = 4;
 /// Interactive ticks per turn when the action timer is unlimited (bounds the log).
@@ -389,7 +396,8 @@ pub struct RoomCore {
     /// `LobbyState::llm_think_s`.
     pub(crate) llm_think_s: u16,
     pub(crate) phase: Phase,
-    pub(crate) log: Vec<LogEntry>,
+    log: TurnLog,
+    log_limit: usize,
     pub(crate) blobs: Vec<(BlobHash, Vec<u8>)>,
     blob_bytes: usize,
     /// Every recorded desync: `(turn, connection)`.
@@ -422,7 +430,8 @@ impl RoomCore {
             admin: SeatId(0),
             llm_think_s: crate::DEFAULT_LLM_THINK_S,
             phase: Phase::Lobby,
-            log: Vec::new(),
+            log: TurnLog::default(),
+            log_limit: MAX_TURN_LOG_BYTES,
             blobs: Vec::new(),
             blob_bytes: 0,
             desyncs: Vec::new(),
@@ -463,9 +472,32 @@ impl RoomCore {
         }
     }
 
-    /// The canonical log; index = `Seq`.
-    pub fn log(&self) -> &[LogEntry] {
-        &self.log
+    /// The canonical log; index = `Seq`. It is unpacked for every call: for tests and tools.
+    pub fn log(&self) -> Vec<LogEntry> {
+        self.log.iter(0).collect()
+    }
+
+    /// Host-owned limit for [`Self::turn_bytes`].
+    pub fn set_turn_log_limit(&mut self, limit: usize) {
+        self.log_limit = limit.min(MAX_TURN_LOG_BYTES);
+    }
+
+    /// Memory for the log of a turn-based match and for input ahead of its turn.
+    pub fn turn_bytes(&self) -> usize {
+        let early = match &self.phase {
+            Phase::Playing(p) => p.early.iter().map(|(_, _, f)| held_bytes(f)).sum(),
+            _ => 0,
+        };
+        self.log.bytes() + early
+    }
+
+    /// What the host keeps for [`Self::turn_bytes`] until the next pass.
+    pub fn turn_reserve(&self) -> usize {
+        let least = match &self.phase {
+            Phase::Playing(_) => TURN_LOG_RESERVE,
+            _ => 0,
+        };
+        self.turn_bytes().max(least)
     }
 
     /// No connections left: the host may drop the room.
@@ -754,6 +786,7 @@ impl RoomCore {
             llm_think_s,
             phase,
             log: body.log,
+            log_limit: MAX_TURN_LOG_BYTES,
             blobs: body.blobs,
             blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
@@ -1034,6 +1067,11 @@ impl RoomCore {
             }
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
+            if let Phase::Playing(p) = &self.phase
+                && self.log.bytes() > self.log_limit
+            {
+                self.no_contest(now, p.turn, &mut out);
+            }
         } else if matches!(self.phase, Phase::Lobby) {
             self.replace_gone_admin(now, &mut out);
             self.free_away_seats(now, &mut out);
@@ -1095,12 +1133,12 @@ impl RoomCore {
             return;
         }
         let end = start.saturating_add(budget).min(self.log.len());
-        for (i, entry) in self.log[start..end].iter().enumerate() {
+        for (i, entry) in self.log.iter(start).take(end - start).enumerate() {
             out.push(Out::Send(
                 conn,
                 ServerMsg::Log {
                     seq: (start + i) as Seq,
-                    entry: entry.clone(),
+                    entry,
                 },
             ));
         }
@@ -2017,11 +2055,12 @@ impl RoomCore {
     }
 
     fn append(&mut self, entry: LogEntry, out: &mut Vec<Out>) {
-        let seq = self.log.len() as Seq; // bounded by the turn caps
-        let msg = ServerMsg::Log {
-            seq,
-            entry: entry.clone(),
-        };
+        let seq = self.log.len() as Seq; // bounded by the log's limit
+        if !self.log.push(&entry) {
+            // Without this entry the log is worth nothing. The match ends on the next tick.
+            self.log_limit = 0;
+        }
+        let msg = ServerMsg::Log { seq, entry };
         for c in &mut self.conns {
             if !c.files.is_empty() {
                 c.replay_next_seq.get_or_insert(seq);
@@ -2029,7 +2068,6 @@ impl RoomCore {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
-        self.log.push(entry);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -2313,6 +2351,9 @@ impl RoomCore {
         if self.config.mode == MatchMode::Live {
             return self.start_live_trial(now, from, fresh, out);
         }
+        if self.log_limit < TURN_LOG_RESERVE {
+            return err(out, from, ErrorCode::CannotStart);
+        }
         let n = self.seats.len();
         let min = if self.config.mode == MatchMode::Sandbox {
             1
@@ -2583,9 +2624,13 @@ impl RoomCore {
                 .and_then(|h| h.next_seat);
             let held = p.early.iter().filter(|(_, s, _)| *s == seat);
             let ticks = held.clone().map(|(_, _, f)| f.ticks()).sum::<u32>() + frames.ticks();
+            let bytes = held_bytes(&frames)
+                + self.log.bytes()
+                + (p.early.iter().map(|(_, _, f)| held_bytes(f))).sum::<usize>();
             if next != Some(seat)
                 || held.count() >= MAX_EARLY_INPUTS
                 || ticks as usize > MAX_EARLY_TICKS
+                || bytes > self.log_limit
             {
                 // The page sends its turn again once it knows, after its hash.
                 return err(out, from, ErrorCode::RateLimited);
@@ -2747,6 +2792,14 @@ impl RoomCore {
         self.forget_early();
     }
 
+    /// The match ends here, without a result.
+    fn no_contest(&mut self, now: u64, turn: Turn, out: &mut Vec<Out>) {
+        self.finished_at = Some(now);
+        self.phase = Phase::Desynced(turn);
+        self.broadcast(&ServerMsg::Desync { turn }, out);
+        self.broadcast_lobby(out);
+    }
+
     /// Decides the current turn (tech §4.3, Fable's ruling): a strict majority of connected,
     /// seat-owning identities agreeing on a hash defines the boundary and the next seat, and
     /// every dissenter is ejected. If disagreement leaves no majority possible, the match ends
@@ -2788,10 +2841,7 @@ impl RoomCore {
                         }
                     }
                 }
-                self.finished_at = Some(now);
-                self.phase = Phase::Desynced(turn);
-                self.broadcast(&ServerMsg::Desync { turn }, out);
-                self.broadcast_lobby(out);
+                self.no_contest(now, turn, out);
             }
             return;
         }
@@ -2846,6 +2896,12 @@ impl RoomCore {
             self.append(LogEntry::Ctl(Ctl::Forfeit(next)), out);
         }
     }
+}
+
+/// Memory for one message of input ahead of its turn.
+fn held_bytes(frames: &crate::Frames) -> usize {
+    size_of::<(ConnId, SeatId, crate::Frames)>()
+        + frames.0.capacity() * size_of::<(sim::TickInput, u16)>()
 }
 
 pub(crate) fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
@@ -2939,7 +2995,7 @@ struct HandoffBody {
     admin: SeatId,
     llm_think_s: u16,
     phase: HandoffPhase,
-    log: Vec<LogEntry>,
+    log: TurnLog,
     blobs: Vec<(BlobHash, Vec<u8>)>,
 }
 

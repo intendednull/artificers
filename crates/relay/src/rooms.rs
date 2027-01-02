@@ -169,6 +169,7 @@ struct Spawn {
     registration: mpsc::Receiver<Registration>,
     files: Files,
     snapshots: Files,
+    turn_logs: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
@@ -354,6 +355,14 @@ impl Rooms {
         true
     }
 
+    /// No space for one more room beside `count`.
+    fn full(&self, count: usize, max_rooms: usize) -> bool {
+        count >= max_rooms || self.accounts.turn_logs_low()
+    }
+    pub(crate) fn at_capacity(&self, max_rooms: usize) -> bool {
+        self.full(self.count(), max_rooms)
+    }
+
     /// Creates a room with `code` unless it exists here or this Machine is draining.
     pub fn create(&self, code: &str) -> bool {
         self.create_with_slot(code, None, None, usize::MAX)
@@ -366,7 +375,7 @@ impl Rooms {
         max_rooms: usize,
     ) -> bool {
         let mut map = self.lock();
-        if self.draining() || map.len() >= max_rooms || map.contains_key(code) {
+        if self.draining() || self.full(map.len(), max_rooms) || map.contains_key(code) {
             return false;
         }
         let (joins_tx, joins_rx) = mpsc::channel(32);
@@ -381,6 +390,7 @@ impl Rooms {
             origin: ip.map(history_origin),
             files: self.accounts.files(ip),
             snapshots: self.accounts.snapshots(ip),
+            turn_logs: self.accounts.turn_logs(ip),
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -428,6 +438,10 @@ impl Rooms {
         if files.reserve(room.file_bytes()) < room.file_bytes() {
             return Err(AdoptRefuse::AtCapacity);
         }
+        let mut turn_logs = self.accounts.turn_logs(None);
+        if turn_logs.reserve(room.turn_reserve()) < room.turn_reserve() {
+            return Err(AdoptRefuse::AtCapacity);
+        }
         room.account_history(self.history.clone(), None);
         let is_playing = matches!(
             room.phase(),
@@ -445,6 +459,7 @@ impl Rooms {
             origin: None,
             files,
             snapshots: self.accounts.snapshots(None),
+            turn_logs,
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -650,6 +665,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
         mut snapshots,
+        mut turn_logs,
         mut registration,
         code,
         adopted,
@@ -728,7 +744,9 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         }
         // No await between taking the available allowance and returning the unused part.
         let (file_limit, snapshot_limit) = reserve(&host, &mut files, &mut snapshots);
+        host.set_turn_log_limit(turn_logs.reserve(proto::room::MAX_TURN_LOG_BYTES));
         host.pump_with_limits(now, file_limit, snapshot_limit);
+        turn_logs.release_to(host.room().turn_reserve());
         files.release_to(host.room().file_bytes());
         snapshots.release_to(host.room().snapshot_bytes());
         if let Some(trial) = host.take_finished_trial() {
@@ -908,6 +926,7 @@ mod tests {
             origin: None,
             files: rooms.accounts.files(None),
             snapshots: rooms.accounts.snapshots(None),
+            turn_logs: rooms.accounts.turn_logs(None),
             joins,
             registration,
             wake: Arc::clone(&wake),

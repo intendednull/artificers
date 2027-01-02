@@ -514,7 +514,7 @@ async fn create_room(
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     let slot = Arc::new(slot);
-    if app.rooms.draining() || app.rooms.count() >= app.max_rooms {
+    if app.rooms.draining() || app.rooms.at_capacity(app.max_rooms) {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
         }
