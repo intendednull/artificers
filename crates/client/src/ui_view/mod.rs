@@ -95,6 +95,7 @@ impl Plugin for UiViewPlugin {
                     notices::place,
                     tooltip::place,
                     roster::clear_health,
+                    roster::clear_caption,
                     measure,
                     hover_style,
                     roster::see_through,

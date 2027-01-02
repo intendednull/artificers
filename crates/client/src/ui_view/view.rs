@@ -4251,6 +4251,9 @@ fn spawn_spell_caption(
             Visibility::Hidden
         },
     ));
+    if compact {
+        plate.insert(super::roster::OverArena::default());
+    }
     let caption_plate = plate.id();
     let mut stats_container = Entity::PLACEHOLDER;
     let mut caption_text = Entity::PLACEHOLDER;
