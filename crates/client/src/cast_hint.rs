@@ -167,6 +167,18 @@ fn learned(hand: &Hand, power: u8) -> bool {
     !matches!(hand, Hand::Hold(_)) || power >= LEARNED_POWER
 }
 
+/// Every Artificer with what is drawn over its head (name mark, health, statuses), grown by `half`.
+fn bodies(actors: &Actors, rig: &CameraRig, half: Vec2) -> impl Iterator<Item = Rect> {
+    (actors.artificers.iter().filter(|w| w.alive)).map(move |w| {
+        let cell = Vec2::new(w.pos.x as f32, w.pos.y as f32);
+        let p = (cell_to_world(cell, actors.size) - rig.center) * rig.ppc;
+        Rect {
+            min: p - Vec2::new(12., 10.) * rig.ppc - half,
+            max: p + Vec2::new(12., 40.) * rig.ppc + half,
+        }
+    })
+}
+
 /// Where the line stands (centred, y up): over the own head and its YOU mark, or the nearest
 /// place that covers no panel, nobody else, and none of `aim`: the player's own aim dots, in
 /// world coordinates. `readout`: the angle and power are written over the head.
@@ -185,19 +197,8 @@ fn place(
     };
     let limit = (rig.view * 0.5 - half - 4.).max(Vec2::ZERO);
     let own = at(&actors.artificers[me]);
-    // An Artificer with what is drawn over its head: name mark, health, statuses.
-    let body = |p: Vec2| Rect {
-        min: p - Vec2::new(12., 10.) * rig.ppc - half,
-        max: p + Vec2::new(12., 40.) * rig.ppc + half,
-    };
     let mut blocked = on_screen(hud, rig.view, half);
-    blocked.extend(
-        actors
-            .artificers
-            .iter()
-            .filter(|w| w.alive)
-            .map(|w| body(at(w))),
-    );
+    blocked.extend(bodies(actors, rig, half));
     blocked.extend(aim.iter().map(|r| Rect {
         min: (r.min - rig.center) * rig.ppc - half - 3.,
         max: (r.max - rig.center) * rig.ppc + half + 3.,
