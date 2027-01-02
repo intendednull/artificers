@@ -28,7 +28,7 @@ mod welcome;
 pub use welcome::usable_name;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::catalog::Catalog;
@@ -373,6 +373,9 @@ pub struct UiModel {
     party: PartyUiState,
     /// Buttons whose meaning just changed in place stay dimmed and inert until their timer hits 0.
     meaning_pause: BTreeMap<QaId, u32>,
+    /// Target of a kick this player just requested (`"seat:<k>"` or `"member:<id>"`, with TTL ms),
+    /// so row shifts caused solely by the player's own kick do not pause the next row.
+    own_kick_target: Option<(String, u32)>,
     /// Bumped by every mutating method; keys the cached view snapshots.
     view_gen: Cell<u64>,
     view_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
@@ -525,6 +528,7 @@ impl UiModel {
             last_clipboard: None,
             party: PartyUiState::default(),
             meaning_pause: BTreeMap::new(),
+            own_kick_target: None,
             cat,
             view_gen: Cell::new(0),
             view_cache: RefCell::new(None),
@@ -1065,10 +1069,25 @@ impl UiModel {
             self.holds = 0;
         }
         self.party_track_launch(&out);
+        for eff in &out {
+            match eff {
+                UiEffect::Lobby(proto::LobbyOp::Kick(seat)) => {
+                    if let Some(r) = &self.room {
+                        self.own_kick_target =
+                            Some((format!("seat:{}", r.seat_key(usize::from(seat.0))), 2_000));
+                    }
+                }
+                UiEffect::Party(crate::PartyOp::Kick(member)) => {
+                    self.own_kick_target = Some((format!("member:{}", member.0), 2_000));
+                }
+                _ => {}
+            }
+        }
         let after_ctx = (self.screen, self.modals.last().copied());
         if after_ctx != before_ctx {
             let mut changed = !self.meaning_pause.is_empty();
             self.meaning_pause.clear();
+            self.own_kick_target = None;
             if unsolicited_open && after_ctx.1.is_some() && after_ctx.1 != before_ctx.1 {
                 let after = self.view_arc();
                 for (id, n) in &after.nodes {
@@ -1088,7 +1107,32 @@ impl UiModel {
             self.meaning_pause
                 .retain(|id, _| after.nodes.contains_key(id));
             let mut paused = self.meaning_pause.len() != prev_len;
+            let after_targets: BTreeSet<&str> =
+                after.nodes.values().filter_map(control_meaning).collect();
+            let removed_targets: BTreeSet<&str> = before
+                .values()
+                .map(String::as_str)
+                .filter(|t| !after_targets.contains(*t))
+                .collect();
+            let own_kick_landed = self
+                .own_kick_target
+                .as_ref()
+                .is_some_and(|(k, _)| !after_targets.contains(k.as_str()));
+            let own_shift_prefix = (own_kick_landed && removed_targets.len() == 1)
+                .then(|| self.own_kick_target.as_ref().map(|(k, _)| k.as_str()))
+                .flatten()
+                .filter(|k| removed_targets.contains(*k))
+                .and_then(|k| k.split_once(':').map(|(p, _)| p))
+                .map(str::to_owned);
+            if own_kick_landed {
+                self.own_kick_target = None;
+            }
             for (id, n) in &after.nodes {
+                // Lobby Kick keeps press-time binding (`Press::control_meaning`) and the server's
+                // `Moved.by` guard, so rapid bot removal takes no 600 ms rest.
+                if id.as_str().starts_with("btn.lobby.kick.") {
+                    continue;
+                }
                 if !(n.enabled || self.meaning_pause.contains_key(id)) {
                     continue;
                 }
@@ -1096,6 +1140,12 @@ impl UiModel {
                     && let Some(was) = before.get(id)
                     && was != now
                 {
+                    if let Some(prefix) = &own_shift_prefix
+                        && was.split_once(':').map(|(p, _)| p) == Some(prefix.as_str())
+                        && now.split_once(':').map(|(p, _)| p) == Some(prefix.as_str())
+                    {
+                        continue;
+                    }
                     self.meaning_pause
                         .insert(id.clone(), MEANING_CHANGE_PAUSE_MS);
                     paused = true;
@@ -1143,6 +1193,12 @@ impl UiModel {
             *ms = ms.saturating_sub(dt);
         }
         self.meaning_pause.retain(|_, ms| *ms > 0);
+        if let Some((_, ms)) = &mut self.own_kick_target {
+            *ms = ms.saturating_sub(dt);
+            if *ms == 0 {
+                self.own_kick_target = None;
+            }
+        }
         self.hud_tick(dt);
         if let Some(room) = self.room.as_mut().filter(|r| r.map_due_ms > 0) {
             room.map_due_ms = room.map_due_ms.saturating_sub(dt);

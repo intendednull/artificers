@@ -464,7 +464,7 @@ impl RoomState {
         self.seat == Some(self.lobby.admin)
     }
 
-    fn seat_key(&self, i: usize) -> u64 {
+    pub(super) fn seat_key(&self, i: usize) -> u64 {
         self.seat_keys.get(i).copied().unwrap_or(i as u64)
     }
 
@@ -3528,9 +3528,10 @@ mod tests {
             started: false,
         };
 
-        // 1) Lobby row shift: [Host, Alice, Bob, Carol] -> Alice leaves -> [Host, Bob, Carol].
-        // Row 1 (now Bob) and row 2 (now Carol) pause their per-row Kick and Team controls;
-        // row 0 (Host) does not pause. After 600 ms Kick on row 2 targets Carol.
+        // 1) Lobby row shift from another player leaving: [Host, Alice, Bob, Carol] -> [Host, Bob, Carol].
+        // Row 2 Team pauses for 600 ms while row 0 Team stays enabled; Kick itself takes no rest
+        // (its target still changes so press-time binding cancels a held press, and the server's
+        // `Moved.by` rejects stale clicks from someone else's leave).
         {
             let mut m = UiModel::new(Arc::new(Catalog::stub()), 10);
             let initial = lobby(vec![
@@ -3546,6 +3547,8 @@ mod tests {
             let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
             let team2 = ids::BTN_LOBBY_TEAM.at(2).unwrap();
             let team0 = ids::BTN_LOBBY_TEAM.at(0).unwrap();
+            let before_target = m.view().nodes[&kick2].target.clone();
+            assert!(before_target.is_some());
             assert!(m.view().nodes[&kick2].enabled);
             assert_eq!(m.view().nodes[&kick2].label, "Kick");
             assert_eq!(m.view().nodes[&team2].label, "Bob");
@@ -3558,9 +3561,13 @@ mod tests {
             m.update(UiAction::LobbyChanged(Box::new(after_leave)));
             let v = m.view();
             assert_eq!(v.nodes[&team2].label, "Carol");
+            assert_ne!(
+                v.nodes[&kick2].target, before_target,
+                "row 2 Kick target must change when Carol shifts into Bob's row"
+            );
             assert!(
-                !v.nodes[&kick2].enabled,
-                "row 2 Kick must pause when Carol shifts into Bob's row"
+                v.nodes[&kick2].enabled,
+                "btn.lobby.kick.* takes no rest so rapid bot removal stays responsive"
             );
             assert!(
                 !v.nodes[&team2].enabled,
@@ -3571,21 +3578,14 @@ mod tests {
                 "row 0 Team did not move and must stay enabled"
             );
 
-            assert!(m.update(UiAction::Click(kick2.clone())).is_empty());
             m.update(UiAction::Tick { dt_ms: 300 });
-            assert!(!m.view().nodes[&kick2].enabled);
-            assert!(m.update(UiAction::Click(kick2.clone())).is_empty());
+            assert!(!m.view().nodes[&team2].enabled);
             m.update(UiAction::Tick { dt_ms: 300 });
-            assert!(m.view().nodes[&kick2].enabled);
-            let out = m.update(UiAction::Click(kick2.clone()));
-            assert!(
-                out.iter()
-                    .any(|e| matches!(e, UiEffect::Lobby(LobbyOp::Kick(SeatId(2))))),
-                "Kick on row 2 after pause must kick Carol (seat 2): {out:?}"
-            );
+            assert!(m.view().nodes[&team2].enabled);
         }
 
-        // 2) Two identically named bots shifting up when Alice leaves still pause row 2 Kick.
+        // 2) Two identically named bots shifting up when Alice leaves still change row 2's target
+        // (guarding a held Kick press) and pause row 2 Team.
         {
             let mut m = UiModel::new(Arc::new(Catalog::stub()), 11);
             let initial = lobby(vec![
@@ -3599,6 +3599,8 @@ mod tests {
                 seat: Some(SeatId(0)),
             });
             let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+            let team2 = ids::BTN_LOBBY_TEAM.at(2).unwrap();
+            let before_target = m.view().nodes[&kick2].target.clone();
             assert!(m.view().nodes[&kick2].enabled);
 
             let after_leave = lobby(vec![
@@ -3607,9 +3609,14 @@ mod tests {
                 seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 3, Some(1)),
             ]);
             m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            assert_ne!(
+                m.view().nodes[&kick2].target,
+                before_target,
+                "row 2 Kick target must change even when two bots share the same name"
+            );
             assert!(
-                !m.view().nodes[&kick2].enabled,
-                "row 2 Kick must pause even when two bots share the same name"
+                !m.view().nodes[&team2].enabled,
+                "row 2 Team must pause even when two bots share the same name"
             );
         }
 
@@ -3699,6 +3706,96 @@ mod tests {
                     .any(|e| matches!(e, UiEffect::Party(crate::PartyOp::Kick(MemberId(3))))),
                 "party kick after pause must target member 3: {out:?}"
             );
+        }
+
+        // 5) Host kicks three bots on row 1 at 0, 250, and 500 ms: all three go, and row 1 Team
+        // does not pause after the host's own kick.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 14);
+            let mut seats = vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 1, Some(1)),
+                seat("Tactical Bot", SeatKind::Bot(BotKind::Tactical), 2, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 3, Some(1)),
+            ];
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby(seats.clone())),
+                seat: Some(SeatId(0)),
+            });
+            let kick1 = ids::BTN_LOBBY_KICK.at(1).unwrap();
+            let team1 = ids::BTN_LOBBY_TEAM.at(1).unwrap();
+            for step in 0..3 {
+                if step > 0 {
+                    m.update(UiAction::Tick { dt_ms: 250 });
+                }
+                let out = m.update(UiAction::Click(kick1.clone()));
+                assert!(
+                    out.iter()
+                        .any(|e| matches!(e, UiEffect::Lobby(LobbyOp::Kick(SeatId(1))))),
+                    "bot kick {step} at {} ms must fire: {out:?}",
+                    step * 250
+                );
+                seats.remove(1);
+                m.update(UiAction::LobbyChanged(Box::new(lobby(seats.clone()))));
+                if seats.len() > 1 {
+                    assert!(
+                        m.view().nodes[&team1].enabled,
+                        "host's own kick must not pause shifted row 1 Team"
+                    );
+                }
+            }
+            assert_eq!(seats.len(), 1);
+        }
+
+        // 6) Party leader kicks three members on row 1 at 0, 250, and 500 ms: all three go
+        // (while unsolicited departures in case 4 still pause for 600 ms).
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 15);
+            let mut members = vec![(1u16, "Ada"), (2, "Bob"), (3, "Carol"), (4, "Dan")];
+            let party_of = |members: &[(u16, &str)]| PartyState {
+                code: PartyCode("23456789ABCDE".into()),
+                leader: MemberId(1),
+                members: members
+                    .iter()
+                    .map(|&(id, name)| PartyMember {
+                        id: MemberId(id),
+                        name: name.into(),
+                        online: true,
+                        presence: Presence::InLab,
+                    })
+                    .collect(),
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game: None,
+                watchable: false,
+                live_watch: None,
+            };
+            m.update(UiAction::Party(crate::PartyUiEvent::Welcome {
+                member_id: MemberId(1),
+                state: Box::new(party_of(&members)),
+            }));
+            m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+            m.update(UiAction::Click(ids::BTN_PARTY_OPEN.id()));
+            let kick1 = ids::BTN_PARTY_KICK.at(1).unwrap();
+            for (step, expected) in [2u16, 3, 4].into_iter().enumerate() {
+                if step > 0 {
+                    m.update(UiAction::Tick { dt_ms: 250 });
+                }
+                let out = m.update(UiAction::Click(kick1.clone()));
+                assert!(
+                    out.iter()
+                        .any(|e| matches!(e, UiEffect::Party(crate::PartyOp::Kick(MemberId(id))) if *id == expected)),
+                    "party kick {step} at {} ms must target member {expected}: {out:?}",
+                    step * 250
+                );
+                members.remove(1);
+                m.update(UiAction::Party(crate::PartyUiEvent::State(Box::new(
+                    party_of(&members),
+                ))));
+            }
+            assert_eq!(members.len(), 1);
         }
     }
 }

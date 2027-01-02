@@ -7979,7 +7979,9 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
     use bevy::input::mouse::MouseButtonInput;
     use bevy::input::touch::{TouchInput, TouchPhase};
 
+    let kick1 = ids::BTN_LOBBY_KICK.at(1).unwrap();
     let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+    let team1 = ids::BTN_LOBBY_TEAM.at(1).unwrap();
     let team2 = ids::BTN_LOBBY_TEAM.at(2).unwrap();
     let sel1 = ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap();
     let sel2 = ids::SELECT_LOBBY_SPELLBOOK.at(2).unwrap();
@@ -8188,9 +8190,65 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
             );
         }
 
-        // 2) Fresh pointer and keyboard press during the 0.6 s pause do nothing; after the pause
-        // clicking Kick on row 2 kicks Carol (the person now shown on row 2).
+        // 2) Rapid bot removal: three bots on rows 1..=3, Kick on row 1 at 0, 250, and 500 ms ->
+        // all three go (and host's own kick does not pause row 1 Team). Meanwhile an unsolicited
+        // departure still pauses row 2 Team for pointer and keyboard during the 600 ms window.
         {
+            let bot = |name: &str, kind: proto::BotKind, team: u8| proto::LobbySeat {
+                name: name.into(),
+                kind: proto::SeatKind::Bot(kind),
+                team: sim::TeamId(team),
+                ready: true,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(proto::ConnId(1)),
+                level_ack: proto::LevelAck::Ok,
+            };
+            let mut seats = vec![
+                seat("Host", 0, Some(1)),
+                bot("Easy Bot", proto::BotKind::Easy, 1),
+                bot("Tactical Bot", proto::BotKind::Tactical, 2),
+                bot("Easy Bot", proto::BotKind::Easy, 3),
+            ];
+            let mut app = open_lobby(size, layout, seats.clone(), sim::SeatId(0));
+            let kicks_before = kick_count();
+            for step in 0..3u64 {
+                if step > 0 {
+                    core::with(|c| c.tick(250));
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                }
+                let pos = rect_center(core::with(|c| c.bounds[&kick1]));
+                pointer_down(&mut app, layout, pos, 30 + step);
+                pointer_up(&mut app, layout, pos, 30 + step);
+                assert_eq!(
+                    kick_count(),
+                    kicks_before + step as usize + 1,
+                    "{tag}: Kick {step} at {} ms must fire",
+                    step * 250
+                );
+                seats.remove(1);
+                core::with(|c| {
+                    c.act(UiAction::LobbyChanged(Box::new(make_lobby(seats.clone()))));
+                });
+                for _ in 0..4 {
+                    app.update();
+                }
+                if seats.len() > 1 {
+                    assert!(
+                        core::with(|c| {
+                            let s = c.shell.snapshot_arc();
+                            s.nodes[&kick1].enabled && s.nodes[&team1].enabled
+                        }),
+                        "{tag}: host's own kick must leave row 1 Kick and Team enabled"
+                    );
+                }
+            }
+            assert_eq!(seats.len(), 1);
+
+            // Unsolicited departure still pauses non-Kick row controls (e.g. Team) for keyboard too.
             let mut app = open_lobby(
                 size,
                 layout,
@@ -8203,7 +8261,7 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
                 sim::SeatId(0),
             );
             core::with(|c| {
-                c.move_focus(Some(kick2.clone()));
+                c.move_focus(Some(team2.clone()));
                 c.act(UiAction::LobbyChanged(Box::new(make_lobby(vec![
                     seat("Host", 0, Some(1)),
                     seat("Bob", 2, Some(3)),
@@ -8214,19 +8272,10 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
                 app.update();
             }
             assert!(
-                !core::with(|c| c.shell.snapshot_arc().nodes[&kick2].enabled),
-                "{tag}: kick2 must be dimmed during pause"
+                !core::with(|c| c.shell.snapshot_arc().nodes[&team2].enabled),
+                "{tag}: unsolicited shift must pause row 2 Team"
             );
-            let kicks_before = kick_count();
-            core::with(|c| c.tick(300));
-            for _ in 0..3 {
-                app.update();
-            }
-            let pos = rect_center(core::with(|c| c.bounds[&kick2]));
-            pointer_down(&mut app, layout, pos, 31);
-            pointer_up(&mut app, layout, pos, 31);
             let win = primary_win(&mut app);
-            core::with(|c| c.move_focus(Some(kick2.clone())));
             app.world_mut().write_message(KeyboardInput {
                 key_code: KeyCode::Enter,
                 logical_key: Key::Enter,
@@ -8238,30 +8287,14 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
             for _ in 0..3 {
                 app.update();
             }
-            assert_eq!(
-                kick_count(),
-                kicks_before,
-                "{tag}: pointer and keyboard Kick during pause must do nothing"
-            );
-
-            core::with(|c| c.tick(350));
-            for _ in 0..4 {
-                app.update();
-            }
-            assert!(
-                core::with(|c| c.shell.snapshot_arc().nodes[&kick2].enabled),
-                "{tag}: kick2 must re-enable after pause"
-            );
-            let pos = rect_center(core::with(|c| c.bounds[&kick2]));
-            pointer_down(&mut app, layout, pos, 32);
-            pointer_up(&mut app, layout, pos, 32);
             assert!(
                 core::with(|c| {
-                    c.shell.effects.iter().any(|e| {
-                        matches!(e, ui::UiEffect::Lobby(proto::LobbyOp::Kick(sim::SeatId(2))))
-                    })
+                    !c.shell
+                        .effects
+                        .iter()
+                        .any(|e| matches!(e, ui::UiEffect::Lobby(proto::LobbyOp::SetTeam { .. })))
                 }),
-                "{tag}: Kick after pause must kick Carol (seat 2)"
+                "{tag}: keyboard Enter on paused row 2 Team must do nothing"
             );
         }
 
