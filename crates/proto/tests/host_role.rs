@@ -321,7 +321,7 @@ fn the_role_settles_once_after_the_room_moved_to_another_server() {
 }
 
 #[test]
-fn in_the_lobby_the_role_moves_once_when_the_host_is_gone() {
+fn in_the_lobby_the_role_waits_for_the_host_and_moves_once() {
     let mut room = RoomCore::new(config());
     for n in 1..=3 {
         hello(&mut room, 0, ConnId(n), &format!("P{n}"), None);
@@ -329,11 +329,17 @@ fn in_the_lobby_the_role_moves_once_when_the_host_is_gone() {
     let bot = LobbyOp::AddBot(BotKind::Easy);
     room.handle(1, ConnId(1), ClientMsg::Lobby(bot), [9; 16]);
     assert_eq!(role(&room), (0, vec![Some(1)]));
-    let now = all_quiet(&mut room, 1, &[1, 2, 3]);
-    room.closed(now, ConnId(1));
-    assert_eq!(role(&room), (1, vec![Some(2)]));
-    let now = all_quiet(&mut room, now, &[2, 3]);
+    let gone = all_quiet(&mut room, 1, &[1, 2, 3]);
+    room.closed(gone, ConnId(1));
+    assert_eq!(role(&room), (0, vec![None]));
+    let mut now = gone;
+    while now < gone + 115_000 {
+        now = all_quiet(&mut room, now, &[2, 3]);
+    }
+    room.tick(gone + 120_000);
+    assert_eq!(role(&room), (0, vec![Some(2)]));
+    let now = all_quiet(&mut room, gone + 120_000, &[2, 3]);
     hello(&mut room, now, ConnId(4), "P1", Some(token(1)));
+    assert_eq!(role(&room), (3, vec![Some(4)]));
     all_quiet(&mut room, now, &[2, 3, 4]);
-    assert_eq!(role(&room), (1, vec![Some(2)]));
 }

@@ -160,6 +160,7 @@ impl Relay {
             cfg.siblings.clone(),
             cfg.machine_id.clone(),
         )?;
+        rooms.set_max_rooms(cfg.max_rooms);
         let party_owners = Arc::new(PartyOwners::new(cfg.siblings.clone()));
         let parties = Parties::start(
             Entropy::open()?,

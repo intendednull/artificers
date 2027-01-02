@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use evening::{EveningDriver, WaveStats, pct, sample_proc, slope_per_100};
-use relay::rooms::ROOM_IDLE_TTL_MS;
+use relay::rooms::AWAY_LOBBY_TTL_MS;
 use relay::siblings::Siblings;
 use relay::{Config, Relay};
 
@@ -119,7 +119,7 @@ fn run_in_process_evening(
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        relay.advance_rooms_for_test(ROOM_IDLE_TTL_MS + 15_000);
+        relay.advance_rooms_for_test(AWAY_LOBBY_TTL_MS + 15_000);
         relay.advance_party_for_test(5_000);
         let drain_deadline = Instant::now() + Duration::from_secs(15);
         while relay.rooms().0 > 0 || relay.parties() > 0 || relay.history_bytes() > 0 {

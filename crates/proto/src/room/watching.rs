@@ -50,6 +50,14 @@ impl RoomCore {
         self.conns.iter().filter(|c| c.role == Role::Player).count()
     }
 
+    /// A lobby whose players are only away: how many they are. `None` in any other room, and if all
+    /// have left for good.
+    pub fn away_players(&self) -> Option<usize> {
+        let away = |s: &&Seat| s.s.kind == SeatKind::Human && s.s.owner.is_none();
+        let n = self.seats.iter().filter(away).count() + self.parked.len();
+        (matches!(self.phase, Phase::Lobby) && self.player_connections() == 0 && n > 0).then_some(n)
+    }
+
     pub fn asked(&self, id: ConnId) -> bool {
         self.asked.iter().any(|a| a.id == id)
     }

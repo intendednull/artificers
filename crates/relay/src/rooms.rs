@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,15 @@ use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 /// and a finished one everybody left). Above the 120 s `away_grace_ms` and 130 s client
 /// `give_up_ms` so an all-away room survives mobile backgrounding.
 pub const ROOM_IDLE_TTL_MS: u64 = 150_000;
+/// A lobby whose players are only away lives this long instead: a link they have sent must lead
+/// somewhere, and they may come back from another page or app. [`Rooms::may_wait`] has the limits.
+pub const AWAY_LOBBY_TTL_MS: u64 = 600_000;
+/// So many such lobbies of one address stay longer than [`ROOM_IDLE_TTL_MS`].
+const AWAY_LOBBIES_PER_ADDRESS: usize = 3;
+/// None stays longer while fewer places for rooms than this are free.
+const PLACES_KEPT_FREE: usize = 50;
+/// How often a room that waits for its players looks whether it still may.
+const WAIT_LOOK_MS: u64 = 1_000;
 /// An open session (shared Lab / Practice) has no away grace and auto-closes promptly once
 /// every client leaves so Fly Machines scale to zero cleanly (`hub-spec.md` §5.3).
 pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
@@ -179,11 +188,41 @@ struct Spawn {
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
     origin: Option<proto::history::Origin>,
+    /// Who made the room, as far as this Machine knows.
+    address: Option<crate::parties::IpKey>,
     joins: mpsc::Receiver<ChanTransport>,
     wake: Arc<Notify>,
     written: Arc<Notify>,
     playing: Arc<AtomicBool>,
     handoff_pending: Arc<AtomicBool>,
+}
+
+/// A lobby that has outlived [`ROOM_IDLE_TTL_MS`] for the sake of its absent players.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Waiting {
+    players: usize,
+    since: u64,
+    address: Option<crate::parties::IpKey>,
+}
+
+/// Whether the lobby `code` among these may go on waiting. Too many have to go: those with the
+/// fewest players first, and of them the oldest.
+fn stays(waiting: &BTreeMap<String, Waiting>, code: &str, rooms: usize, max_rooms: usize) -> bool {
+    let Some(me) = waiting.get(code) else {
+        return false;
+    };
+    let order = |w: &Waiting, c: &str| (w.players, w.since, c.to_owned());
+    let mine = order(me, code);
+    let sooner = |same: bool| {
+        (waiting.iter())
+            .filter(|(_, w)| !same || w.address == me.address)
+            .filter(|(c, w)| order(w, c) < mine)
+            .count()
+    };
+    let theirs = waiting.values().filter(|w| w.address == me.address);
+    let too_many_here = (rooms + PLACES_KEPT_FREE).saturating_sub(max_rooms);
+    let too_many_theirs = theirs.count().saturating_sub(AWAY_LOBBIES_PER_ADDRESS);
+    sooner(false) >= too_many_here && (me.address.is_none() || sooner(true) >= too_many_theirs)
 }
 
 /// Every room on this Machine.
@@ -192,6 +231,8 @@ pub struct Rooms {
     accounts: Accounts,
     handoff_out: Arc<Semaphore>,
     map: Mutex<BTreeMap<String, Handle>>,
+    waiting: Mutex<BTreeMap<String, Waiting>>,
+    max_rooms: AtomicUsize,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
     siblings: Siblings,
@@ -230,6 +271,8 @@ impl Rooms {
             accounts: Accounts::default(),
             handoff_out: Arc::new(Semaphore::new(HANDOFF_BUDGET_BYTES)),
             map: Mutex::new(BTreeMap::new()),
+            waiting: Mutex::new(BTreeMap::new()),
+            max_rooms: AtomicUsize::new(crate::DEFAULT_MAX_ROOMS),
             spawn: tx,
             draining: AtomicBool::new(false),
             siblings,
@@ -262,6 +305,26 @@ impl Rooms {
                 });
             })?;
         Ok(rooms)
+    }
+
+    pub(crate) fn set_max_rooms(&self, n: usize) {
+        self.max_rooms.store(n, Ordering::Relaxed);
+    }
+
+    /// Whether a lobby with these absent players may outlive [`ROOM_IDLE_TTL_MS`]. The room asks
+    /// again and again, for others need the place more as it gets scarce.
+    fn may_wait(&self, code: &str, me: Waiting) -> bool {
+        let rooms = self.count();
+        let max_rooms = self.max_rooms.load(Ordering::Relaxed);
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.insert(code.to_string(), me);
+        stays(&waiting, code, rooms, max_rooms)
+    }
+
+    /// The room is gone, or somebody is there again.
+    fn waits_no_more(&self, code: &str) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.remove(code);
     }
 
     pub fn set_handoff_deadline_ms(&self, ms: u64) {
@@ -393,6 +456,7 @@ impl Rooms {
             code: code.to_string(),
             adopted: None,
             origin: ip.map(history_origin),
+            address: ip.map(crate::parties::ip_key),
             files: self.accounts.files(ip),
             snapshots: self.accounts.snapshots(ip),
             turn_logs: self.accounts.turn_logs(ip),
@@ -462,6 +526,7 @@ impl Rooms {
             code: code.to_string(),
             adopted: Some(room),
             origin: None,
+            address: None,
             files,
             snapshots: self.accounts.snapshots(None),
             turn_logs,
@@ -537,6 +602,7 @@ impl Rooms {
     /// Unconditionally removes `code` from the registry (after handoff succeeded or timed out).
     fn remove(&self, code: &str) {
         self.lock().remove(code);
+        self.waits_no_more(code);
     }
 
     /// Removes `code` if no join is in flight. Called by the room task under the map lock, so a
@@ -551,6 +617,8 @@ impl Rooms {
             return Some(t);
         }
         map.remove(code);
+        drop(map);
+        self.waits_no_more(code);
         None
     }
 }
@@ -679,6 +747,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         code,
         adopted,
         origin,
+        address,
         mut joins,
         wake,
         written,
@@ -696,6 +765,10 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         }
     };
     let mut empty_since = rooms.now_ms();
+    // For a room that waits for absent players: when it asks the next time whether it still may.
+    let mut look_at: Option<u64> = None;
+    // Since when the room's time is over.
+    let mut over_since: Option<u64> = None;
     let mut drain_state: Option<DrainState> = None;
     loop {
         let sleep_dur = match host.room().next_wake_ms(rooms.now_ms()) {
@@ -832,18 +905,44 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
 
         if host.room().player_connections() > 0 {
             empty_since = now;
+            over_since = None;
+            if look_at.take().is_some() {
+                rooms.waits_no_more(&code);
+            }
             continue;
         }
         let idle = now.saturating_sub(empty_since);
         let idle_ttl = if host.room().is_open_session() {
             rooms.open_session_empty_ttl_ms.load(Ordering::Relaxed)
+        } else if (ROOM_IDLE_TTL_MS..AWAY_LOBBY_TTL_MS).contains(&idle)
+            && let Some(players) = host.room().away_players()
+        {
+            let me = Waiting {
+                players,
+                since: empty_since,
+                address,
+            };
+            if look_at.is_some_and(|t| now < t) {
+                AWAY_LOBBY_TTL_MS
+            } else if rooms.may_wait(&code, me) {
+                look_at = Some(now + WAIT_LOOK_MS);
+                AWAY_LOBBY_TTL_MS
+            } else {
+                look_at = Some(now);
+                ROOM_IDLE_TTL_MS
+            }
         } else {
             ROOM_IDLE_TTL_MS
         };
+        if idle >= idle_ttl {
+            over_since.get_or_insert(now);
+        } else {
+            over_since = None;
+        }
         // Draining: rooms nobody is connected to go at once (once any handoff resolved).
         let can_retire_draining = rooms.draining() && !handoff_pending.load(Ordering::SeqCst);
         if !host.room().is_open_session() && !can_retire_draining {
-            if idle >= ROOM_IDLE_TTL_MS + 10_000 {
+            if over_since.is_some_and(|t| now.saturating_sub(t) >= 10_000) {
                 rooms.trials.abandoned(host.room());
                 rooms.remove(&code);
                 return;
