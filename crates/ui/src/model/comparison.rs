@@ -15,6 +15,11 @@ pub(super) struct Comparison {
     throw: Option<sim::Throw>,
 }
 
+/// The figures on a spell's card, one box each.
+pub fn spell_card_lines(t: &Tables, rail: &[ModuleRef]) -> Vec<String> {
+    Comparison::read(t, rail).chips()
+}
+
 /// How often a spell can be cast that rests `rest` turns: "Every turn", "Every 2nd turn". A bare "1 turn" could
 /// be read as either.
 pub(super) fn every(rest: u8) -> String {
