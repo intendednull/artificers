@@ -1152,7 +1152,7 @@ pub(crate) mod tests {
                 }
                 // What the room doesn't use is there for others while it plays. The empty one beside it
                 // asks for a moment, too.
-                let all = 8 * MAX_TURN_LOG_BYTES;
+                let all = crate::shares::TURN_LOG_BYTES;
                 let used = TURN_LOG_RESERVE + proto::history::PAGE_BYTES;
                 let free = || rooms.accounts.turn_logs(None).reserve(all) >= all - used;
                 assert!(

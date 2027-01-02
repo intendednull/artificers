@@ -298,7 +298,7 @@ fn a_wrong_length_releases_the_budget() {
         .map(|i| {
             std::thread::spawn(move || {
                 let code = format!("BGGR0{i}");
-                put(to, &code, &room(&code, 10 + i, 8))
+                put(to, &code, &room(&code, 10 + i, 7))
             })
         })
         .collect();

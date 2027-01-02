@@ -586,14 +586,14 @@ fn sender_handoff_budget_includes_live_history_bytes() {
         }))
         .unwrap();
 
-    // 2 live rooms x (7 MiB files + 768 KiB history = 7.75 MiB each) + 1 lobby room x 1 MiB files:
-    // files alone = 15 MiB (fits in 16 MiB), files + history = 16.5 MiB (exceeds 16 MiB budget).
+    // 2 live rooms x (7 MiB files + 768 KiB history = 7.75 MiB each) + 1 lobby room x 2 MiB files:
+    // files alone = 16 MiB (fits in 16 MiB), files + history = 17.5 MiB (exceeds 16 MiB budget).
     for i in 0..2usize {
         let code = format!("K{i:05}");
         let body = export_live_room_with_history_and_blobs(&code, i as u8 + 1, 7);
         assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
     }
-    let extra = export_room_with_blobs("K00004", 9, 1);
+    let extra = export_room_with_blobs("K00004", 9, 2);
     assert_eq!(post_adopt_raw(relay.internal_addr, "K00004", &extra), 200);
     assert_eq!(relay.rooms().0, 3);
 

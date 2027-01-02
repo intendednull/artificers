@@ -1006,7 +1006,7 @@ mod usage_tests {
         let used = resident_kib();
         let long = crate::rooms::tests::long_match(
             rooms.room_config("ABC123".into()),
-            proto::room::MAX_TURN_LOG_BYTES,
+            proto::room::MAX_TURN_LOG_BYTES - proto::room::HELD_INPUT_BYTES,
         )
         .export(0);
         let matches = (crate::shares::TURN_LOG_BYTES / proto::room::MAX_TURN_LOG_BYTES) as u32;

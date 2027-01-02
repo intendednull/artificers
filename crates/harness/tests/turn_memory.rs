@@ -166,7 +166,7 @@ fn a_match_without_an_end_stops_at_its_limit() {
         println!("long {long}: {most} bytes after {sent} messages, limit {limit}");
         // Beside the log: a few messages and hashes.
         assert!(most <= limit + (16 << 10), "{most} bytes");
-        assert!(most > limit / 16 * 14, "{most} bytes");
+        assert!(most > limit - limit / 16 - (32 << 10), "{most} bytes");
         // Everybody hears that it is over, and nothing more is kept.
         assert!(matches!(t.room.phase(), RoomPhase::Desynced { .. }));
         for n in 1..=2 {
