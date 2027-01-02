@@ -6,7 +6,7 @@
 //       within two minutes: no reload, the dialog and its button. In turns also a loss in the player's own turn.
 //   ui-walk.mjs --e2e --lost-picture forever [--live] ...   it never comes back: the dialog stays usable
 //   ui-walk.mjs --e2e --lost-picture host [--live]          the page that made the room (and drives its bot) loses it
-//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that drives its bot: still the own seat
+//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that made its bot: still the own seat
 //   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
 //   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
@@ -320,7 +320,10 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     const before = await both();
     const out = await automatic('out');
     report.out = { turn: before[0].turn, ...line(out) };
-    assert.deepEqual((await A.game('state')).bot_seats, before[0].bot_seats, 'the page drives its bot again');
+    // The relay hands the bot to the other page as soon as this one's connection closes, and leaves it there.
+    const drivers = (await both()).map((g) => g.bot_seats);
+    assert.deepEqual(drivers.flat(), before[0].bot_seats, 'one of the two pages drives the bot');
+    report.out.bot_with = drivers[0].length ? 'the player who returned' : 'the other player';
     assert.equal(await hp(), 0);
     // Through at least one turn of the bot.
     await agree(Math.max(...before.map(at)) + 2);
