@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: first-minutes-pictures
@@ -23,15 +22,28 @@ env:
   ARTIFICERS_NO_AUDIO: '1'
 
 jobs:
+  web:
+    name: Web build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: ./.github/actions/build-web
   play:
     name: ${{ matrix.device }}
+    needs: web
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        device: [glimpse]
+        device: [lab-phone]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,8 +56,6 @@ jobs:
         with:
           name: web
           path: out
-          run-id: 53306858278
-          github-token: ${{ github.token }}
       - name: Play
         shell: bash
         env:
@@ -56,8 +66,13 @@ jobs:
             lab*)
               export RELAY_BIN=$PWD/out/relay DISPLAY=:92 UI_WALK_MESA=1 LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=4; mkdir -p films/walk/pics
               "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
-              size=(); [[ $DEVICE == lab ]] || size=(--mobile --size 568x320)
-              nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --hub --shots films/walk/pics "${size[@]}" | tee play.txt;;
+bad=0
+              for cut in "" "--safe-area 0,44,21,44"; do
+                mkdir -p "films/walk/pics${cut:+-cut}"
+                nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --hub --shots "films/walk/pics${cut:+-cut}" --mobile --size 568x320 $cut || { bad=1; echo "FAILED: $cut"; }
+              done
+              nix develop .#browser --command scripts/first-player/run.sh films practice || bad=1
+              exit $bad;;
             *) nix develop .#browser --command scripts/first-player/run.sh films "$DEVICE" | tee play.txt;;
           esac
       - name: Keep the pictures
