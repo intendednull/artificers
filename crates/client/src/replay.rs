@@ -518,9 +518,6 @@ pub struct CastLogRecorder {
     current_round: u16,
     current_turn: u32,
     turn_explosions: u16,
-    // A tide knockout is environmental even when a cast is in flight.
-    tide_hits: u16,
-    storm_fatal: u16,
     // A room needs only the current totals. Replay indexing also retains
     // the cumulative changes for seeking, separate from the player log.
     weather: [Vec<WeatherTotal>; WEATHER.len()],
@@ -534,6 +531,12 @@ pub struct CastLogRecorder {
     /// Turns: whose cast a falling piece counts for, and the tick that names its line. A Swift
     /// spell has no line.
     last_cast: crate::play::credit::LastCast<(SeatId, Option<u32>)>,
+    /// Turns: the line of each player's last act, and the one with which they last hit each victim. `None` for a
+    /// Swift spell without a line.
+    acts: BTreeMap<u8, Option<u32>>,
+    hits: BTreeMap<(u8, u8), Option<u32>>,
+    /// Turns: when a knockout had no line to stand on.
+    pub(crate) without_line: Vec<u32>,
     /// Turns: health after the last tick, by [`ArtificerId`]. A piece counts for what it took.
     hp: Vec<u16>,
     entries: Arc<Vec<CastLogEntry>>,
@@ -552,13 +555,14 @@ impl CastLogRecorder {
             current_round: 1,
             current_turn: 0,
             turn_explosions: 0,
-            tide_hits: 0,
-            storm_fatal: 0,
             weather: Default::default(),
             pending: None,
             others: Vec::new(),
             credit: crate::play::credit::LiveCredit::default(),
             last_cast: crate::play::credit::LastCast::default(),
+            acts: BTreeMap::new(),
+            hits: BTreeMap::new(),
+            without_line: Vec::new(),
             hp: Vec::new(),
             entries: Arc::new(Vec::new()),
             history: None,
@@ -674,12 +678,15 @@ impl CastLogRecorder {
                             result: CastResult::default(),
                         });
                         self.last_cast.cast((seat, Some(tick)));
+                        self.acts.insert(seat.0, Some(tick));
                     }
                 }
                 SimEvent::SwiftCast { artificer, .. } => {
                     if let Some(seat) = artificer_seat(sim, artificer).or(self.active_seat) {
                         let line = self.pending.as_ref().filter(|p| p.seat == seat);
-                        self.last_cast.cast((seat, line.map(|p| p.tick)));
+                        let line = line.map(|p| p.tick);
+                        self.last_cast.cast((seat, line));
+                        self.acts.insert(seat.0, line);
                     }
                 }
                 SimEvent::Explosion { .. } if meteor != Some(index) => {
@@ -701,11 +708,10 @@ impl CastLogRecorder {
                     by,
                     ..
                 } => {
-                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if sim.full_lava_tide() && cause == sim::DamageCause::Tide && by.is_none() {
-                        self.tide_hits |= bit;
-                    } else {
-                        self.tide_hits &= !bit;
+                    if let Some(by) = by.filter(|_| amount > 0)
+                        && let Some(&line) = self.acts.get(&by.0)
+                    {
+                        self.hits.insert((artificer.0, by.0), line);
                     }
                     let i = usize::from(artificer.0);
                     // Nothing is known before the first tick with an event.
@@ -716,9 +722,6 @@ impl CastLogRecorder {
                     if cause == sim::DamageCause::Storm && left > 0 {
                         let fatal = amount >= left
                             && (!live || self.credit.rival(artificer, tick).is_none());
-                        if fatal && !live {
-                            self.storm_fatal |= bit
-                        }
                         let group = weather_group(kind, sim.storm_ticks().unwrap_or_default());
                         let history = &mut self.weather[group];
                         let prev = history.last().copied().unwrap_or_default();
@@ -768,29 +771,6 @@ impl CastLogRecorder {
                         story.fell(sim, ev, claim.map(|c| c.0), cast, events);
                     }
                 }
-                SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
-                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    let weather = self.storm_fatal & bit != 0
-                        || (self.tide_hits & bit != 0 && matches!(ev, SimEvent::Knockout { .. }));
-                    self.storm_fatal &= !bit;
-                    self.tide_hits &= !bit;
-                    if let Some(caster) = self.last_cast.take(artificer) {
-                        if let Some((seat, Some(line))) = caster
-                            && is_opponent_ko(sim, seat, artificer)
-                        {
-                            self.count_knockout(seat, line, tick);
-                        }
-                        continue;
-                    }
-                    if weather {
-                        continue;
-                    }
-                    if let Some(p) = &self.pending
-                        && is_opponent_ko(sim, p.seat, artificer)
-                    {
-                        self.count_knockout(p.seat, p.tick, tick);
-                    }
-                }
                 SimEvent::MatchEnded { outcome } => {
                     self.flush(tables);
                     if let Some(story) = &mut self.story {
@@ -833,6 +813,29 @@ impl CastLogRecorder {
                 add(&mut r.indirect.others);
             }
         });
+    }
+
+    /// Turns: the match summary has decided whose knockouts these are. Each goes to the piece's line if one did it,
+    /// else to the cast with which that player last hit the victim, else to their latest.
+    pub(crate) fn knocked_out(&mut self, knockouts: &[(ArtificerId, SeatId)], tick: u32) {
+        for &(victim, by) in knockouts {
+            let piece = self.last_cast.take(victim).flatten();
+            let line = match piece.filter(|p| p.0 == by) {
+                Some((_, line)) => line,
+                None => (self.hits.get(&(victim.0, by.0)).or(self.acts.get(&by.0)))
+                    .copied()
+                    .flatten(),
+            };
+            let counted = line.and_then(|line| self.count_knockout(by, line, tick));
+            if counted.is_none() {
+                self.without_line.push(tick);
+            }
+        }
+    }
+
+    /// Whether a knockout up to `tick` stands in the scores and on no line.
+    fn misses_a_knockout(&self, tick: u32) -> bool {
+        self.without_line.first().is_some_and(|&at| at <= tick)
     }
 
     // At most four lines, timestamped at the last hit seen so far. A
@@ -1293,15 +1296,23 @@ pub(crate) fn shown_at_the_end(file: ReplayFile, tables: Arc<Tables>) -> (u32, V
     let mut viewer = ActiveReplay::open(file, tables, 1, KeyframeBudget::Phone, &[]).unwrap();
     viewer.paused = true;
     while viewer.tick(16, false) {}
-    viewer.seek(end);
-    for _ in 0..=end {
-        if viewer.destination.is_none() {
-            break;
+    let mut seek = |tick| {
+        viewer.seek(tick);
+        for _ in 0..=end {
+            if viewer.destination.is_none() {
+                break;
+            }
+            viewer.tick(16, false);
         }
-        viewer.tick(16, false);
-    }
-    let facts = viewer.facts();
-    assert_eq!(facts.current_tick, end);
+        let facts = viewer.facts();
+        assert_eq!(facts.current_tick, tick);
+        facts
+    };
+    let facts = seek(end);
+    // Back and forth changes nothing and counts nothing twice.
+    let middle = seek(end / 2);
+    assert_eq!(seek(end), facts);
+    assert_eq!(seek(end / 2), middle);
     (facts.indirect_damage, facts.cast_log)
 }
 
@@ -1575,6 +1586,7 @@ impl ActiveReplay {
                         .as_ref()
                         .map_or(0, |s| s.indirect_at(current_tick)),
                     cast_log: self.log.visible_window(player.sim().tables(), current_tick),
+                    knockout_without_line: self.log.misses_a_knockout(current_tick),
                 }
             }
             ViewerBackend::Incompatible(old) => ReplayFacts {
@@ -1630,6 +1642,9 @@ impl ActiveReplay {
                 }
                 if !events.is_empty() {
                     self.log.observe(sim.tables(), sim, events);
+                    if let Some(score) = &self.score {
+                        self.log.knocked_out(score.knockouts(), tick);
+                    }
                 }
             });
             if progress.done {
@@ -2938,9 +2953,18 @@ mod tests {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut log = CastLogRecorder::new(vec![], vec![], vec![]);
         log.history = Some(CastHistory::default());
+        // The summary's word for each knockout: the caster's.
         let mut tick = |log: &mut CastLogRecorder, events: &[SimEvent]| {
             sim.tick(TickInput::default(), &mut Vec::new());
             log.observe(&t, &sim, events);
+            let out = |e: &SimEvent| match *e {
+                SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
+                    Some((artificer, SeatId(0)))
+                }
+                _ => None,
+            };
+            let out: Vec<_> = events.iter().filter_map(out).collect();
+            log.knocked_out(&out, sim.tick_count());
         };
         let at = sim::Px { x: 1, y: 2 };
         tick(
@@ -3015,67 +3039,87 @@ mod tests {
         }
     }
 
+    /// In turns the log has no opinion of its own: it finds the line for what the summary says.
     #[test]
-    fn cast_log_knockouts_count_only_opponents() {
+    fn a_knockout_in_turns_goes_to_the_cast_that_last_hit_the_victim() {
         let t = crate::play::real_catalog().tables.clone();
         let mut init = sim::MatchInit::duel(42, &t);
-        let ally = init.seats[0].clone();
-        init.seats.push(ally);
+        let mut third = init.seats[1].clone();
+        third.team = TeamId(2);
+        init.seats.push(third);
         init.level.spawns.push((384, 200));
-        let sim = Sim::new(t.clone(), &init).expect("sim");
-        let books: Vec<Spellbook> = init.seats.iter().map(|s| s.spellbook.clone()).collect();
-        let mut recorder =
-            CastLogRecorder::new(vec!["Ash".into(), "Bo".into(), "Cy".into()], books, vec![]);
-        let mut pending = PendingCast {
-            tick: 1,
-            round: 1,
-            turn: 0,
-            seat: SeatId(0),
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![]);
+        log.history = Some(CastHistory::default());
+        let at = sim::Px { x: 1, y: 2 };
+        let cast = |who| SimEvent::Cast {
+            artificer: ArtificerId(who),
             slot: 0,
-            caster: ArtificerId(0),
-            result: CastResult::default(),
+            aim: 0,
+            power: 80,
         };
-        let px = sim::Px { x: 1, y: 2 };
-        // Seats: 0 (team 0) cast, 1 (team 1) is an opponent, 2 (team 0) is a teammate.
-        recorder.pending = Some(pending.clone());
-        recorder.observe(
-            &t,
-            &sim,
-            &[
-                SimEvent::Knockout {
-                    artificer: ArtificerId(0),
-                    at: px,
-                },
-                SimEvent::RingOut {
-                    artificer: ArtificerId(2),
-                    at: px,
-                },
-                SimEvent::Knockout {
-                    artificer: ArtificerId(1),
-                    at: px,
-                },
-            ],
+        let swift = |who| SimEvent::SwiftCast {
+            artificer: ArtificerId(who),
+            utility: 0,
+        };
+        let hit = |who, by| SimEvent::Damage {
+            artificer: ArtificerId(who),
+            amount: 5,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause: sim::DamageCause::Hit,
+            by: Some(SeatId(by)),
+            ticked: false,
+        };
+        let intro = |turn| SimEvent::PhaseChanged {
+            phase: TurnPhase::TurnIntro,
+            turn,
+            round: 1,
+        };
+        let out = |who| SimEvent::Knockout {
+            artificer: ArtificerId(who),
+            at,
+        };
+        let mut tick = |log: &mut CastLogRecorder, events: &[SimEvent], kos: &[(u8, u8)]| {
+            sim.tick(TickInput::default(), &mut Vec::new());
+            log.observe(&t, &sim, events);
+            let kos: Vec<_> = kos
+                .iter()
+                .map(|k| (ArtificerId(k.0), SeatId(k.1)))
+                .collect();
+            log.knocked_out(&kos, sim.tick_count());
+        };
+        let lines = |log: &CastLogRecorder, tick| -> Vec<_> {
+            let rows = log.visible_window(&t, tick);
+            rows.iter()
+                .map(|e| (e.tick, e.seat.0, e.knockouts))
+                .collect()
+        };
+        tick(&mut log, &[intro(0), cast(0), hit(1, 0)], &[]);
+        tick(&mut log, &[intro(1), cast(1), hit(2, 1)], &[]);
+        // Nobody's: the summary says nothing, whoever cast last.
+        tick(&mut log, &[intro(2), cast(0), out(2)], &[]);
+        assert!(log.snapshot(&t).iter().all(|e| e.knockouts == 0));
+        // In the victim's own turn, by the burn of two turns ago. Not by the cast since.
+        tick(&mut log, &[intro(3), cast(1), out(1)], &[(1, 0)]);
+        // Without a hit that is known, the latest.
+        tick(&mut log, &[intro(4), out(2)], &[(2, 0)]);
+        log.flush(&t);
+        let end = [(1, 0, 1), (2, 1, 0), (3, 0, 1), (4, 1, 0)];
+        for _ in 0..2 {
+            assert_eq!(lines(&log, 5), end);
+            assert_eq!(lines(&log, 4), [(1, 0, 1), (2, 1, 0), (3, 0, 0), (4, 1, 0)]);
+            assert_eq!(lines(&log, 1), [(1, 0, 0)]);
+        }
+        assert!(!log.misses_a_knockout(u32::MAX));
+        // A Swift spell in a turn of its own has no line. An older cast doesn't get its knockout.
+        tick(
+            &mut log,
+            &[intro(5), swift(0), hit(2, 0), out(2)],
+            &[(2, 0)],
         );
-        assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
-
-        // Opponent RingOut also counts; self RingOut does not.
-        pending.tick = 2;
-        recorder.pending = Some(pending);
-        recorder.observe(
-            &t,
-            &sim,
-            &[
-                SimEvent::RingOut {
-                    artificer: ArtificerId(0),
-                    at: px,
-                },
-                SimEvent::RingOut {
-                    artificer: ArtificerId(1),
-                    at: px,
-                },
-            ],
-        );
-        assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
+        assert_eq!(lines(&log, 6), end);
+        assert!(log.misses_a_knockout(6) && !log.misses_a_knockout(5));
     }
 
     #[test]

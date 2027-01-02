@@ -1056,6 +1056,7 @@ impl SimService for ScriptedSim {
             builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
             local_only: false,
             indirect_damage: 0,
+            knockout_without_line: false,
             moment_ticks: cast_log.iter().map(|c| c.tick).collect(),
             cast_log: cast_log.clone(),
         });
@@ -1178,6 +1179,7 @@ impl SimService for ScriptedSim {
                     builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
                     local_only: false,
                     indirect_damage: 0,
+                    knockout_without_line: false,
                     moment_ticks: vec![60, 300],
                     cast_log: Vec::new(),
                 });
@@ -1207,6 +1209,7 @@ impl SimService for ScriptedSim {
                         builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
                         local_only: false,
                         indirect_damage: 0,
+                        knockout_without_line: false,
                         moment_ticks: vec![60, 300],
                         cast_log: Vec::new(),
                     });

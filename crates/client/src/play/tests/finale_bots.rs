@@ -17,7 +17,7 @@ struct Played {
     log: Vec<LogEntry>,
 }
 
-/// Two Tactical and Easy bots in turns, or three in a Live Trial. `each` sees the room after every tick.
+/// Two Tactical and Easy bots in turns, four from seed 8000 on, or three in a Live Trial. `each` sees the room after every tick.
 fn play(
     map: usize,
     seed: u64,
@@ -27,10 +27,16 @@ fn play(
 ) -> Played {
     let tables = real_catalog().tables.clone();
     let books = content::starter::books(&tables).unwrap();
-    let n = if live { 3 } else { 2 };
+    let crowd = !live && seed >= 8_000;
+    let teams = crowd && seed % 2 == 1;
+    let n = match (live, crowd) {
+        (true, _) => 3,
+        (_, true) => 4,
+        _ => 2,
+    };
     let seats: Vec<_> = (0..n)
         .map(|i| content::LocalSeat {
-            team: sim::TeamId(i as u8),
+            team: sim::TeamId(if teams { i % 2 } else { i } as u8),
             spellbook: books[(i + seed as usize) % books.len()].0.clone(),
             skin: None,
         })
@@ -43,6 +49,13 @@ fn play(
             config.live_rules = sim::LiveRules::Leader;
         }
     } else {
+        if crowd {
+            config.mode = if teams {
+                MatchMode::Squad
+            } else {
+                MatchMode::FreeForAll
+            };
+        }
         // Most duels are over before the usual eighth round.
         config.sudden_death.start_round = 2;
         config.hp = if seed.is_multiple_of(2) { 120 } else { 400 };
@@ -137,6 +150,23 @@ fn entry((seat, turn, ticks): (SeatId, u32, Vec<TickInput>)) -> LogEntry {
     }
 }
 
+/// In turns the two agree but for Swift spells without a line. Returns how many of those there are.
+fn agrees(room: &RoomSim, at: &str) -> usize {
+    let summary: Vec<_> = (room.score.stats.iter().map(|s| u32::from(s.kos))).collect();
+    let log = logged(room);
+    assert!(
+        summary.iter().zip(&log).all(|(s, l)| s >= l),
+        "{at}: {summary:?} {log:?}"
+    );
+    let missing = room.casts.without_line.len();
+    let differ = summary.iter().sum::<u32>() - log.iter().sum::<u32>();
+    assert_eq!(
+        differ as usize, missing,
+        "{at}: summary {summary:?}, log {log:?}"
+    );
+    missing
+}
+
 /// The knockouts that the cast log shows, by seat.
 fn logged(room: &RoomSim) -> Vec<u32> {
     let mut kos = vec![0; room.score.stats.len()];
@@ -154,6 +184,7 @@ fn logged(room: &RoomSim) -> Vec<u32> {
 fn census(finale: Option<Calamity>, live: bool, part: u64) {
     let maps = built_in_maps().len();
     for n in 0..maps {
+        // Parts from 10 on: four players.
         let seed = 7_000 + part * 100 + n as u64;
         let name = format!(
             "{finale:?} {} {} {seed}",
@@ -198,6 +229,10 @@ fn census(finale: Option<Calamity>, live: bool, part: u64) {
             last = now;
         });
         let mut room = played.room;
+        if !live {
+            let missing = agrees(&room, &name);
+            println!("AGREE|{name}|{missing} without a line");
+        }
         let rows: Vec<_> = (room.score.stats.iter().enumerate())
             .map(|(i, s)| PostMatchRow {
                 name: format!("P{i}"),
@@ -249,6 +284,14 @@ censuses! {
     census_turns_storm_1: 2, false, 1;
     census_turns_storm_2: 2, false, 2;
     census_turns_storm_3: 2, false, 3;
+    census_four_none_0: 0, false, 10;
+    census_four_none_1: 0, false, 11;
+    census_four_none_2: 0, false, 12;
+    census_four_none_3: 0, false, 13;
+    census_four_lava_0: 1, false, 10;
+    census_four_lava_1: 1, false, 11;
+    census_four_storm_0: 2, false, 10;
+    census_four_storm_1: 2, false, 11;
     census_live_none_0: 0, true, 0;
     census_live_none_1: 0, true, 1;
     census_live_lava_0: 1, true, 0;
@@ -258,71 +301,98 @@ censuses! {
 }
 
 /// The saved file, opened and played again, and the viewer with the log and the total that it shows.
-#[test]
-fn a_replay_tells_what_the_summary_and_the_cast_log_told() {
+fn retold(matches: &[(Option<Calamity>, usize, u64)]) {
     let tables = real_catalog().tables.clone();
-    let (mut kos, mut finales) = (0, 0);
-    for finale in &FINALES[1..] {
-        for (map, seed) in [(0, 7_001), (3, 7_004), (6, 7_009)] {
-            let at = format!("{finale:?}, map {map}");
-            let mut played = play(map, seed, *finale, false, |_, _| {});
-            finales += u32::from(played.room.score.finale);
-            let Needs::Finished(outcome) = played.room.world.needs() else {
-                panic!("{at}: no end");
-            };
-            let summary: Vec<_> =
-                (played.room.score.stats.iter().map(|s| u32::from(s.kos))).collect();
-            kos += summary.iter().sum::<u32>();
+    let mut kos = 0;
+    for &(finale, map, seed) in matches {
+        let at = format!("{finale:?}, map {map}");
+        let mut played = play(map, seed, finale, false, |_, _| {});
+        assert_eq!(played.room.score.finale, finale.is_some(), "{at}");
+        let Needs::Finished(outcome) = played.room.world.needs() else {
+            panic!("{at}: no end");
+        };
+        let summary: Vec<_> = (played.room.score.stats.iter().map(|s| u32::from(s.kos))).collect();
+        kos += summary.iter().sum::<u32>();
+        agrees(&played.room, &at);
 
-            let cast_log = played.room.casts.snapshot(&tables);
-            let end = played.room.world.tick_count();
-            let hash = played.room.world.state_hash();
-            let hashes: &[TurnHash] = &[];
-            let file = crate::replay::build_replay_file(
-                &tables,
-                &played.recorded,
-                &played.log,
-                hashes,
-                "",
-                &["A".into(), "B".into()],
-                Some(outcome),
-                end,
-                played.room.world.turn().round,
-                &cast_log,
+        let cast_log = played.room.casts.snapshot(&tables);
+        let end = played.room.world.tick_count();
+        let hash = played.room.world.state_hash();
+        let hashes: &[TurnHash] = &[];
+        let file = crate::replay::build_replay_file(
+            &tables,
+            &played.recorded,
+            &played.log,
+            hashes,
+            "",
+            &["A", "B", "C", "D"][..summary.len()]
+                .iter()
+                .map(|n| (*n).into())
+                .collect::<Vec<_>>(),
+            Some(outcome),
+            end,
+            played.room.world.turn().round,
+            &cast_log,
+        );
+        let bytes = net::replay::encode_replay_file(&file).unwrap();
+        let opened = crate::replay::decode_replay_bytes(&bytes, &tables).unwrap();
+
+        let blobs: content::Blobs = opened.replay.blobs.iter().cloned().collect();
+        let init = content::resolve(&opened.replay.start, &blobs, &tables).unwrap();
+        let world = Sim::new(tables.clone(), &init).unwrap();
+        let mut again = Lockstep::new(RoomSim::new(world, &init), 0, Vec::new());
+        for (seq, e) in (1..).zip(&opened.replay.log) {
+            again.on_log(seq, e.clone()).unwrap();
+        }
+        while again.advance(600, &mut Vec::new()) > 0 {}
+        assert_eq!(again.sim_mut().world.state_hash(), hash, "{at}");
+        assert_eq!(again.sim().score.stats, played.room.score.stats, "{at}");
+        assert_eq!(again.sim().casts.snapshot(&tables), cast_log, "{at}");
+
+        let (indirect, lines) = crate::replay::shown_at_the_end(opened, tables.clone());
+        let total: u32 = played.room.score.stats.iter().map(|s| s.env).sum();
+        assert_eq!(indirect, total, "{at}: the total above the log");
+        assert!(!lines.is_empty(), "{at}");
+        for line in &lines {
+            let same = |e: &&ui::CastLogEntry| (e.tick, e.seat) == (line.tick, line.seat);
+            let ours = cast_log.iter().filter(same);
+            let found = ours.clone().any(|e| {
+                (e.damage, e.self_damage, e.knockouts)
+                    == (line.damage, line.self_damage, line.knockouts)
+            });
+            assert!(
+                found,
+                "{at}: {line:?} is not in the log: {:?}",
+                ours.collect::<Vec<_>>()
             );
-            let bytes = net::replay::encode_replay_file(&file).unwrap();
-            let opened = crate::replay::decode_replay_bytes(&bytes, &tables).unwrap();
-
-            let blobs: content::Blobs = opened.replay.blobs.iter().cloned().collect();
-            let init = content::resolve(&opened.replay.start, &blobs, &tables).unwrap();
-            let world = Sim::new(tables.clone(), &init).unwrap();
-            let mut again = Lockstep::new(RoomSim::new(world, &init), 0, Vec::new());
-            for (seq, e) in (1..).zip(&opened.replay.log) {
-                again.on_log(seq, e.clone()).unwrap();
-            }
-            while again.advance(600, &mut Vec::new()) > 0 {}
-            assert_eq!(again.sim_mut().world.state_hash(), hash, "{at}");
-            assert_eq!(again.sim().score.stats, played.room.score.stats, "{at}");
-            assert_eq!(again.sim().casts.snapshot(&tables), cast_log, "{at}");
-
-            let (indirect, lines) = crate::replay::shown_at_the_end(opened, tables.clone());
-            let total: u32 = played.room.score.stats.iter().map(|s| s.env).sum();
-            assert_eq!(indirect, total, "{at}: the total above the log");
-            assert!(!lines.is_empty(), "{at}");
-            for line in &lines {
-                let same = |e: &&ui::CastLogEntry| (e.tick, e.seat) == (line.tick, line.seat);
-                let ours = cast_log.iter().filter(same);
-                let found = ours.clone().any(|e| {
-                    (e.damage, e.self_damage, e.knockouts)
-                        == (line.damage, line.self_damage, line.knockouts)
-                });
-                assert!(
-                    found,
-                    "{at}: {line:?} is not in the log: {:?}",
-                    ours.collect::<Vec<_>>()
-                );
-            }
         }
     }
-    assert!(kos > 0 && finales > 2, "{kos} knockouts, {finales} finales");
+    assert!(kos > 0, "nobody was knocked out");
+}
+
+#[test]
+fn a_replay_tells_the_same_of_a_duel_in_the_lava() {
+    let lava = FINALES[1];
+    retold(&[(lava, 2, 7_102), (lava, 13, 7_113)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_a_duel_in_the_storm() {
+    let storm = FINALES[2];
+    retold(&[(storm, 2, 7_102), (storm, 10, 7_010)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_a_duel_without_a_finale() {
+    retold(&[(None, 1, 7_001)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_four_on_their_own() {
+    retold(&[(None, 2, 8_002)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_two_teams() {
+    retold(&[(None, 1, 8_001)]);
 }

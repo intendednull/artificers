@@ -106,6 +106,15 @@ pub fn parse_timeline_target(option: &str, total_ticks: u32) -> Option<u32> {
 
 const CAST_TIP: &str = "Direct damage comes from hits, blasts and lightning. The total includes indirect damage to others across all scores. Pools and burning can count even when no single cast is known. Only hits linked to a cast appear on its line.";
 
+/// The explanation of the log. In turns everybody's knockouts stand on a line, except those of a Swift spell.
+fn cast_tip(knockout_without_line: bool) -> String {
+    let swift = " A Swift spell has no line here. Its knockout counts in the scores.";
+    format!(
+        "{CAST_TIP}{}",
+        if knockout_without_line { swift } else { "" }
+    )
+}
+
 /// The total includes hits already on cast lines, regardless of filter. Keep it outside
 /// the list so it never names a caster or displaces a cast.
 fn log_heading(title: &str, indirect: u32, layout: crate::LayoutMode) -> String {
@@ -262,9 +271,18 @@ impl UiModel {
                 .flat_map(|p| &p.rows)
                 .fold(0u32, |n, row| n.saturating_add(row.env_damage));
             let title = log_heading(&format!("Cast Log ({count})"), indirect, self.layout);
+            let scores = (self.hud.post.iter().flat_map(|p| &p.rows)).map(|r| u32::from(r.kos));
+            let lines =
+                (self.replay.post_cast_log.iter()).filter(|e| e.seat != CastLogEntry::STORM);
+            let lines = lines.map(|e| u32::from(e.knockouts));
+            let turns =
+                (self.room.as_ref()).is_none_or(|r| r.lobby.config.mode != sim::MatchMode::Live);
+            let missing = turns && scores.sum::<u32>() > lines.sum::<u32>();
             v.put(
                 ids::PANEL_POST_CAST_LOG,
-                UiNode::new(Role::Panel, title).val(log_text).tip(CAST_TIP),
+                UiNode::new(Role::Panel, title)
+                    .val(log_text)
+                    .tip(cast_tip(missing)),
             );
         }
         v.put(
@@ -492,7 +510,7 @@ impl UiModel {
                     log_heading("Recent casts", f.indirect_damage, self.layout),
                 )
                 .val(text)
-                .tip(CAST_TIP),
+                .tip(cast_tip(f.knockout_without_line)),
             );
         }
 
@@ -841,6 +859,50 @@ mod tests {
         assert_eq!(m.replay.post_cast_log, [cast]);
     }
 
+    /// Only if one is really missing: then the log says why.
+    #[test]
+    fn the_log_explains_a_knockout_that_no_line_has() {
+        let tip = |m: &UiModel, id: &QaId| {
+            let view = m.view();
+            view.nodes[id].tooltip.as_ref().unwrap().summary.clone()
+        };
+        let swift = "A Swift spell has no line here";
+        let cast = |kos| sample_entry(60, 0, false, kos, 0);
+        for (cast_log, missing) in [(vec![cast(1)], false), (vec![cast(0)], true)] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+            m.screen = Screen::Match { sandbox: false };
+            let row = |kos| crate::PostMatchRow {
+                name: "Ash".into(),
+                team: sim::TeamId(0),
+                survived_ticks: 60,
+                damage_dealt: 0,
+                env_damage: 0,
+                self_damage: 0,
+                kos,
+                stolen: 0,
+            };
+            let _ = m.update(UiAction::MatchOver(Box::new(PostMatchFacts {
+                gave_up: false,
+                outcome: None,
+                rows: vec![row(1), row(0)],
+                highlight: None,
+                why: None,
+                cast_log,
+                has_replay: false,
+            })));
+            let post = tip(&m, &ids::PANEL_POST_CAST_LOG.id());
+            assert_eq!(post.contains(swift), missing, "{post}");
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+            let _ = m.update(UiAction::ReplayFacts(Box::new(ReplayFacts {
+                knockout_without_line: missing,
+                ..ReplayFacts::default()
+            })));
+            let _ = m.update(UiAction::Click(ids::BTN_REPLAY_TOGGLE_LOG.id()));
+            let replay = tip(&m, &ids::PANEL_REPLAY_CAST_LOG.id());
+            assert_eq!(replay.contains(swift), missing, "{replay}");
+        }
+    }
+
     #[test]
     fn cast_log_filters_all_highlights_and_me() {
         let entries = vec![
@@ -883,6 +945,7 @@ mod tests {
             indexed_ticks: 0,
             local_only: false,
             indirect_damage: 0,
+            knockout_without_line: false,
             builds: "Codex 1".into(),
             moment_ticks: vec![600],
             cast_log: vec![sample_entry(60, 0, false, 0, 1)],
