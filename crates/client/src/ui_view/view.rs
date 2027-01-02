@@ -4335,6 +4335,77 @@ fn spawn_spell_caption(
     }
 }
 
+/// One side of the border round "Tap again". Together they run out with the time for the second tap,
+/// clockwise from the top left corner.
+#[derive(Component)]
+pub(super) struct PassEdge(pub(super) usize);
+
+impl PassEdge {
+    /// Where each side begins on the way round, and its part of it, for a button about twice as wide as high.
+    const SIDES: [(f32, f32); 4] = [(0., 0.32), (0.32, 0.18), (0.5, 0.32), (0.82, 0.18)];
+    const THICK: f32 = 3.;
+
+    /// How much of a side is still there, from 0 to 1.
+    fn rest(side: usize, left: f32) -> f32 {
+        let (start, part) = Self::SIDES[side];
+        ((start + part - (1. - left)) / part).clamp(0., 1.)
+    }
+
+    fn node(side: usize, left: f32) -> Node {
+        let long = Val::Percent(Self::rest(side, left) * 100.);
+        let (zero, thick) = (Val::Px(0.), Val::Px(Self::THICK));
+        let node = Node {
+            position_type: PositionType::Absolute,
+            ..default()
+        };
+        // Each side goes away from the corner where the way round reaches it first.
+        match side {
+            0 => Node {
+                top: zero,
+                right: zero,
+                width: long,
+                height: thick,
+                ..node
+            },
+            1 => Node {
+                right: zero,
+                bottom: zero,
+                width: thick,
+                height: long,
+                ..node
+            },
+            2 => Node {
+                bottom: zero,
+                left: zero,
+                width: long,
+                height: thick,
+                ..node
+            },
+            _ => Node {
+                left: zero,
+                top: zero,
+                width: thick,
+                height: long,
+                ..node
+            },
+        }
+    }
+}
+
+/// Only while the button waits for its second tap are there sides to shorten.
+pub(super) fn run_out_pass(mut sides: Query<(&PassEdge, &mut Node)>) {
+    if sides.is_empty() {
+        return;
+    }
+    let left = super::core::with(|c| c.shell.model.pass_left());
+    for (side, mut node) in &mut sides {
+        let next = PassEdge::node(side.0, left);
+        if *node != next {
+            *node = next;
+        }
+    }
+}
+
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
 /// Both are narrower where the spells need the room ([`casting::PhoneBar`]).
 fn spawn_hud_actions_compact(
@@ -4365,9 +4436,7 @@ fn spawn_hud_actions_compact(
                 Finish::Cooling
             })
             .with_color(Color::WHITE.with_alpha(alpha));
-        let border = if armed {
-            t.amber
-        } else if n.enabled {
+        let border = if n.enabled {
             t.ink_border
         } else {
             t.ink_border.with_alpha(0.35)
@@ -4378,7 +4447,8 @@ fn spawn_hud_actions_compact(
                 height: Val::Px(44.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(if armed { 2.0 } else { 1.0 })),
+                // The running border of `PassEdge` takes this place while it waits for the second tap.
+                border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
             fill,
@@ -4394,9 +4464,19 @@ fn spawn_hud_actions_compact(
             }
         }
         e.with_children(|b| {
+            if armed {
+                for (side, _) in PassEdge::SIDES.iter().enumerate() {
+                    b.spawn((
+                        PassEdge(side),
+                        PassEdge::node(side, 1.),
+                        BackgroundColor(t.amber),
+                    ));
+                }
+            }
             b.spawn((
                 Text::new(n.label.clone()),
-                t.body_font_px(13.0),
+                // "Tap again" on the narrow button of a small phone.
+                t.body_font_px(if armed { 11.5 } else { 13.0 }),
                 TextColor(if armed {
                     t.amber
                 } else if n.enabled {
