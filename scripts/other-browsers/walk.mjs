@@ -211,7 +211,8 @@ async function room() {
     await shot('joined-'+side);
   }
   // Still in the host's window. A second tab of this browser must leave the seat alone, and a reload return to it.
-  const seated = async () => (await node('badge.lobby.room_code'))?.value===code;
+  // A page that is still loading has no answer yet.
+  const seated = () => js(`window.__artificers_ui?.snapshot().nodes['badge.lobby.room_code']?.value===arguments[0]`,code);
   const second = (await wd('/window/new',{type:'tab'})).handle;
   await wd('/window',{handle:second});
   await wd('/url',{url:origin+'/index.html?bot_books=fixed'});
