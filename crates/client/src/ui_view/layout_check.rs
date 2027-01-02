@@ -611,6 +611,119 @@ fn six_scores_and_a_long_log_keep_the_buttons_inside_the_summary() {
     }
 }
 
+#[test]
+fn post_match_button_shift_measure() {
+    let rows: Vec<ui::PostMatchRow> = (0..3)
+        .map(|i| ui::PostMatchRow {
+            name: format!("Artificer-{}", 1000 + i),
+            team: sim::TeamId(i),
+            survived_ticks: 504,
+            damage_dealt: if i == 0 { 24 } else { 0 },
+            env_damage: 0,
+            self_damage: 0,
+            kos: 0,
+            stolen: 0,
+        })
+        .collect();
+    let one_cast = ui::CastLogEntry {
+        turn: 0,
+        tick: 120,
+        caster: "Artificer-1000".into(),
+        caster_team: sim::TeamId(0),
+        spell_name: "Fireball".into(),
+        damage: 24,
+        direct_damage: 24,
+        indirect_damage: 0,
+        self_damage: 0,
+        kos: 0,
+        stolen: 0,
+        explosions: 1,
+        is_highlight: true,
+        element_color: None,
+        weather: None,
+    };
+    for (label, size, safe, layout) in [
+        (
+            "desktop-1280x720",
+            Vec2::new(1280., 720.),
+            SafeAreaInsets::default(),
+            LayoutMode::Desktop,
+        ),
+        (
+            "phone-800x360-insets",
+            Vec2::new(800., 360.),
+            SafeAreaInsets {
+                top: 0.,
+                right: 44.,
+                bottom: 16.,
+                left: 44.,
+            },
+            LayoutMode::CompactTouch,
+        ),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = safe;
+        c.shell.model.set_layout(layout);
+        let cont = ui::PostMatchFacts {
+            outcome: None,
+            rows: rows.clone(),
+            highlight: None,
+            why: None,
+            cast_log: Vec::new(),
+            has_replay: false,
+            gave_up: true,
+        };
+        let fin_no_hl = ui::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
+            rows: rows.clone(),
+            highlight: None,
+            why: Some("All other Artificers conceded".into()),
+            cast_log: vec![one_cast.clone()],
+            has_replay: true,
+            gave_up: true,
+        };
+        let fin_hl = ui::PostMatchFacts {
+            highlight: Some("Heaviest Hand: Artificer-1000 · 24 damage".into()),
+            ..fin_no_hl.clone()
+        };
+        let fin_6 = ui::PostMatchFacts {
+            cast_log: vec![one_cast.clone(); 6],
+            ..fin_hl.clone()
+        };
+        core::with(|core| *core = c);
+        let mut app = phone(size, safe);
+        for (stage, act) in [
+            ("A_continuing", UiAction::ContinuingMatch(Box::new(cont))),
+            ("B_final_no_hl", UiAction::MatchOver(Box::new(fin_no_hl))),
+            ("C_final_with_hl", UiAction::MatchOver(Box::new(fin_hl))),
+            ("D_final_6casts", UiAction::MatchOver(Box::new(fin_6))),
+        ] {
+            core::with(|c| {
+                c.shell.model.update(act);
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let (bounds, snap) = core::with(|c| (c.bounds.clone(), c.shell.model.snapshot()));
+            let frame = bounds[&ids::MODAL_POST_MATCH.id()];
+            println!("{label} {stage} frame=({},{},{},{})", frame.x, frame.y, frame.w, frame.h);
+            for id in [
+                ids::BTN_POST_WATCH_REPLAY,
+                ids::BTN_POST_EXPORT_REPLAY,
+                ids::BTN_POST_REMATCH,
+                ids::BTN_POST_MAIN_MENU,
+            ] {
+                let b = bounds[&id.id()];
+                let lbl = &snap.nodes[&id.id()].label;
+                println!("  {} [{lbl}] = ({},{},{},{})", id.as_str(), b.x, b.y, b.w, b.h);
+            }
+        }
+    }
+}
+
 /// The end of a replay, with the longest names: the bar stays above the arena's middle, inside the screen, and beside its
 /// buttons.
 #[test]
