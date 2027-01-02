@@ -1,6 +1,6 @@
 """The storm in real time until the sky picks the highest player, with a watcher and the replay. STYLE51 says which of the two Live modes."""
 from a51 import *
-STYLE=os.environ.get('STYLE51') or ('Usurp' if 'usurp' in sys.argv[0] else 'Live Trial'); MAP='Gallows Bridges' if STYLE=='Usurp' else 'Acid Catacombs'
+STYLE=os.environ.get('STYLE51') or ('Usurp' if 'usurp' in sys.argv[0] else 'Live Trial'); MAP='Gallows Bridges' if STYLE=='Usurp' else 'The Acid Catacombs'
 mara,nina,theo,ada=Player('host'),Player('nina',touch=True),Player('theo'),Player('ada',touch=True); ALL=(mara,nina,theo,ada); SIT=(mara,nina,theo); ready51(*ALL); do=step(mara); STORM='Alchemical Storm'
 for p in ALL: p.send(op='downloads')
 mara.send(op='reload',timeout_ms=60000); party(mara,((nina,'Nina',(667,375)),(theo,'Theo',None),(ada,'Ada',(640,360)))); ada.click('station.hub.crafting'); lobby(mara,SIT); choose(mara,'select.lobby.play_style',STYLE); choose(mara,'select.lobby.map',MAP); choose(mara,'select.lobby.sudden_death',STORM); finale(mara,'chosen',STORM); [finale(p,'guest-reads-it',STORM) for p in (nina,theo)]
