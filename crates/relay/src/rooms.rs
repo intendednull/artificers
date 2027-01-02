@@ -972,6 +972,47 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
 pub(crate) mod tests {
     use super::*;
 
+    /// Of the waiting lobbies that have to go, those with the fewest players go first, then the oldest.
+    #[test]
+    fn the_emptiest_and_oldest_lobbies_stop_waiting_first() {
+        let address = |n: u8| Some(crate::parties::ip_key([192, 0, 2, n].into()));
+        let lobby = |players, since, address| Waiting {
+            players,
+            since,
+            address,
+        };
+        let mut all = BTreeMap::new();
+        for (code, w) in [
+            ("OLD", lobby(1, 10, address(1))),
+            ("NEW", lobby(1, 30, address(2))),
+            ("TWO", lobby(2, 5, address(3))),
+            ("ADOPTED", lobby(1, 20, None)),
+        ] {
+            all.insert(code.to_string(), w);
+        }
+        let left = |all: &BTreeMap<String, Waiting>, rooms, max| -> Vec<String> {
+            let stay = |c: &&String| stays(all, c, rooms, max);
+            all.keys().filter(stay).cloned().collect()
+        };
+        // 250 of 300 places taken: everybody may stay. Each one more costs one of them.
+        assert_eq!(left(&all, 250, 300), ["ADOPTED", "NEW", "OLD", "TWO"]);
+        assert_eq!(left(&all, 251, 300), ["ADOPTED", "NEW", "TWO"]);
+        assert_eq!(left(&all, 252, 300), ["NEW", "TWO"]);
+        assert_eq!(left(&all, 253, 300), ["TWO"]);
+        assert!(left(&all, 254, 300).is_empty());
+        assert!(left(&all, 900, 300).is_empty());
+        // Three of one address may stay. Others don't count, nor do rooms from another server.
+        all.insert("A".into(), lobby(1, 40, address(1)));
+        all.insert("B".into(), lobby(3, 1, address(1)));
+        all.insert("C".into(), lobby(1, 50, address(1)));
+        for n in 0..5 {
+            all.insert(format!("M{n}"), lobby(1, n, None));
+        }
+        let gone: Vec<_> = (all.keys()).filter(|c| !stays(&all, c, 12, 300)).collect();
+        assert_eq!(gone, ["OLD"]);
+        assert!(!stays(&all, "NOT THERE", 0, 300));
+    }
+
     #[test]
     fn codes_are_crockford_and_normalised() {
         let e = Entropy::open().unwrap();
@@ -1032,6 +1073,7 @@ pub(crate) mod tests {
             code: "ABC123".into(),
             adopted: Some(room),
             origin: None,
+            address: None,
             files: rooms.accounts.files(None),
             snapshots: rooms.accounts.snapshots(None),
             turn_logs: rooms.accounts.turn_logs(None),
@@ -1203,6 +1245,7 @@ pub(crate) mod tests {
                 code: code.into(),
                 adopted: Some(room.unwrap()),
                 origin: None,
+                address: None,
                 files: rooms.accounts.files(None),
                 snapshots: rooms.accounts.snapshots(None),
                 turn_logs,
