@@ -299,23 +299,48 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     assert.equal(over.lives[human(a)[0]], 0);
   } else if (part === 'out') {
     const seat = human(await A.game('state'))[0];
-    const hp = async () => Number((await A.snap()).nodes[`hud.artificer.${seat}.hp`]?.value);
-    let turn = -1;
+    const health = async () => {
+      const { nodes } = await A.snap();
+      return [0, 1, 2].map((k) => Number(nodes[`hud.artificer.${k}.hp`]?.value));
+    };
+    const hp = async () => (await health())[seat];
+    const power = Number(process.env.OUT_POWER ?? 0.3);
+    const acted = new Map();
+    let last = '';
+    // The player casts at their own feet and the other one at the player, each the heaviest spell that is ready.
+    const turnOf3 = async (p) => {
+      const g = await p.game('state');
+      if (!myTurn(g) || acted.get(p.name) === g.turn) return;
+      let aim = -90;
+      if (p === B) {
+        const o = await p.game('observe', 'brief');
+        aim = (o.artificers ?? []).find((w) => w.seat === seat && w.rel?.bearing_deg != null)?.rel.bearing_deg + 8;
+        if (!Number.isFinite(aim)) aim = 172;
+      }
+      for (const slot of [6, 5, 2, 4, 3, 0, 1]) {
+        const r = await p.game('act', { steps: [{ cast: { slot, aim_deg: aim, power: p === B ? 0.8 : power, retreat: 'stay' } }] });
+        if (r.error) continue;
+        acted.set(p.name, g.turn);
+        last = `${p.name} slot ${slot}`;
+        return;
+      }
+      await pass(p);
+    };
+    let shown = '';
     await until('the player out of the match', async () => {
       const g = await A.game('state');
-      assert(!g.outcome, `the match ended too early, in turn ${g.turn}`);
-      if (await hp() === 0) return true;
-      await pass(B);
-      if (!myTurn(g) || g.turn === turn) return false;
-      // At the own feet, the heaviest spell that is ready.
-      for (const slot of [6, 5, 2, 4, 3, 0, 1]) {
-        if (turn === g.turn) break;
-        const r = await A.game('act', { steps: [{ cast: { slot, aim_deg: -90, power: 0.3, retreat: 'stay' } }] });
-        if (!r.error) turn = g.turn;
-      }
+      const now = await health();
+      if (String(now) !== shown) { shown = String(now); log(`turn ${g.turn}: health ${shown}, last cast ${last}`); }
+      assert(!g.outcome, `the match ended too early, in turn ${g.turn}, health ${shown}`);
+      if (now[seat] === 0) return true;
+      for (const p of [A, B]) await turnOf3(p);
       return false;
     }, 420_000);
-    await until('a turn of somebody else', async () => { const g = await A.game('state'); return g.running && !g.outcome && g.phase === 'Action'; });
+    await until('a turn of somebody else', async () => {
+      const g = await A.game('state');
+      assert(!g.outcome, 'the match ended together with the player');
+      return g.running && g.phase === 'Action';
+    });
     await frames(A, 5);
     await shot(A, 'out');
     const before = await both();
