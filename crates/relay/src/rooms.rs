@@ -211,12 +211,11 @@ fn stays(waiting: &BTreeMap<String, Waiting>, code: &str, rooms: usize, max_room
     let Some(me) = waiting.get(code) else {
         return false;
     };
-    let order = |w: &Waiting, c: &str| (w.players, w.since, c.to_owned());
-    let mine = order(me, code);
+    let mine = (me.players, me.since, code);
     let sooner = |same: bool| {
         (waiting.iter())
             .filter(|(_, w)| !same || w.address == me.address)
-            .filter(|(c, w)| order(w, c) < mine)
+            .filter(|(c, w)| (w.players, w.since, c.as_str()) < mine)
             .count()
     };
     let theirs = waiting.values().filter(|w| w.address == me.address);
