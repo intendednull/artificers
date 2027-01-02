@@ -60,6 +60,8 @@ struct Lobby {
     next: u16,
     drawn: u64,
     pages: Vec<Page>,
+    /// What happened so far, for a failure's message.
+    story: Vec<String>,
 }
 
 impl Lobby {
@@ -70,6 +72,7 @@ impl Lobby {
             next: 1,
             drawn: 0,
             pages: Vec::new(),
+            story: Vec::new(),
         }
     }
 
@@ -170,6 +173,24 @@ impl Lobby {
         self.pages.iter().map(|p| p.name).find(|n| *n == first)
     }
 
+    fn tell(&mut self, i: usize, what: &str) {
+        let rows: Vec<_> = (self.room.lobby().seats.iter())
+            .map(|s| {
+                format!(
+                    "{}{}",
+                    s.name,
+                    if s.owner.is_some() { "" } else { " (away)" }
+                )
+            })
+            .collect();
+        let admin = self.room.lobby().admin.0;
+        let line = format!(
+            "{} {} {what}: host in row {admin} of {rows:?}",
+            self.now, self.pages[i].name
+        );
+        self.story.push(line);
+    }
+
     fn hello(&mut self, i: usize) {
         let conn = ConnId(self.next);
         let fresh = [(self.next % 251) as u8 + 1; 16];
@@ -187,6 +208,7 @@ impl Lobby {
         };
         let out = self.room.handle(self.now, conn, hello, fresh);
         self.take(out);
+        self.tell(i, "came in");
     }
 
     fn join(&mut self, name: &'static str) -> usize {
@@ -218,8 +240,13 @@ impl Lobby {
         self.drawn += 1;
         let mut fresh = [0; 16];
         fresh[1..9].copy_from_slice(&self.drawn.to_le_bytes());
+        let what = match &msg {
+            ClientMsg::Lobby(op) => format!("{op:?}").chars().take(40).collect(),
+            other => format!("{other:?}").chars().take(40).collect::<String>(),
+        };
         let out = self.room.handle(self.now, conn, msg, fresh);
         self.take(out);
+        self.tell(i, &what);
     }
 
     fn op(&mut self, i: usize, op: LobbyOp) {
@@ -231,6 +258,7 @@ impl Lobby {
         if let Some(conn) = self.pages[i].conn.take() {
             let out = self.room.closed(self.now, conn);
             self.take(out);
+            self.tell(i, "is gone");
         }
     }
 
@@ -258,6 +286,7 @@ impl Lobby {
         // Another computer, another clock.
         self.now = 7_000_000;
         self.room = RoomCore::import(config(), &bytes, self.now).expect("moves");
+        self.tell(0, "and all others are on another server");
     }
 
     fn host(&self) -> String {
@@ -840,19 +869,26 @@ fn a_seat_that_never_came_back_opens_no_door() {
 /// goes, and must not let its player in after a kick.
 #[test]
 fn bots_open_no_door_either() {
-    let mut l = Lobby::with(&["Mara", "Ben"]);
-    l.op(0, LobbyOp::AddLocalSeat);
-    l.op(0, LobbyOp::AddBot(BotKind::Easy));
-    l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
-    assert_eq!(l.hosts(), ["Ben"]);
-    l.close(0);
-    l.wait(2 * SECOND, &[]);
-    assert!(l.bots_of(1));
-    let row = (0..3).find(|i| l.whose(*i) == Some("Mara")).unwrap();
-    l.op(1, LobbyOp::Kick(SeatId(row as u8)));
-    l.back(0);
-    assert_eq!(l.pages[0].error, Some(ErrorCode::BadToken));
-    assert!(l.bots_of(1));
+    for moved in [false, true] {
+        let mut l = Lobby::with(&["Mara", "Ben"]);
+        l.op(0, LobbyOp::AddLocalSeat);
+        l.op(0, LobbyOp::AddBot(BotKind::Easy));
+        l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+        assert_eq!(l.hosts(), ["Ben"]);
+        if moved {
+            l.move_to_another_server();
+            l.back(1);
+        } else {
+            l.close(0);
+        }
+        l.wait(2 * SECOND, &[]);
+        assert!(l.bots_of(1), "moved {moved}");
+        let row = (0..3).find(|i| l.whose(*i) == Some("Mara")).unwrap();
+        l.op(1, LobbyOp::Kick(SeatId(row as u8)));
+        l.back(0);
+        assert_eq!(l.pages[0].error, Some(ErrorCode::BadToken));
+        assert!(l.bots_of(1));
+    }
 }
 
 fn skin(row: u8) -> LobbyOp {
@@ -903,6 +939,22 @@ fn a_figure_is_never_lost_between_a_player_and_their_bot() {
     l.op(2, skin(1));
     let worn: Vec<_> = l.room.lobby().seats.iter().map(|s| s.skin).collect();
     assert_eq!(worn, [None, Some(BlobHash(5)), None]);
+}
+
+/// A bot can stand above its host, once the host has come back to a lower row.
+#[test]
+fn a_second_player_is_called_after_the_first_and_not_after_a_bot() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.op(0, LobbyOp::AddBot(BotKind::Easy));
+    l.close(1);
+    l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+    assert_eq!(l.names(), ["Ben", "Easy Bot"]);
+    l.join("Cy");
+    l.wait(130 * SECOND, &[]);
+    assert_eq!(l.names(), ["Easy Bot", "Cy"]);
+    assert_eq!(l.hosts(), ["Cy"]);
+    l.op(2, LobbyOp::AddLocalSeat);
+    assert_eq!(l.names(), ["Easy Bot", "Cy", "Cy 3"]);
 }
 
 /// One page with six seats is one absent player, not six.
@@ -963,7 +1015,12 @@ fn nobody_is_stuck_whatever_happens() {
                     l.back(i);
                     if out.contains(&l.pages[i].name) {
                         let p = &l.pages[i];
-                        assert!(p.conn.is_none(), "seed {seed}: {} is in again", p.name);
+                        let story = l.story.join("\n");
+                        assert!(
+                            p.conn.is_none(),
+                            "seed {seed}: {} is in again\n{story}",
+                            p.name
+                        );
                         assert_eq!(p.error, Some(ErrorCode::BadToken), "seed {seed}");
                     }
                     if l.pages[i].conn.is_none() {
