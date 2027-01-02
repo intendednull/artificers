@@ -84,6 +84,17 @@ async function click(id) {
   });
   await point(b);
 }
+// Safari takes the picture of a tab away when it has been behind others. Its dialog then covers the game.
+async function front(handle) {
+  await wd('/window',{handle});
+  await sleep(1500);
+  if (!await js(`!!${lost} && getComputedStyle(${lost}).display!=='none'`)) return;
+  const old = await js('performance.timeOrigin');
+  const r = await js(lost+'.querySelector("button").getBoundingClientRect().toJSON()');
+  await point({...r,w:r.width,h:r.height});
+  await until('the page after a lost picture',()=>js(`performance.timeOrigin!==arguments[0] && window.__artificers_ui?.view().synced && !document.getElementById('artificers-loading')`,old),75000);
+  console.log('the tab had lost its picture and was reloaded');
+}
 async function type(id,text) {
   await click(id);
   const old = (await node(id)).value ?? '';
@@ -225,10 +236,19 @@ async function room() {
   console.log('second tab in the Lab, Web Locks',await js('!!navigator.locks'));
   await wd('/window',{handle:host});
   await until('host still seated',seated,5000);
+  // The browser's own word first: a tab whose lock is stolen hears of it, and the thief keeps it.
+  await js(`void navigator.locks.request('walk.steal',()=>new Promise(()=>{})).catch(e=>{window.walkStolen=e.name})`);
+  await wd('/window',{handle:second});
+  await js(`void navigator.locks.request('walk.steal',{steal:true},()=>{window.walkHas=true; return new Promise(()=>{});})`);
+  await until('the stolen lock',()=>js('window.walkHas'),5000);
+  await wd('/window',{handle:host});
+  const heard = await until('word of the stolen lock',()=>js('window.walkStolen'),5000);
+  console.log('a stolen lock ends with',heard);
+  if (heard!=='AbortError') throw Error('unexpected end of a stolen lock');
   // Each takes the seat from the other on purpose, and the other one stays out.
   const line = async () => !!(await node('btn.seat.return'))?.enabled;
   for (const [taker,loser] of [[second,host],[host,second]]) {
-    await wd('/window',{handle:taker});
+    await front(taker);
     await until('the line about the seat',line,15000);
     await shot(taker===second ? 'way-back' : 'way-back-again');
     const trace = (at) => js(`(() => { const u = window.__artificers_ui, s = u.snapshot(), b = s.nodes['btn.seat.return'], l = ${lost};
@@ -241,12 +261,12 @@ async function room() {
     await click('btn.seat.return');
     for (let k = 0; k < 20 && !await seated(); k++) { console.log('TRACE', await trace('after ' + k)); await sleep(500); }
     await until('the seat in this tab',seated,20000);
-    await wd('/window',{handle:loser});
+    await front(loser);
     await until('the other tab in the Lab',async()=>!await seated() && await line(),20000);
     await sleep(5000);
     if (!await line()) throw Error('the other tab took the seat back');
-    await wd('/window',{handle:taker});
-    if (!await seated()) throw Error('the seat was lost again');
+    await front(taker);
+    await until('the seat is kept',seated,20000);
     console.log('the seat was taken over and kept');
   }
   for (const bare of [false,true,false,true,false]) {

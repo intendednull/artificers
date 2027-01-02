@@ -1059,6 +1059,7 @@ impl UiModel {
         let pending = self.pending();
         self.pending = None;
         let creation = self.lobby.creating.take();
+        let made_here = creation.is_some();
         let rules = (creation.as_ref())
             .filter(|_| pending == Some(Pending::Create))
             .map(|c| c.rules.clone());
@@ -1079,15 +1080,17 @@ impl UiModel {
         let quick = matches!(pending, Some(Pending::QuickDuel | Pending::CraftDuel));
         let mut out = Vec::new();
         let mut booked = Vec::new();
-        // Save + Duel has just equipped the saved draft. Regular rooms fall through to the same
-        // book for every empty seat below.
-        let craft_duel = pending == Some(Pending::CraftDuel);
-        if craft_duel && !lobby.started && seat == Some(lobby.admin) {
+        // Nobody has chosen a book in a room this page has just made. Whatever its seat holds was
+        // filled in while the room opened, so the player's own book replaces it.
+        if (quick || made_here)
+            && !lobby.started
+            && let Some(mine) = seat
+        {
             out.push(UiEffect::Lobby(LobbyOp::SetSpellbook {
-                seat: lobby.admin,
+                seat: mine,
                 spellbook: self.lab_book().clone(),
             }));
-            booked.push(lobby.admin);
+            booked.push(mine);
         }
         // A new room starts with empty seat books, and the client's fill_spellbooks would
         // assign a seat-index preset. Equip our Codex book on every empty Human seat we own
@@ -3264,6 +3267,48 @@ mod tests {
             )),
             "rejoin must keep the lobby-selected spellbooks"
         );
+    }
+
+    /// The seat of a room can hold a ready-made book before this page hears of the room: hosting
+    /// without a server fills the seats while it opens. Only a room that somebody joins or comes
+    /// back to can hold a choice.
+    #[test]
+    fn a_room_made_here_starts_with_the_own_book_whatever_its_seat_holds() {
+        for transport in [
+            crate::RoomTransport::Relay,
+            crate::RoomTransport::P2pHost,
+            crate::RoomTransport::Local,
+        ] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.forge.sel = 1;
+            let wanted = m.lab_book().clone();
+            let filled = m.catalog().presets[0].clone();
+            assert_ne!(wanted, filled);
+            if transport == crate::RoomTransport::Local {
+                m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+                m.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+            } else {
+                let rules = super::RoomRules::Mode(0);
+                m.create_room("Ada".into(), sim::MatchMode::Duel, transport, rules);
+            }
+            let mut lobby = two_player_lobby();
+            lobby.started = false;
+            lobby.seats[0].spellbook = Some(filled);
+            let out = m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            let sent: Vec<_> = (out.iter())
+                .filter_map(|e| match e {
+                    UiEffect::Lobby(LobbyOp::SetSpellbook { seat, spellbook }) => {
+                        Some((*seat, spellbook.clone()))
+                    }
+                    _ => None,
+                })
+                .filter(|(seat, _)| *seat == SeatId(0))
+                .collect();
+            assert_eq!(sent, [(SeatId(0), wanted)], "{transport:?}");
+        }
     }
 
     #[test]

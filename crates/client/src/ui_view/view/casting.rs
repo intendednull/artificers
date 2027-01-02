@@ -807,6 +807,9 @@ fn gauge(
             Visibility::Hidden
         },
     ));
+    if compact {
+        g_cmd.insert(crate::ui_view::roster::OverArena::default());
+    }
     let id_entity = g_cmd.id();
     g_cmd.with_children(|g| {
         g.spawn((

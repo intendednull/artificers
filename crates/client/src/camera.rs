@@ -61,6 +61,52 @@ pub const SCREEN_LAYER: usize = 31;
 #[derive(Component)]
 pub struct WorldCamera;
 
+/// What a phone's HUD covers at the top and at the bottom of the window, in logical px. Nothing on a desktop.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Room {
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl Room {
+    /// How high the camera's centre may stand, lowest and highest: the arena's floor comes down to the edge of the
+    /// spell bar, and its ceiling to the edge of the turn display. `half` is half the arena with its border.
+    fn heights(self, half: f32, view: f32, ppc: f32) -> (f32, f32) {
+        let spare = half - view / (2. * ppc);
+        let lo = (-spare - self.bottom / ppc).min(0.);
+        let hi = (spare + self.top / ppc).max(0.);
+        (lo, hi)
+    }
+
+    /// Where an arena that fits the window stands: on the bar, and only as far below the turn display as somebody up
+    /// there needs. If the window is too low for the highest and the lowest player, whoever acts is in sight.
+    /// `players` are the middle of each living player, y up, and whether they act.
+    fn stand(
+        self,
+        (lo, hi): (f32, f32),
+        view: f32,
+        ppc: f32,
+        players: impl Iterator<Item = (f32, bool)>,
+    ) -> f32 {
+        let above = (view / 2. - self.top) / ppc;
+        let below = (view / 2. - self.bottom) / ppc;
+        let (mut all, mut acting, mut lowest) = (lo, lo, hi);
+        for (y, acts) in players {
+            let high = y + HEAD - above;
+            all = all.max(high);
+            lowest = lowest.min(y - FEET + below);
+            if acts {
+                acting = acting.max(high);
+            }
+        }
+        all.min(lowest).max(acting).clamp(lo, hi)
+    }
+}
+
+/// From the middle of a player to over the hat, and to the ground.
+const HEAD: f32 = 16.;
+const FEET: f32 = 8.;
+
 /// The camera that blits the world target to the window.
 #[derive(Component)]
 pub struct ScreenCamera;
@@ -163,6 +209,8 @@ pub struct CameraRig {
     pub target_size: UVec2,
     /// The local player is choosing a Live Trial respawn: the whole arena is in view.
     picking: bool,
+    /// Height of a picture that does not scroll, and the match, scale and window it was for.
+    rest: Option<(f32, (u64, f32, Vec2))>,
 }
 
 impl CameraRig {
@@ -198,6 +246,7 @@ impl CameraRig {
             view,
             target_size: UVec2::ZERO,
             picking: false,
+            rest: None,
         }
     }
 }
@@ -308,6 +357,7 @@ impl Plugin for CameraPlugin {
                 view: Vec2::ONE,
                 target_size: UVec2::ZERO,
                 picking: false,
+                rest: None,
             })
             .add_systems(Startup, spawn_cameras)
             .add_systems(
@@ -566,11 +616,14 @@ fn drive_camera(
         )
     });
 
-    let (watching, free) = if ui_present {
-        crate::ui_view::core::try_with(|c| (c.shell.model.watching(), c.shell.model.camera_free()))
-            .unwrap_or_default()
+    let (watching, free, room) = if ui_present {
+        crate::ui_view::core::try_with(|c| {
+            let m = &c.shell.model;
+            (m.watching(), m.camera_free(), phone_room(c, view))
+        })
+        .unwrap_or_default()
     } else {
-        (false, false)
+        (false, false, Room::default())
     };
     if watching {
         rig.follow = !free;
@@ -665,7 +718,27 @@ fn drive_camera(
     }
     rig.ppc = ppc;
 
-    let extent = ((Vec2::new(gw, gh) + 2.) * 0.5 - view / (2. * ppc)).max(Vec2::ZERO);
+    let half = (Vec2::new(gw, gh) + 2.) * 0.5;
+    let side = (half.x - view.x / (2. * ppc)).max(0.);
+    let mut heights = room.heights(half.y, view.y, ppc);
+    let fits = half.y * 2. * ppc <= view.y;
+    if fits && room != Room::default() {
+        let acting = active.map(|w| w.id);
+        let players = (actors.artificers.iter())
+            .filter(|a| a.alive && !rig.picking)
+            .map(|a| (gh * 0.5 - a.pos.y as f32, Some(a.id) == acting));
+        let want = room.stand(heights, view.y, ppc, players);
+        let key = (actors.match_generation, ppc, view);
+        let now = match rig.rest {
+            Some((now, of)) if of == key && (want - now).abs() * ppc > 0.5 => {
+                now + (want - now) * (1. - (-OMEGA * dt).exp())
+            }
+            _ => want,
+        };
+        rig.rest = Some((now, key));
+        heights = (now, now);
+    }
+    let (lo, hi) = (Vec2::new(-side, heights.0), Vec2::new(side, heights.1));
     if rig.follow || watching {
         let wpos = |p: sim::Px| cell_to_world(Vec2::new(p.x as f32, p.y as f32), actors.size);
         let phase = actors.turn.map(|t| t.phase);
@@ -696,7 +769,7 @@ fn drive_camera(
             Vec2::ZERO
         };
         if watching {
-            rig.update_watcher_follow(free, target, extent);
+            rig.update_watcher_follow(free, target, (lo, hi));
             if free == rig.follow {
                 crate::ui_view::core::with(|c| c.act(ui::UiAction::CameraFree(!rig.follow)));
             }
@@ -710,27 +783,53 @@ fn drive_camera(
     }
 
     // Keep the view on the arena: centre an axis that fits, clamp one that doesn't.
-    rig.center = rig.center.clamp(-extent, extent);
+    rig.center = rig.center.clamp(lo, hi);
     if cfg.int_scale {
         rig.center = (rig.center * ppc).round() / ppc;
     }
 }
 
 impl CameraRig {
-    fn update_watcher_follow(&mut self, was_free: bool, target: Vec2, extent: Vec2) {
+    fn update_watcher_follow(&mut self, was_free: bool, target: Vec2, range: (Vec2, Vec2)) {
         // A swipe that cannot move the picture leaves follow on. Once the
         // watcher has moved away, a player arriving there cannot take it back.
-        let unmoved = !was_free && same_view(self.center, target, extent, self.ppc);
-        if extent == Vec2::ZERO || unmoved {
+        let unmoved = !was_free && same_view(self.center, target, range, self.ppc);
+        if range.0 == range.1 || unmoved {
             self.follow = true;
         }
     }
 }
 
-fn same_view(center: Vec2, target: Vec2, extent: Vec2, ppc: f32) -> bool {
-    let shown = |p: Vec2| (p.clamp(-extent, extent) * ppc).round();
+fn same_view(center: Vec2, target: Vec2, (lo, hi): (Vec2, Vec2), ppc: f32) -> bool {
+    let shown = |p: Vec2| (p.clamp(lo, hi) * ppc).round();
     shown(center) == shown(target)
 }
+
+/// What covers the arena on this screen. The same numbers place the controls (`ui_view/view.rs`, `ui_view/replay.rs`).
+pub(crate) fn phone_room(c: &crate::ui_view::core::Core, view: Vec2) -> Room {
+    use ui::model::Screen;
+    let m = &c.shell.model;
+    if m.layout() != ui::LayoutMode::CompactTouch {
+        return Room::default();
+    }
+    let safe = c.safe_area;
+    let (top, bottom) = match m.screen() {
+        // Whoever watches has no spells, and the bar goes while a player is down and picks a landing place.
+        Screen::Match { .. } if m.watching() || m.live_sidelined() => (TURN_DISPLAY, 0.),
+        Screen::Match { .. } => (TURN_DISPLAY, SPELL_BAR + safe.bottom),
+        Screen::Replay if view.x - safe.left - safe.right < 600. => (80., 114. + safe.bottom),
+        Screen::Replay => (58., 66. + safe.bottom),
+        _ => return Room::default(),
+    };
+    Room {
+        top: top + safe.top,
+        bottom,
+    }
+}
+
+/// Lower edge of a phone's turn display and upper edge of its spell bar, from their side of the safe area.
+const TURN_DISPLAY: f32 = 42.;
+const SPELL_BAR: f32 = 66.;
 
 /// Keep both basins clear of the tools at right and the charge strip
 /// above the dock. The last 36 rows are decorative foundation stone.
@@ -896,6 +995,125 @@ mod tests {
         }
     }
 
+    /// Phones from the smallest to the largest, and what their HUD covers.
+    fn phones() -> impl Iterator<Item = (Vec2, Room)> {
+        [
+            (568., 320., 0.),
+            (640., 360., 21.),
+            (667., 375., 21.),
+            (800., 360., 0.),
+            (844., 390., 21.),
+            (915., 412., 0.),
+            (932., 430., 21.),
+        ]
+        .into_iter()
+        .map(|(w, h, below)| {
+            let room = Room {
+                top: TURN_DISPLAY,
+                bottom: SPELL_BAR + below,
+            };
+            (Vec2::new(w, h), room)
+        })
+    }
+
+    /// Height of the centre once the camera has come to rest on whoever acts.
+    fn rests_at(room: Room, gh: f32, view: f32, ppc: f32, players: &[(f32, bool)]) -> f32 {
+        let half = (gh + 2.) * 0.5;
+        let range = room.heights(half, view, ppc);
+        if half * 2. * ppc <= view {
+            room.stand(range, view, ppc, players.iter().copied())
+        } else {
+            let acts = players.iter().find(|p| p.1).map_or(0., |p| p.0);
+            acts.clamp(range.0, range.1)
+        }
+    }
+
+    /// Nobody on a desktop sees a difference.
+    #[test]
+    fn without_a_phones_hud_the_arena_is_framed_as_ever() {
+        for (gh, view, ppc) in [(288f32, 720f32, 2f32), (576., 720., 2.), (288., 600., 2.)] {
+            let half = (gh + 2.) * 0.5;
+            let extent = (half - view / (2. * ppc)).max(0.);
+            let (lo, hi) = Room::default().heights(half, view, ppc);
+            assert_eq!((lo.abs(), hi), (extent, extent));
+        }
+    }
+
+    /// A player who fell to the floor of the cave stood behind the spell bar. Now the floor lies on the bar, on every
+    /// arena and every phone, and a finger there means the cell that is drawn there.
+    #[test]
+    fn a_phone_shows_the_floor_above_the_spell_bar_and_a_tap_there_hits_it() {
+        for (view, room) in phones() {
+            for gh in [288u16, 384, 576] {
+                let size = (512, gh);
+                let feet = gh - 2;
+                let y = f32::from(gh) * 0.5 - f32::from(feet) + 8.;
+                let center = Vec2::new(0., rests_at(room, f32::from(gh), view.y, 1., &[(y, true)]));
+                let rig = rig(center, 1., view);
+                for row in [feet - 20, feet] {
+                    let cell = IVec2::new(256, i32::from(row));
+                    let d = cell_to_world(cell.as_vec2() + 0.5, size) - center;
+                    let screen = view * 0.5 + Vec2::new(d.x, -d.y);
+                    let at = format!("row {row} of {gh} on {view}: {screen}");
+                    assert!(screen.y <= view.y - room.bottom, "{at}");
+                    assert!(screen.y >= room.top, "{at}");
+                    assert_eq!(rig.screen_to_cell(screen, size), Some(cell), "{at}");
+                }
+            }
+        }
+    }
+
+    /// Lifting the arena must not push whoever stands on the highest ledge behind the turn display. Every ready-made
+    /// arena, its highest and its lowest place to stand, whoever of the two acts.
+    #[test]
+    fn nobody_on_the_highest_ledge_is_behind_a_phones_turn_display() {
+        let cat = crate::play::real_catalog();
+        let mut table = Vec::new();
+        for (name, doc) in &cat.arenas {
+            let stands = |y: &u16| {
+                (16..doc.w - 16).step_by(4).any(|x| {
+                    doc.has_clear_headroom(x, *y) && doc.has_safe_footing(x, *y, &cat.tables)
+                })
+            };
+            let Some(top) = (0..doc.h - 1).find(stands) else {
+                continue;
+            };
+            let floor = (0..doc.h - 1).rev().find(stands).unwrap();
+            let gh = f32::from(doc.h);
+            let middle = |feet: u16| gh * 0.5 - f32::from(feet) + 6.;
+            let mut hidden = 0f32;
+            for (view, room) in phones() {
+                let ppc = (view.x / (f32::from(doc.w) + 2.))
+                    .min(view.y / (gh + 2.))
+                    .round()
+                    .max(1.);
+                for up in [true, false] {
+                    let players = [(middle(top), up), (middle(floor), !up)];
+                    let centre = rests_at(room, gh, view.y, ppc, &players);
+                    let on_screen = |y: f32| view.y * 0.5 - (y - centre) * ppc;
+                    let at = format!("{name} on {view}, the upper one acts: {up}");
+                    if up {
+                        let hat = on_screen(middle(top) + HEAD);
+                        assert!(hat >= room.top - 1., "{at}: hat at {hat}");
+                    } else {
+                        let feet = on_screen(middle(floor) - FEET);
+                        assert!(feet <= view.y - room.bottom + 1., "{at}: feet at {feet}");
+                        // How far the one who waits up there is covered meanwhile.
+                        hidden = hidden.max(room.top - on_screen(middle(top) + HEAD));
+                    }
+                }
+            }
+            table.push((top, name.clone(), floor, doc.h, hidden));
+        }
+        table.sort_by_key(|row| row.0);
+        for (top, name, floor, h, hidden) in &table {
+            println!(
+                "{name}: highest {top}, lowest {floor} of {h}; waiting up there, at most {hidden:.0} px covered"
+            );
+        }
+        assert!(table.len() >= 10, "{table:?}");
+    }
+
     fn rig(center: Vec2, ppc: f32, view: Vec2) -> CameraRig {
         CameraRig {
             center,
@@ -908,6 +1126,7 @@ mod tests {
             view,
             target_size: UVec2::ZERO,
             picking: false,
+            rest: None,
         }
     }
 
@@ -915,17 +1134,13 @@ mod tests {
     fn a_watcher_can_only_leave_follow_if_the_picture_changes() {
         let actor = Vec2::new(-220., 34.);
         let swipe = Vec2::new(60., -30.);
-        assert!(same_view(swipe, actor, Vec2::ZERO, 1.));
-        let wide = Vec2::new(80., 0.);
+        let big = (Vec2::splat(-250.), Vec2::splat(250.));
+        assert!(same_view(swipe, actor, (Vec2::ZERO, Vec2::ZERO), 1.));
+        let wide = (Vec2::new(-80., 0.), Vec2::new(80., 0.));
         assert!(same_view(Vec2::new(-100., -42.), actor, wide, 2.));
         assert!(!same_view(swipe, actor, wide, 2.));
-        assert!(same_view(
-            actor + Vec2::splat(0.1),
-            actor,
-            Vec2::splat(250.),
-            2.
-        ));
-        assert!(!same_view(actor + Vec2::Y, actor, Vec2::splat(250.), 2.));
+        assert!(same_view(actor + Vec2::splat(0.1), actor, big, 2.));
+        assert!(!same_view(actor + Vec2::Y, actor, big, 2.));
     }
 
     #[test]
@@ -933,14 +1148,14 @@ mod tests {
         let extent = Vec2::new(91., 94.);
         let mut camera = rig(-extent, 1., Vec2::new(844., 390.));
         camera.follow = false;
-        camera.update_watcher_follow(false, Vec2::splat(240.), extent);
+        camera.update_watcher_follow(false, Vec2::splat(240.), (-extent, extent));
         assert!(!camera.follow);
         for target in [Vec2::splat(-240.), Vec2::splat(240.)] {
-            camera.update_watcher_follow(true, target, extent);
+            camera.update_watcher_follow(true, target, (-extent, extent));
             assert!(!camera.follow);
             assert_eq!(camera.center, -extent);
         }
-        camera.update_watcher_follow(true, Vec2::splat(240.), Vec2::ZERO);
+        camera.update_watcher_follow(true, Vec2::splat(240.), (Vec2::ZERO, Vec2::ZERO));
         assert!(camera.follow);
     }
 
