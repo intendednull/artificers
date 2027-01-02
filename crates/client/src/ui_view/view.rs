@@ -4480,9 +4480,7 @@ fn spawn_hud_actions_compact(
                 Finish::Cooling
             })
             .with_color(Color::WHITE.with_alpha(alpha));
-        let border = if armed {
-            t.ink_border
-        } else if n.enabled {
+        let border = if n.enabled {
             t.ink_border
         } else {
             t.ink_border.with_alpha(0.35)

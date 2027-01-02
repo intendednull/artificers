@@ -3662,7 +3662,7 @@ mod tests {
         assert!(
             m.view()
                 .nodes
-                .contains_key(&QaId::parse(&n.target.unwrap()).unwrap())
+                .contains_key(&crate::QaId::parse(&n.target.unwrap()).unwrap())
         );
         assert_eq!(m.view().nodes[&budget].value.as_deref(), Some("64 / 100"));
         // Looking around spends nothing, and only the first spell has an offer.

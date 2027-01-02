@@ -414,6 +414,23 @@ pub(super) struct Shown {
     stood: Option<((Vec2, f32), Vec2)>,
 }
 
+type Frames<'w, 's> = Query<
+    'w,
+    's,
+    (&'static ComputedNode, &'static UiGlobalTransform),
+    With<crate::ui_view::roster::Frame>,
+>;
+type Regions<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Region,
+        &'static ComputedNode,
+        &'static UiGlobalTransform,
+        &'static InheritedVisibility,
+    ),
+>;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     mut commands: Commands,
@@ -428,16 +445,8 @@ pub(super) fn show(
     paint: Option<Res<crate::paint::PaintState>>,
     fonts: Res<crate::fonts::Fonts>,
     mut all: ResMut<Assets<Image>>,
-    (window, frames, regions): (
-        Query<&Window, With<bevy::window::PrimaryWindow>>,
-        Query<(&ComputedNode, &UiGlobalTransform), With<crate::ui_view::roster::Frame>>,
-        Query<(
-            &Region,
-            &ComputedNode,
-            &UiGlobalTransform,
-            &InheritedVisibility,
-        )>,
-    ),
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    (frames, regions): (Frames, Regions),
     (mut sprites, mut colors): (Query<&mut Sprite>, Query<&mut TextColor>),
     // Reads `crate::play`'s thread-local match.
     _main: bevy::ecs::system::NonSendMarker,
