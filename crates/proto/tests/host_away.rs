@@ -560,6 +560,7 @@ fn a_full_room_has_no_place_for_a_late_host_and_passers_by_do_not_cost_theirs() 
     l.back(0);
     assert_eq!(l.pages[0].error, Some(ErrorCode::RoomFull));
     assert_eq!(l.hosts(), ["Ben"]);
+    l.wait(2 * SECOND, &[]);
     l.op(1, LobbyOp::Kick(SeatId(5)));
     l.back(0);
     assert_eq!(l.pages[0].error, None);

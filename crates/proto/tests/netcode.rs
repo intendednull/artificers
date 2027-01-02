@@ -1069,22 +1069,23 @@ fn hot_seat_bots_kick_and_admin_migration() {
     net.lobby_op(0, LobbyOp::Kick(SeatId(six_seat as u8)));
     assert!(!net.clients[full].connected);
     assert_eq!(net.room.lobby().seats.len(), 4);
-    // The admin leaves: the lowest owned human seat becomes admin and inherits the bot.
-    let outs = net.room.closed(net.now, a);
-    net.route(outs);
-    net.settle();
+    // The admin is away: role and bot wait for two minutes. Then the lowest owned human seat becomes
+    // admin and inherits the bot, and Ada's seat is free.
+    away(&mut net, 0, 119_999);
     let l = net.room.lobby();
-    assert_eq!(l.seats[0].owner, None);
-    assert_eq!(l.admin, SeatId(1));
-    assert_eq!(l.seats[2].owner, Some(b));
-    // Ada comes back with her token and gets her seat (not the admin role) back.
-    let token = net.clients[0].token.clone();
-    net.clients[0].connected = true;
-    net.clients[0].conn = ConnId(900);
-    net.send(0, hello("Ada", Role::Player, token, None));
-    net.settle();
-    assert_eq!(net.room.lobby().seats[0].owner, Some(ConnId(900)));
-    assert_eq!(net.room.lobby().admin, SeatId(1));
+    assert_eq!((l.seats[0].owner, l.admin), (None, SeatId(0)));
+    assert_eq!(l.seats[2].owner, None);
+    hold(&mut net, 1);
+    let l = net.room.lobby();
+    assert_eq!((l.seats.len(), l.admin), (3, SeatId(0)));
+    assert_eq!(l.seats[0].owner, Some(b));
+    assert_eq!(l.seats[1].owner, Some(b));
+    // Ada comes back with her token and gets a seat, the admin role and the bot back.
+    return_with_token(&mut net, 0);
+    let l = net.room.lobby();
+    let ada = Some(net.clients[0].conn);
+    assert_eq!((l.admin, l.seats[3].owner), (SeatId(3), ada));
+    assert_eq!(l.seats[1].owner, ada);
 }
 
 #[test]
@@ -1525,28 +1526,24 @@ fn claim_tokens_follow_the_admin() {
     net.join("Cy", Role::Player);
     net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::LlmHarness));
     let (_, claim) = net.clients[0].claims[0].clone();
-    // Ada closes her tab: Bo becomes admin and is told the token.
-    let outs = net.room.closed(net.now, net.clients[0].conn);
-    net.route(outs);
-    net.settle();
-    assert_eq!(net.room.lobby().admin, SeatId(1));
-    assert_eq!(net.clients[1].claims, vec![(SeatId(3), claim.clone())]);
-    assert!(net.clients[2].claims.is_empty());
-    // Bo kicks Ada's empty seat: the slot is now seat 2 and Bo hears it again.
-    net.lobby_op(1, LobbyOp::Kick(SeatId(0)));
+    // Ada closes her tab. Nobody is told while she may come back, then Bo becomes admin. Her seat
+    // is free by then, and the slot is seat 2.
+    away(&mut net, 0, 119_999);
+    assert!(net.clients[1].claims.is_empty());
+    hold(&mut net, 1);
     assert_eq!(net.room.lobby().admin, SeatId(0));
     assert_eq!(
         net.clients[1].claims.last(),
         Some(&(SeatId(2), claim.clone()))
     );
-    // Bo's socket drops: Cy (the lowest owned human seat) becomes admin and hears the token;
-    // Bo comes back with his seat but not the admin role, so he is not told again.
+    assert!(net.clients[2].claims.is_empty());
+    // Ada returns, is admin again and hears it. Nobody else does.
     let n = net.clients[1].claims.len();
-    net.reconnect(1, true);
-    net.settle();
-    assert_eq!(net.room.lobby().admin, SeatId(1));
-    assert_eq!(net.clients[2].claims, vec![(SeatId(2), claim)]);
+    return_with_token(&mut net, 0);
+    assert_eq!(net.room.lobby().admin, SeatId(3));
+    assert_eq!(net.clients[0].claims.last(), Some(&(SeatId(2), claim)));
     assert_eq!(net.clients[1].claims.len(), n);
+    assert!(net.clients[2].claims.is_empty());
 }
 
 /// Tech §4.3 (Fable's ruling): `LobbyState.llm_think_s`, set by the admin in the lobby with

@@ -143,6 +143,9 @@ fn room_share_only_human_seats_reconnect_after_leaving() {
                 code: ErrorCode::BadToken
             }
         )));
-        assert!(r.lobby().seats.iter().all(|s| s.kind == SeatKind::Human));
+        // The bot waits for whoever is host now, and they are away.
+        let l = r.lobby();
+        assert_eq!(l.seats[usize::from(l.admin.0)].kind, SeatKind::Human);
+        assert!(l.seats.iter().all(|s| s.owner.is_none()));
     }
 }

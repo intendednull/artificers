@@ -757,6 +757,9 @@ impl RoomCore {
                             return refuse(out, ErrorCode::RoomFull);
                         }
                         conn.token = Some(SeatToken(fresh));
+                    } else if self.parked.iter().any(|s| s.token.as_ref() == Some(&tok)) {
+                        // Away from the lobby so long that it began without them.
+                        return refuse(out, ErrorCode::InProgress);
                     } else {
                         return refuse(out, ErrorCode::BadToken);
                     }

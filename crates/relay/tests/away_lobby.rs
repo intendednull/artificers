@@ -61,7 +61,10 @@ async fn join(addr: SocketAddr, ip: &str, room: &str, token: Option<SeatToken>) 
     };
     loop {
         match p.hear().await {
-            TransportEvent::Open => p.say(&hello),
+            // A server that lets nobody in may have closed already.
+            TransportEvent::Open => {
+                let _ = p.0.send(&encode(&hello));
+            }
             TransportEvent::Message(bytes) => {
                 return match decode_server(&bytes).unwrap() {
                     ServerMsg::Welcome { token, .. } => {

@@ -2127,7 +2127,8 @@ mod tests {
             assert_eq!(a.state(), &SessionState::Ended);
             let left = b.lobby().unwrap().seats.len();
             assert_eq!(left, if for_good { 1 } else { 3 });
-            assert!(b.is_admin());
+            // The role waits for a host who may come back.
+            assert_eq!(b.is_admin(), for_good);
         }
     }
 
