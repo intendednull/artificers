@@ -7,6 +7,15 @@ let wanted = '', letGo = null;
 let answer = 0;
 /** Frames for which the browser has not answered at all. It counts no more once it has. */
 let silent = 0;
+/** Another tab took, changed or forgot the stored seat. */
+let changed = false;
+globalThis.addEventListener?.('storage', (e) => { changed ||= !e.key || e.key === 'artificers.seat.v1'; });
+
+export function seat_changed() {
+  const was = changed;
+  changed = false;
+  return was;
+}
 
 // The names of locks can be listed, so the token stays out of them.
 function nameOf(token) {

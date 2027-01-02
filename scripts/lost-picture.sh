@@ -53,6 +53,8 @@ walk watching live-phone "${watch[@]}" --live "${phone[@]}"
 walk watching gave-up --watching --lost-picture gave-up
 walk watching gave-up-live-phone --watching --live --lost-picture gave-up "${phone[@]}"
 walk tabs turns --watching --lost-picture one-tab
+walk tabs back --watching --lost-picture way-back
+walk tabs back-phone --watching --lost-picture way-back "${phone[@]}"
 walk tabs races --watching --lost-picture tab-races
 walk tabs live-phone --watching --live --lost-picture one-tab "${phone[@]}"
 ((ran)) || { echo "Unknown case: $want"; exit 2; }

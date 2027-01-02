@@ -298,6 +298,14 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "return after a split Live Trial needs a relay (LIVE_RELOAD_SPLIT=1 in live-reload-e2e)",
     ),
     (
+        "panel.seat.open",
+        "the stub stores no seat; the_lab_offers_the_way_back_to_a_stored_seat runs in client tests, and lost-picture.sh tabs presses it",
+    ),
+    (
+        "btn.seat.return",
+        "the stub stores no seat; the_lab_offers_the_way_back_to_a_stored_seat runs in client tests, and lost-picture.sh tabs presses it",
+    ),
+    (
         "btn.page.reload",
         "only on an outdated page in a browser; an_outdated_page_offers_a_reload_and_nothing_that_cannot_work clicks it",
     ),

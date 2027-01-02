@@ -161,6 +161,8 @@ pub struct Core {
     /// The browser has not said yet whether another tab plays in the stored seat.
     #[cfg(target_arch = "wasm32")]
     pub(crate) visit_waits: bool,
+    /// The page stands in the Lab without a seat, and looks after the stored one.
+    idle: bool,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -276,6 +278,7 @@ impl Core {
             visit_after_rejoin: false,
             #[cfg(target_arch = "wasm32")]
             visit_waits: false,
+            idle: false,
             shell,
             mode,
             coverage,
@@ -588,6 +591,7 @@ impl Core {
         if self.effects_seen > self.shell.effects.len() {
             self.effects_seen = 0;
         }
+        let back = self.shell.effects[self.effects_seen..].contains(&ui::UiEffect::ReturnToSeat);
         {
             let HeadlessShell {
                 model,
@@ -685,6 +689,9 @@ impl Core {
             }
         }
         self.effects_seen = self.shell.effects.len();
+        if back {
+            self.return_to_seat();
+        }
     }
 
     /// Applies queued asynchronous browser clipboard replies (`writeText` failures, Paste button
@@ -731,6 +738,45 @@ impl Core {
     pub fn rejoin_stored(&mut self, room: &str, token: proto::SeatToken) {
         for a in self.shell.rooms.rejoin_stored(room, token) {
             self.act(a);
+        }
+    }
+
+    /// The Lab says that there is a seat, as long as this page is not about to take it or any other. The storage is
+    /// read only when the page comes to stand there, and when another tab changed the seat.
+    fn look_for_seat(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.visit_waits {
+            return;
+        }
+        if self.mode != Mode::Real {
+            return;
+        }
+        let m = &self.shell.model;
+        let free = m.screen() == ui::model::Screen::Title
+            && m.room().is_none()
+            && m.pending().is_none()
+            && !m.waiting_for_name();
+        let returning = self.shell.rooms.rejoining_seat();
+        let idle = free && !returning;
+        let came = idle && !self.idle;
+        self.idle = idle;
+        if !idle {
+            let asked = free && self.shell.rooms.asked_back;
+            self.shell.model.set_seat_open(asked.then_some(false));
+        } else if crate::seat_storage::changed() || came {
+            #[cfg(target_arch = "wasm32")]
+            let watching = crate::party::was_watching();
+            #[cfg(not(target_arch = "wasm32"))]
+            let watching = false;
+            let seat = crate::seat_storage::seat_to_take(watching);
+            self.shell.model.set_seat_open(seat.map(|_| true));
+        }
+    }
+
+    fn return_to_seat(&mut self) {
+        if let Some((room, token)) = crate::seat_storage::load().filter(|_| self.idle) {
+            self.shell.rooms.asked_back = true;
+            self.rejoin_stored(&room, token);
         }
     }
 
@@ -795,6 +841,7 @@ impl Core {
                 .begin_visit(self.named_profile(), self.party_invite.is_some());
         }
         self.flush_effects();
+        self.look_for_seat();
         self.observe();
     }
 

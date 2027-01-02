@@ -234,6 +234,91 @@ fn an_outdated_page_says_so_beside_everything_in_the_lab() {
     }
 }
 
+/// Alone, and beside a party whose match can be watched.
+#[test]
+fn a_game_in_another_tab_is_offered_beside_everything_in_the_lab() {
+    use ui::shell::Storage;
+    for (size, side, layout) in [
+        (Vec2::new(568., 320.), 0., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+    ] {
+        for party in [false, true] {
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                ..default()
+            };
+            let mut c = core::Core::with_mode(Mode::Stub);
+            c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            c.safe_area = safe;
+            if party {
+                let member = |id, presence| proto::PartyMember {
+                    id: proto::MemberId(id),
+                    name: format!("Friend {id}"),
+                    online: true,
+                    presence,
+                };
+                (c.shell.model).update(UiAction::Party(ui::PartyUiEvent::Welcome {
+                    member_id: proto::MemberId(1),
+                    state: Box::new(proto::PartyState {
+                        code: proto::PartyCode("23456789ABCDE".into()),
+                        leader: proto::MemberId(2),
+                        members: vec![
+                            member(1, proto::Presence::InLab),
+                            member(2, proto::Presence::InMatch),
+                        ],
+                        open: true,
+                        members_can_launch: true,
+                        lab: None,
+                        practice: None,
+                        game: Some(proto::RoomCode("ABC234".into())),
+                        watchable: true,
+                        live_watch: None,
+                    }),
+                }));
+            }
+            c.shell.model.set_seat_open(Some(true));
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            let at = format!("{size} party {party}");
+            let bounds = core::with(|c| c.bounds.clone());
+            let line = bounds[&ids::PANEL_SEAT_OPEN.id()];
+            let mut inside = vec![ids::BTN_SEAT_RETURN.id()];
+            inside.extend(party.then(|| ids::BTN_PARTY_WATCH.id()));
+            let high = if layout == LayoutMode::Desktop {
+                24
+            } else {
+                44
+            };
+            for id in &inside {
+                let b = bounds[id];
+                assert!(b.w >= 44 && b.h >= high, "{at} {id:?} {b:?}");
+                assert!(line.x <= b.x && b.x + b.w <= line.x + line.w, "{at} {b:?}");
+                assert!(line.y <= b.y && b.y + b.h <= line.y + line.h, "{at} {b:?}");
+            }
+            // One row, whatever stands in it.
+            assert!(line.h <= 66, "{at} {line:?}");
+            assert!(line.x >= side as i32, "{at} {line:?}");
+            for (id, b) in &bounds {
+                let s = id.as_str();
+                let other = ["station.", "btn.", "badge."]
+                    .iter()
+                    .any(|p| s.starts_with(p));
+                if other && !inside.contains(id) && b.w > 0 {
+                    assert!(!overlap(line, *b), "{at}: {line:?} over {s} {b:?}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     let mut core = core::Core::with_mode(Mode::Real);

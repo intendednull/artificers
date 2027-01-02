@@ -395,6 +395,10 @@ pub enum UiAction {
     /// Room session halted after repeated rapid post-welcome drops (duplicate tab with the same
     /// seat token): return to the title screen with `"Room is open in another tab"`.
     RoomReplacedInAnotherTab,
+    /// The player asked for their seat back. `over`: its room has gone, else it did not answer.
+    ReturnFailed {
+        over: bool,
+    },
     /// Room creation failed (relay unreachable, timeout, 5xx): `err.create.server_failed`.
     CreateFailed,
     /// Serverless P2P signalling results (UA §3.4 C).
@@ -749,6 +753,8 @@ pub enum UiEffect {
     OpenFeedback,
     /// Load the page again, for the version the server speaks.
     ReloadPage,
+    /// Play on in the stored seat, also if another tab plays in it.
+    ReturnToSeat,
 }
 
 /// Where a created room lives (UA §3.4).

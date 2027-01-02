@@ -1185,6 +1185,8 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             || s.starts_with("toast.")
             || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
             || *id == ui::ids::BTN_PAGE_RELOAD.id()
+            || *id == ui::ids::PANEL_SEAT_OPEN.id()
+            || *id == ui::ids::BTN_SEAT_RETURN.id()
             // Drawn in the explanation itself (`tooltip.rs`).
             || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
             || layout::QA_ONLY.contains(&s)

@@ -329,6 +329,8 @@ pub struct UiModel {
     rooms_refused: bool,
     /// The host can load the page again (`UiEffect::ReloadPage`).
     pub can_reload: bool,
+    /// The browser stores a seat that this page is not in. `false`: the page is on its way back.
+    seat_open: Option<bool>,
     /// `Create Room` offers a room without a server. The messages that recommend one ask here too, so none of them
     /// points to a button that isn't there.
     pub(crate) offers_p2p_host: bool,
@@ -427,6 +429,7 @@ fn may_change_button_meaning(action: &UiAction) -> bool {
         | UiAction::TrialUnconfirmed(_)
         | UiAction::LateReturn
         | UiAction::RoomReplacedInAnotherTab
+        | UiAction::ReturnFailed { .. }
         | UiAction::CreateFailed
         | UiAction::Outdated
         | UiAction::ClaimTokens(_)
@@ -501,6 +504,7 @@ impl UiModel {
             outdated: false,
             rooms_refused: false,
             can_reload: cfg!(target_arch = "wasm32"),
+            seat_open: None,
             offers_p2p_host: P2P_HOST_OFFERED,
             storm_offered: proto::ALCHEMICAL_STORM_OFFERED,
             pending: None,
@@ -925,6 +929,15 @@ impl UiModel {
                 self.toast(ids::TOAST_LOBBY_HOST_LEFT, "Room is open in another tab");
                 out
             }
+            UiAction::ReturnFailed { over } => {
+                let why = if over {
+                    "That game is over"
+                } else {
+                    "Couldn't get back in. Try again."
+                };
+                self.toast(ids::TOAST_LOBBY_HOST_LEFT, why);
+                Vec::new()
+            }
             UiAction::CreateFailed => self.create_failed(),
             UiAction::Outdated => self.outdated(),
             UiAction::Transport(t) => {
@@ -1280,6 +1293,31 @@ impl UiModel {
         );
     }
 
+    pub fn set_seat_open(&mut self, open: Option<bool>) {
+        if self.seat_open != open {
+            self.seat_open = open;
+            self.bump_view();
+        }
+    }
+
+    /// The way back from the Lab, whether another tab plays or nobody. A party's countdown and an outdated page
+    /// come first. Its running match can still be watched.
+    fn view_seat_open(&self, v: &mut View) -> bool {
+        let Some(ready) = self.seat_open.filter(|_| {
+            self.screen == Screen::Title && !self.outdated && !self.party_counts_down()
+        }) else {
+            return false;
+        };
+        let line = UiNode::new(Role::Panel, "You have a game open");
+        v.put(ids::PANEL_SEAT_OPEN, line);
+        let button = UiNode::new(Role::Button, "Play here").on(ready);
+        v.put(ids::BTN_SEAT_RETURN, button);
+        if self.can_watch() {
+            v.put(ids::BTN_PARTY_WATCH, UiNode::new(Role::Button, "Watch"));
+        }
+        true
+    }
+
     /// Another try is no use before that. The desktop game has no page to load, so it can try again: the
     /// server may have been the older one, for a moment.
     fn must_reload(&self) -> bool {
@@ -1430,6 +1468,9 @@ impl UiModel {
         }
         if *id == ids::BTN_PAGE_RELOAD.id() {
             return vec![UiEffect::ReloadPage];
+        }
+        if *id == ids::BTN_SEAT_RETURN.id() {
+            return vec![UiEffect::ReturnToSeat];
         }
         if *id == ids::BTN_GLOBAL_MUTE.id() {
             self.settings.muted = !self.settings.muted;
@@ -2375,7 +2416,9 @@ impl UiModel {
                     Screen::Replay => self.view_replay(&mut v),
                 }
                 self.view_party_banner(&mut v);
-                self.view_party_follow(&mut v);
+                if !self.view_seat_open(&mut v) {
+                    self.view_party_follow(&mut v);
+                }
             }
             Some(m) => {
                 let label = match m {

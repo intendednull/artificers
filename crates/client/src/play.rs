@@ -3824,6 +3824,8 @@ pub struct ClientRooms {
     /// Keep `localStorage` seat token across the `LeaveRoom` effect triggered after another tab
     /// displaced this one, so the surviving tab does not lose its stored token.
     preserve_storage: bool,
+    /// The player pressed the button for this return to the seat, and hears if it fails.
+    pub(crate) asked_back: bool,
     /// The server refused this page for its version. Whatever it tries until the reload, on its own or with
     /// the party, is refused too and must not cost the stored seat.
     outdated: bool,
@@ -3917,6 +3919,7 @@ impl ClientRooms {
             lobby: None,
             rematch: None,
             preserve_storage: false,
+            asked_back: false,
             outdated: false,
             name: String::new(),
             custom_levels: Vec::new(),
@@ -4097,7 +4100,6 @@ impl ClientRooms {
         self.clear_received_levels();
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn rejoining_seat(&self) -> bool {
         self.online
             .as_ref()
@@ -4368,12 +4370,14 @@ impl ClientRooms {
                     return vec![UiAction::Outdated];
                 }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
-                    if should_clear_seat_on_rejoin_failure(&f) {
+                    let over = should_clear_seat_on_rejoin_failure(&f);
+                    if over {
                         self.close_room();
                     } else {
                         self.close_room_keeping_storage();
                     }
-                    return Vec::new();
+                    let asked = self.asked_back;
+                    return Vec::from_iter(asked.then_some(UiAction::ReturnFailed { over }));
                 }
                 (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {
                     if r.kind == OnlineKind::P2pGuest {

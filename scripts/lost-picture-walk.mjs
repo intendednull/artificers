@@ -10,6 +10,7 @@
 //   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
 //   ui-walk.mjs --watching --lost-picture one-tab [--live] ...    other tabs of the browser load while one plays: nobody takes its seat
+//   ui-walk.mjs --watching --lost-picture way-back ...             a tab in the Lab takes the seat, returns to it, and reads that the game is over
 //   ui-walk.mjs --watching --lost-picture tab-races                 the same, each page stopped where the order of events matters
 //   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
 //
@@ -19,7 +20,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { acceptWelcome } from './welcome-e2e.mjs';
 import { join } from 'node:path';
 
-export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up', 'one-tab', 'tab-races'];
+export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up', 'one-tab', 'way-back', 'tab-races'];
 const COOLDOWN_MS = 120_000;
 const RESTORE_WINDOW_MS = 10_000;
 const RESTORE_AFTER_MS = 1_500;
@@ -461,7 +462,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
 }
 
 /** Two tabs of one browser in a party: one plays a friend, the other watches it and loses its picture. */
-export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log, gaveUp, oneTab, races, pageUrl }) {
+export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log, gaveUp, oneTab, back, races, pageUrl }) {
   const pic = pictures({ send, log, until: (what, check, ms) => until(what, check, ms) });
   const lobby = (s) => s.active_screen === 'screen.lobby_room';
   const players = [host, player];
@@ -490,7 +491,7 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   const owns = (p) => p.eval("localStorage.getItem('artificers.seat.v1') !== null");
   await until('the seat in the shared storage', () => owns(tab));
   if (race) return race.run(early);
-  if (oneTab) return otherTabs({ player, host, tab, send, until, log, phase, shot, live, pageUrl, pic });
+  if (oneTab || back) return otherTabs({ player, host, tab, send, until, hit, log, phase, shot, live, pageUrl, pic, back });
   phase('watch the other tab');
   await hit(tab, 'btn.party.watch');
   const watching = () => until('the tab watching', async () => {
@@ -614,8 +615,8 @@ const TIMES = `(() => {
 })()`;
 
 /** One tab plays. Others of the same browser load in every way there is, and the seat stays where it is. */
-async function otherTabs({ player, host, tab, send, until, log, phase, shot, live, pageUrl, pic }) {
-  const report = { part: 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
+async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot, live, pageUrl, pic, back }) {
+  const report = { part: back ? 'way-back' : 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
   const seat = (await player.game()).your_seats;
   const reconnects = (await player.game()).reconnects;
   await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
@@ -676,6 +677,83 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
     const [now, lock] = await p.eval('[Math.round(performance.now()), window.__lockTimes ?? null]');
     report[why] = now;
     log(`${why}: in step ${now} ms after the load began, lock asked and answered at ${JSON.stringify(lock)} ms`);
+  }
+
+  if (back) return wayBack();
+  /** The Lab's line about the seat, with its one button, as a player and as the keyboard find it. */
+  async function wayBack() {
+    const LINE = 'panel.seat.open', BUTTON = 'btn.seat.return';
+    const line = async (p) => { const s = await p.snap(); return s.active_screen === 'screen.title' && !!s.nodes[LINE]?.bounds?.w && !!s.nodes[BUTTON]?.bounds?.w; };
+    const shows = (p, why) => until(`${p.name}: the line, ${why}`, () => line(p), 15_000);
+    const gone = (p, why) => until(`${p.name}: no line, ${why}`, async () => !(await p.snap()).nodes[LINE], 15_000);
+    const close = async (p) => send('Target.closeTarget', { targetId: p.targetId ?? (await send('Target.getTargetInfo', {}, p.sid)).targetInfo.targetId }, '');
+    const size = (p, width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: p.touch }, p.sid);
+    async function picture(p, tag) {
+      const own = [p.width, p.height];
+      for (const [w, h] of p.touch ? [[568, 320], [667, 375], [844, 390]] : [[960, 540], [1280, 720]]) {
+        await size(p, w, h);
+        await sleep(1_000);
+        await raw(p, `${tag}-${w}x${h}`);
+      }
+      await size(p, ...own);
+      await sleep(1_000);
+    }
+    phase('the tab that plays is replaced on purpose');
+    await send('Page.bringToFront', {}, player.sid);
+    assert(!(await player.snap()).nodes[LINE], 'the tab that plays has no such line');
+    const next = await open('next');
+    await leftAlone(next, null, 'a second tab');
+    await shows(next, 'beside the tab that plays');
+    await picture(next, 'way-back');
+    await shows(tab, 'in the party');
+    assert((await tab.snap()).nodes['btn.party.watch']?.bounds?.w, 'the party can still watch');
+    await send('Page.bringToFront', {}, tab.sid);
+    await sleep(500);
+    await shot(tab, 'way-back-party');
+    await send('Page.bringToFront', {}, next.sid);
+    await hit(next, BUTTON);
+    await seated(next, 'played here');
+    await until('the word in the tab that was replaced', async () => Object.values((await player.snap()).nodes).some((n) => n.label === 'Room is open in another tab'), 15_000);
+    await shows(player, 'in the tab that was replaced');
+    // Neither takes it back by itself, and the new one holds the lock.
+    await sleep(5_000);
+    await shows(player, 'still');
+    assert((await next.game()).running);
+    await seated(next, 'reloaded', (await reload(next)).old);
+
+    phase('the tab that plays is closed');
+    await close(next);
+    await sleep(1_000);
+    await shows(player, 'with nobody in the seat');
+    await send('Page.bringToFront', {}, player.sid);
+    if (player.touch) await hit(player, BUTTON);
+    else {
+      const key = async (key, code) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code }, player.sid); await sleep(150); };
+      for (let k = 0; (await player.eval('window.__artificers_ui.view().focus')) !== BUTTON; k++) {
+        assert(k < 20, 'Tab does not reach the button');
+        await key('Tab', 9);
+      }
+      await key('Enter', 13);
+    }
+    await seated(player, 'returned');
+
+    phase('the match ends');
+    await shows(tab, 'before the end');
+    await player.eval("window.__artificers_ui.act({ Key: 'Escape' })");
+    await hit(player, 'btn.pause.forfeit');
+    await hit(player, 'btn.forfeit.confirm');
+    await gone(tab, 'after the end');
+
+    phase('the room has gone');
+    await player.eval(`localStorage.setItem('artificers.seat.v1', JSON.stringify({ room: 'ZZZZ22', token: '${'12'.repeat(16)}', origin: location.origin }))`);
+    await send('Page.bringToFront', {}, tab.sid);
+    await shows(tab, 'for a room that has gone');
+    await hit(tab, BUTTON);
+    await until('the word about the end', async () => Object.values((await tab.snap()).nodes).some((n) => n.label === 'That game is over'), 30_000);
+    await shot(tab, 'way-back-over');
+    await gone(tab, 'after the word');
+    assert.equal(await tab.eval("localStorage.getItem('artificers.seat.v1')"), null);
+    console.log(`lost-picture: PASS ${JSON.stringify(report)}`);
   }
 
   phase('an idle tab in its own window is reloaded');

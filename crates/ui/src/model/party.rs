@@ -635,6 +635,10 @@ impl UiModel {
         .then(|| (&*f.leader_name, f.remaining_ms.div_ceil(1000).clamp(1, 3)))
     }
 
+    pub(super) fn party_counts_down(&self) -> bool {
+        self.party_countdown().is_some()
+    }
+
     pub fn watching_room(&self) -> Option<&str> {
         if self.watching() && self.in_running_match() {
             self.room.as_ref().map(|r| r.lobby.room.0.as_str())
@@ -699,7 +703,7 @@ impl UiModel {
             .map_or("A friend", |m| m.name.as_str());
         format!("{} · You join the next one", Status::Match.sentence(name))
     }
-    fn can_watch(&self) -> bool {
+    pub(super) fn can_watch(&self) -> bool {
         !self.rooms_refused
             && !self.too_late_to_watch() && self.party.conn == PartyConnStatus::Connected
             && self.party.state.as_ref().is_some_and(|p| p.watchable)

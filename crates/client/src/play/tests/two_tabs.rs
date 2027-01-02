@@ -714,6 +714,93 @@ fn a_late_turn_hash_loses_nothing_of_the_next_turn() {
     }
 }
 
+/// A tab that stayed in the Lab beside the one that plays, or after it was closed.
+#[test]
+fn the_lab_offers_the_way_back_to_a_stored_seat() {
+    use crate::seat_storage::{CHANGED, save};
+    use ui::ids::{BTN_SEAT_RETURN, PANEL_SEAT_OPEN, TOAST_LOBBY_HOST_LEFT};
+    let shown = |t: &Table| {
+        let snap = t.theo.shell.snapshot();
+        let line = snap.nodes.contains_key(&PANEL_SEAT_OPEN.id());
+        let button = snap.nodes.get(&BTN_SEAT_RETURN.id()).map(|n| n.enabled);
+        assert_eq!(line, button.is_some());
+        button
+    };
+    let said = |t: &Table| {
+        let snap = t.theo.shell.snapshot();
+        let toast = snap.nodes.get(&TOAST_LOBBY_HOST_LEFT.id());
+        toast.map(|n| n.label.clone())
+    };
+    let press = |t: &mut Table| t.theo.act(UiAction::Click(BTN_SEAT_RETURN.id()));
+    let mut t = Table::new(DUEL_OF_THREE);
+    t.run(5);
+    assert_eq!(shown(&t), None, "this page plays");
+    let (room, token) = load().unwrap();
+    // The playing tab keeps its connection to the room.
+    let first = NET.with(|n| n.borrow_mut().take());
+    t.theo = Core::with_mode(Mode::Real);
+    t.run(2);
+    assert_eq!(shown(&t), Some(true));
+
+    // The other tab's match ends, and then it sits down in a new room.
+    crate::seat_storage::clear();
+    t.run(2);
+    assert_eq!(
+        shown(&t),
+        Some(true),
+        "the storage is not read on every frame"
+    );
+    CHANGED.set(true);
+    t.run(1);
+    assert_eq!(shown(&t), None);
+    save(&room, &token);
+    CHANGED.set(true);
+    t.run(1);
+    assert_eq!(shown(&t), Some(true));
+
+    // Not under the question for a name.
+    t.theo.shell.model.begin_visit(false, false);
+    t.run(1);
+    assert_eq!(shown(&t), None);
+    t.theo = Core::with_mode(Mode::Real);
+    t.run(2);
+
+    // The server does not answer, and then the room has gone.
+    for (why, says, after) in [
+        (
+            Failure::GaveUp,
+            "Couldn't get back in. Try again.",
+            Some(true),
+        ),
+        (
+            Failure::Refused(ErrorCode::RoomNotFound),
+            "That game is over",
+            None,
+        ),
+    ] {
+        press(&mut t);
+        t.theo.tick(0);
+        assert_eq!(shown(&t), Some(false), "pressed once");
+        with_net(|n| n.events.push(SessionEvent::Failed(why)));
+        t.theo.tick(16);
+        t.theo.tick(16);
+        assert_eq!((said(&t).as_deref(), shown(&t)), (Some(says), after));
+    }
+    assert!(
+        load().is_none(),
+        "a seat in a room that has gone is forgotten"
+    );
+
+    save(&room, &token);
+    CHANGED.set(true);
+    t.run(1);
+    press(&mut t);
+    t.run(60);
+    assert_eq!(shown(&t), None);
+    t.theo_sits_in_his_seat("played here");
+    drop(first);
+}
+
 /// How often a bot casts in the turn in which its page changes, against the same turn without.
 fn compare(seeds: std::ops::Range<u64>, pieces: u32) {
     for moment in MOMENTS {

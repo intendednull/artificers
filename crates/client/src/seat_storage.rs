@@ -81,6 +81,9 @@ mod web {
         #[wasm_bindgen(js_name = seat_lock_release)]
         pub fn let_go();
         fn seat_lock_ask(token: &str) -> u8;
+        /// Whether another tab did something about the stored seat since this was last asked.
+        #[wasm_bindgen(js_name = seat_changed)]
+        pub fn changed() -> bool;
     }
 
     /// Whether this page may play in the seat of `token`, or another tab does. `None` while the browser has not
@@ -145,7 +148,7 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{clear, gave_up, let_go, load, mark_gave_up, may_take, save};
+pub use web::{changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save};
 
 /// The stored seat that a starting page takes. None if this tab watched a match without a seat before its reload:
 /// then the stored one is another tab's, which would be thrown out.
@@ -173,6 +176,11 @@ pub fn load() -> Option<(String, SeatToken)> {
 pub fn clear() {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub fn changed() -> bool {
+    false
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub fn mark_gave_up(_token: &SeatToken) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -183,12 +191,13 @@ pub fn gave_up(_token: &SeatToken) -> bool {
 /// What a browser would remember, for the tests.
 #[cfg(all(not(target_arch = "wasm32"), test))]
 mod memory {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use proto::SeatToken;
 
     thread_local! {
         static SEAT: RefCell<Option<(String, SeatToken)>> = const { RefCell::new(None) };
+        pub static CHANGED: Cell<bool> = const { Cell::new(false) };
         static GAVE_UP: RefCell<Option<SeatToken>> = const { RefCell::new(None) };
     }
 
@@ -205,6 +214,10 @@ mod memory {
         GAVE_UP.set(None);
     }
 
+    pub fn changed() -> bool {
+        CHANGED.take()
+    }
+
     pub fn mark_gave_up(token: &SeatToken) {
         GAVE_UP.set(Some(token.clone()));
     }
@@ -215,7 +228,7 @@ mod memory {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
-pub use memory::{clear, gave_up, load, mark_gave_up, save};
+pub use memory::{CHANGED, changed, clear, gave_up, load, mark_gave_up, save};
 
 #[cfg(test)]
 mod tests {

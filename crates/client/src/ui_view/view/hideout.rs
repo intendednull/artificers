@@ -368,7 +368,9 @@ pub(super) fn outdated_line(snap: &UiSnapshot) -> bool {
 
 /// The top left corner of the Lab, beside `party` pixels for the party's code, belongs to a banner.
 fn has_banner(snap: &UiSnapshot) -> bool {
-    outdated_line(snap) || snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id())
+    outdated_line(snap)
+        || snap.nodes.contains_key(&PANEL_SEAT_OPEN.id())
+        || snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id())
 }
 
 fn banner(
@@ -389,6 +391,10 @@ fn banner(
         .filter(|(place, id, _)| {
             if outdated_line(snap) {
                 **id == TOAST_LOBBY_OUTDATED.id() || **id == BTN_PAGE_RELOAD.id()
+            } else if snap.nodes.contains_key(&PANEL_SEAT_OPEN.id()) {
+                [PANEL_SEAT_OPEN, BTN_SEAT_RETURN, BTN_PARTY_WATCH]
+                    .iter()
+                    .any(|known| **id == known.id())
             } else {
                 place.region == "party_follow"
             }
