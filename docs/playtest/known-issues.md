@@ -304,8 +304,6 @@ network readout covered the watcher count. Keep the `watching_on_a_phone_*` layo
 
 ## §2 Known open
 
-- **Arena damage in the match summary.** A Live Trial where nobody casts lists the tide's lava as self-damage and can
-  award "Own Worst Enemy" (same walk). Planned for the SIM 36 batch.
 - **`intscale` in the address is ignored** unless `fx` is also given, because the saved setting overwrites it.
 - **Desktop held controls at a low frame rate.** The native client sends at most once per frame, so a slow frame rate
   stretches the 50 ms refresh. The browser client has a timer between frames.
