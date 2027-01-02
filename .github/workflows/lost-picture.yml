@@ -67,6 +67,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
+          - {group: tabs-trouble, try: 1}
+          - {group: tabs-trouble, try: 2}
           - {group: tabs-back, try: 1}
           - {group: tabs-turns, try: 1}
           - {group: tabs-races, try: 1}
