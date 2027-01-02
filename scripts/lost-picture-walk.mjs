@@ -356,7 +356,26 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     assert.equal(await hp(), 0);
     // Through the turns of the two who are left. A turn can take 25 seconds on a slow runner.
     const since = Date.now();
+    let tracing = true;
+    // Whose turn it is on each page and how fast each page plays, so that a long turn explains itself.
+    const trace = (async () => {
+      const was = new Map();
+      while (tracing) {
+        for (const [p, g] of [[A, await A.game('state')], [B, await B.game('state')]]) {
+          const now = `turn ${g.turn} seat ${g.active_seat} ${g.phase} ${g.driver}`;
+          const before = was.get(p.name);
+          if (before?.now === now) continue;
+          const t = Date.now();
+          const speed = before ? `, before that ${g.tick - before.tick} ticks in ${secs(t - before.t)} s` : '';
+          log(`${p.name}: ${now}, tick ${g.tick}, left ${g.ticks_left}, hashes ${g.hashes}${speed}`);
+          was.set(p.name, { now, t, tick: g.tick });
+        }
+        await sleep(150);
+      }
+    })();
+    trace.catch(() => {});
     await agree(Math.max(...before.map(at)) + 2, 150_000);
+    tracing = false;
     report.out.two_turns_s = secs(Date.now() - since);
     await shot(A, 'out-goes-on');
   } else if (part === 'forever') {

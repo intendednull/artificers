@@ -16,6 +16,10 @@ struct Table {
     others: Vec<Net>,
     theo: Core,
     seat: SeatId,
+    /// Frames that Mara's page spent in each turn, with the seat and the phase.
+    waits: BTreeMap<(u32, u8, String), u32>,
+    /// How much of a bot's thinking fits into a frame.
+    think_pieces: u32,
 }
 
 struct Setup {
@@ -27,6 +31,8 @@ struct Setup {
     bots: Option<usize>,
     /// How long a seat waits for a player who is gone.
     away_ms: Option<u64>,
+    /// Another match.
+    seed: u64,
 }
 
 const DUEL_OF_THREE: Setup = Setup {
@@ -35,6 +41,7 @@ const DUEL_OF_THREE: Setup = Setup {
     people: 2,
     bots: None,
     away_ms: None,
+    seed: 0,
 };
 
 impl Drop for Table {
@@ -55,7 +62,7 @@ impl Table {
         let open = |code: &str| {
             let mut cfg = RoomConfig::new(RoomCode(code.into()), RoomKind::Relay);
             cfg.away_grace_ms = setup.away_ms.unwrap_or(cfg.away_grace_ms);
-            RoomHost::new(cfg, same_every_run(code))
+            RoomHost::new(cfg, same_every_run(&format!("{code}{}", setup.seed)))
         };
         let rooms: Rooms = Rc::new(RefCell::new(BTreeMap::from([
             (ROOM, open(ROOM)),
@@ -71,6 +78,8 @@ impl Table {
             others: Vec::new(),
             theo: Core::with_mode(Mode::Real),
             seat: SeatId(0),
+            waits: BTreeMap::new(),
+            think_pieces: u32::MAX,
         };
         if setup.bots.is_some() {
             t.theo_joins(ROOM);
@@ -142,9 +151,16 @@ impl Table {
                     end_turn,
                     ..HumanFrame::default()
                 };
+                n.think_pieces = self.think_pieces;
                 n.step(16, &mut hands);
                 n.records.clear();
             }
+            if let Some(t) = (self.others.first()).and_then(|n| Some(n.sim()?.turn())) {
+                let seat = t.active_seat.map_or(u8::MAX, |s| s.0);
+                let at = (t.turn, seat, format!("{:?}", t.phase));
+                *self.waits.entry(at).or_default() += 1;
+            }
+            with_net(|n| n.think_pieces = self.think_pieces);
             self.theo.tick(16);
         }
     }
@@ -391,4 +407,113 @@ fn the_end_of_one_tabs_match_leaves_the_other_tabs_seat() {
         assert_eq!(load(), second, "left the finished room, ended: {ends}");
         drop(other);
     }
+}
+
+/// Where in the turn of the bot its page goes away.
+#[derive(Clone, Copy, Debug)]
+enum Moment {
+    /// So many frames into the turn before it.
+    Before(u32),
+    /// So many frames into its own.
+    Into(u32),
+}
+
+/// Theo is out and his page, which plays the bot, goes away for `gone` frames at `moment`. Returns the longest
+/// time in milliseconds that one turn took on Mara's page from then on, and all turns for the message.
+fn bot_changes_its_page(seed: u64, moment: Moment, gone: u32) -> (u32, String) {
+    let mut t = Table::new(Setup {
+        hp: 120,
+        people: 2,
+        bots: Some(1),
+        seed,
+        ..DUEL_OF_THREE
+    });
+    // About what slices of 8 ms do in a frame.
+    t.think_pieces = 2;
+    let bot = 3;
+    let active = |t: &Table| t.others[0].sim().unwrap().turn().active_seat.unwrap().0;
+    let (seat, frames) = match moment {
+        Moment::Before(n) => (bot - 1, n),
+        Moment::Into(n) => (bot, n),
+    };
+    for _ in 0..4_000 {
+        if active(&t) == seat {
+            break;
+        }
+        // Theo passes, like the others.
+        if active(&t) == t.seat.0 {
+            bridge_call("act", r#"{"steps":["end_turn"]}"#);
+        }
+        t.run(1);
+    }
+    assert_eq!(active(&t), seat);
+    t.run(frames);
+    let first = t.others[0].sim().unwrap().turn().turn;
+    t.waits.clear();
+    t.reload(gone);
+    for _ in 0..12_000 {
+        if t.others[0].sim().unwrap().turn().turn >= first + 6 || t.others[0].finished() {
+            break;
+        }
+        if active(&t) == t.seat.0 {
+            bridge_call("act", r#"{"steps":["end_turn"]}"#);
+        }
+        t.run(1);
+    }
+    let mut turns = BTreeMap::new();
+    for ((turn, _, _), frames) in &t.waits {
+        *turns.entry(*turn).or_insert(0) += frames * 16;
+    }
+    let end = t.others[0].sim().unwrap().turn().turn;
+    assert!(
+        end >= first + 6 || t.others[0].finished(),
+        "{seed} {moment:?} {gone}: stands still: {:?}",
+        t.waits
+    );
+    let longest = turns.values().copied().max().unwrap();
+    (longest, format!("{:?}", t.waits))
+}
+
+/// A bot whose page goes away is played by another one, whatever it was doing, and nobody waits longer than
+/// for any other turn of a bot: no turn runs into the room's deadline, and no turn hash is missing.
+fn nobody_waits_for_a_bot(seeds: std::ops::Range<u64>) {
+    let moments = [
+        Moment::Before(20),
+        Moment::Into(5),
+        Moment::Into(40),
+        Moment::Into(100),
+        Moment::Into(200),
+        Moment::Into(350),
+        Moment::Into(500),
+    ];
+    let mut all = Vec::new();
+    for seed in seeds {
+        // Each seed a different pair of moments and absences, so that every combination comes up.
+        for k in 0..2 {
+            let moment = moments[(seed as usize * 2 + k) % moments.len()];
+            let gone = [2, 90, 400][(seed as usize + k) % 3];
+            let (ms, turns) = bot_changes_its_page(seed, moment, gone);
+            println!("seed {seed} {moment:?} gone {gone}: longest turn {ms} ms");
+            all.push((ms, seed, moment, gone, turns));
+        }
+    }
+    let worst = all.iter().max_by_key(|a| a.0).unwrap();
+    assert!(worst.0 < 40_000, "{worst:?}");
+}
+
+#[test]
+fn nobody_waits_for_a_bot_whose_page_goes_away() {
+    nobody_waits_for_a_bot(0..4);
+}
+
+#[test]
+#[ignore = "by hand: forty matches"]
+fn nobody_waits_for_a_bot_whose_page_goes_away_many_seeds_1() {
+    nobody_waits_for_a_bot(4..24);
+}
+
+#[test]
+#[ignore = "by hand: forty matches"]
+fn nobody_waits_for_a_bot_whose_page_goes_away_many_seeds_2() {
+    nobody_waits_for_a_bot(24..44);
 }
