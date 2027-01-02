@@ -625,23 +625,7 @@ fn post_match_button_shift_measure() {
             stolen: 0,
         })
         .collect();
-    let one_cast = ui::CastLogEntry {
-        turn: 0,
-        tick: 120,
-        caster: "Artificer-1000".into(),
-        caster_team: sim::TeamId(0),
-        spell_name: "Fireball".into(),
-        damage: 24,
-        direct_damage: 24,
-        indirect_damage: 0,
-        self_damage: 0,
-        kos: 0,
-        stolen: 0,
-        explosions: 1,
-        is_highlight: true,
-        element_color: None,
-        weather: None,
-    };
+    let one_cast = long_cast();
     for (label, size, safe, layout) in [
         (
             "desktop-1280x720",
@@ -707,9 +691,12 @@ fn post_match_button_shift_measure() {
             for _ in 0..4 {
                 app.update();
             }
-            let (bounds, snap) = core::with(|c| (c.bounds.clone(), c.shell.model.snapshot()));
+            let (bounds, snap) = core::with(|c| (c.bounds.clone(), c.shell.snapshot()));
             let frame = bounds[&ids::MODAL_POST_MATCH.id()];
-            println!("{label} {stage} frame=({},{},{},{})", frame.x, frame.y, frame.w, frame.h);
+            println!(
+                "{label} {stage} frame=({},{},{},{})",
+                frame.x, frame.y, frame.w, frame.h
+            );
             for id in [
                 ids::BTN_POST_WATCH_REPLAY,
                 ids::BTN_POST_EXPORT_REPLAY,
@@ -718,7 +705,7 @@ fn post_match_button_shift_measure() {
             ] {
                 let b = bounds[&id.id()];
                 let lbl = &snap.nodes[&id.id()].label;
-                println!("  {} [{lbl}] = ({},{},{},{})", id.as_str(), b.x, b.y, b.w, b.h);
+                println!("  {} [{lbl}] = ({},{},{},{})", id.0, b.x, b.y, b.w, b.h);
             }
         }
     }
