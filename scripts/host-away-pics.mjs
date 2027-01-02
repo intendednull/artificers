@@ -38,15 +38,15 @@ export async function picturesOfAway({openPage, until, send, checkDeadline, log}
 
   // A ready guest is away, and the host looks.
   let show = await hide(guest);
-  let s = await until(host, 'Ben is away', 20, (n) => !!n.nodes[notice]);
+  let s = await until(host, 'Ben is away', 20, (n) => label(n, 'badge.lobby.ready.1') === 'Away');
   log(`host sees: ${label(s, notice)} | row ${label(s, 'badge.lobby.ready.1')} | start enabled ${s.nodes[start]?.enabled} | ${s.nodes[why]?.error_text}`);
-  assert.equal(label(s, notice), 'Ben is away');
+  assert(!s.nodes[notice], 'said once, beside Start Match');
   assert.equal(s.nodes[start].enabled, false);
   assert.equal(s.nodes[why].error_text, 'Waiting for Ben, who is away');
   await sleep(700);
   await host.shot('1-guest-away-host-looks');
   await show();
-  await until(host, 'Ben is back', 20, (n) => !n.nodes[notice] && n.nodes[start]?.enabled);
+  await until(host, 'Ben is back', 20, (n) => n.nodes[start]?.enabled);
 
   // The host is away, and the guest looks.
   show = await hide(host);
@@ -65,7 +65,7 @@ export async function picturesOfAway({openPage, until, send, checkDeadline, log}
   await show();
   s = await until(guest, 'Mara is back', 20, (n) => !n.nodes[start]);
   log(`guest sees: ${label(s, toast)}`);
-  assert.equal(label(s, toast), 'Mara is back, and the host again');
+  assert.equal(label(s, toast), 'Mara is back and hosts again');
   await guest.shot('4-maker-is-back-guest-looks');
   s = await until(host, 'the host buttons', 20, (n) => !!n.nodes[start]);
   assert.match(label(s, 'btn.lobby.team.0'), /Mara.*\(You\)/);
