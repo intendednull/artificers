@@ -467,6 +467,14 @@ fn relay_join_errors_kick_and_llm_slot() {
             back_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
             "followed"
         );
+        // Wait out the meaning-change pause after Hecate shifted into seat 1.
+        until(&mut c, 5, "kick re-enabled after row shift", |c| {
+            c.shell
+                .snapshot()
+                .nodes
+                .get(&QaId::parse("btn.lobby.kick.1").unwrap())
+                .is_some_and(|n| n.enabled)
+        });
         click(&mut c, "btn.lobby.kick.1");
         until(&mut c, 5, "the guest gone", |c| {
             c.shell
