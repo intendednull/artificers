@@ -378,8 +378,12 @@ fn a_friend_who_follows_the_link_finds_the_host_away() {
     late.wait(300 * SECOND, &[]);
     assert_eq!(late.names(), ["Mara"]);
     late.join("Ben");
+    // Ben's page has to find its row first.
+    late.wait(SECOND, &[]);
+    assert_eq!(late.names(), ["Mara", "Ben"]);
     late.wait(SECOND, &[]);
     assert_eq!(late.hosts(), ["Ben"]);
+    late.pages_are_right();
     assert_eq!(late.names(), ["Ben"]);
     for l in [&mut l, &mut late] {
         l.back(0);
@@ -471,6 +475,21 @@ fn two_at_one_keyboard_come_back_together() {
             assert_eq!(l.hosts(), ["Mara"]);
         }
     }
+}
+
+/// The rows stay as they are for two seconds after somebody came in, but not for ever.
+#[test]
+fn people_who_keep_coming_in_hold_nobody_up() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.close(0);
+    l.wait(119 * SECOND, &[]);
+    for i in 0..8 {
+        let eve = l.join("Eve");
+        l.send(eve, ClientMsg::LeaveSeat(SeatId(2 - u8::from(i > 6))));
+        l.wait(SECOND, &[]);
+        assert_eq!(l.hosts().is_empty(), i < 6, "after {} s", 120 + i);
+    }
+    assert_eq!(l.hosts(), ["Ben"]);
 }
 
 /// A hidden page connects for a moment, again and again, and nobody looks at it.
@@ -713,7 +732,7 @@ fn whoever_enters_an_empty_lobby_is_its_host() {
     l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
     assert_eq!(l.names(), ["LLM Harness Slot"]);
     l.join("Ben");
-    l.wait(SECOND, &[]);
+    l.wait(2 * SECOND, &[]);
     assert_eq!(l.hosts(), ["Ben"]);
     l.close(1);
     l.wait(60 * SECOND, &[]);
@@ -771,7 +790,8 @@ fn nobody_is_stuck_whatever_happens() {
                 } else {
                     0
                 };
-                assert!(without <= 120_000, "seed {seed}: {:?}", l.room.lobby());
+                // Two minutes, and up to six seconds in which others come in.
+                assert!(without <= 126_000, "seed {seed}: {:?}", l.room.lobby());
             }
             if step == 0 {
                 l.wait(1, &[]);

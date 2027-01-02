@@ -2354,7 +2354,7 @@ fn a_lobby_nobody_waits_in_keeps_its_seats_and_a_kick_is_final() {
     // The first one back is the host, whoever was it before.
     return_with_token(&mut net, 0);
     assert_eq!(net.clients[0].errors, []);
-    hold(&mut net, 1);
+    hold(&mut net, 2_000);
     assert_eq!(net.room.lobby().admin, SeatId(0));
     return_with_token(&mut net, 1);
     assert_eq!(names(&net), ["Ada", "Bo"]);
