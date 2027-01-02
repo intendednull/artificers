@@ -380,6 +380,10 @@ const SEATS_MOVED_MS: u64 = 1_500;
 /// for a moment, again and again, without anybody looking at it.
 const GLIMPSE_MS: u64 = 3_000;
 
+/// For so long after somebody came in, no seat is freed: a page learns its row from `Welcome`, and
+/// if the next lobby is there before it has drawn the first one, it looks for itself in the old row.
+const ROWS_REST_MS: u64 = 2_000;
+
 /// A lobby seat was taken out, and every later one moved up; or it `came` back, and they moved down.
 #[derive(Clone, Copy, Debug)]
 struct Moved {
@@ -404,6 +408,10 @@ pub struct RoomCore {
     maker: Option<SeatToken>,
     /// Who was host until the maker came back, and when that was.
     was_host: Option<(ConnId, u64)>,
+    /// Lobby: when somebody came in the last time.
+    arrived: u64,
+    /// Lobby: since when arrivals have put off freeing seats.
+    put_off: Option<u64>,
     ticket: Option<crate::WatchTicket>,
     watch_key: Option<WatchKey>,
     finished_at: Option<u64>,
@@ -447,6 +455,8 @@ impl RoomCore {
             creator: None,
             maker: None,
             was_host: None,
+            arrived: 0,
+            put_off: None,
             ticket: None,
             watch_key: None,
             finished_at: None,
@@ -812,6 +822,8 @@ impl RoomCore {
             asked: Vec::new(),
             maker: body.creator.clone(),
             was_host: None,
+            arrived: now,
+            put_off: None,
             creator: body.creator,
             ticket: body.ticket,
             watch_key: body.watch_key,
@@ -1117,8 +1129,10 @@ impl RoomCore {
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
         } else if matches!(self.phase, Phase::Lobby) {
-            self.replace_gone_admin(now, &mut out);
-            self.free_away_seats(now, &mut out);
+            if self.rows_may_move(now) {
+                self.replace_gone_admin(now, &mut out);
+                self.free_away_seats(now, &mut out);
+            }
         } else if matches!(self.phase, Phase::Live(_)) {
             self.tick_live(now, &mut replay_budget, &mut out);
         }
@@ -1629,6 +1643,7 @@ impl RoomCore {
         self.conns.insert(pos, conn);
         self.fix_admin();
         self.settle_maker();
+        self.arrived = now;
         self.arm_hash_wait(now);
 
         self.welcome(now, from, pos, resume_seq, out);
@@ -1843,7 +1858,6 @@ impl RoomCore {
         let (owner, ack, spawns) = (host.s.owner, host.s.level_ack, host.level_spawns);
         for s in &mut self.seats {
             if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
-                && s.s.owner.is_some()
                 && s.s.owner == owner
             {
                 (s.s.level_ack, s.level_spawns) = (ack, spawns);
@@ -2111,6 +2125,17 @@ impl RoomCore {
             }
         }
         self.bots_load_with_host();
+    }
+
+    /// Whether everybody in the lobby has had time to find their row ([`ROWS_REST_MS`]). People who
+    /// come in one after the other can't put it off for more than three times as long.
+    fn rows_may_move(&mut self, now: u64) -> bool {
+        if now.saturating_sub(self.arrived) >= ROWS_REST_MS {
+            self.put_off = None;
+            return true;
+        }
+        let since = *self.put_off.get_or_insert(now);
+        now.saturating_sub(since) >= 3 * ROWS_REST_MS
     }
 
     /// Lobby only: frees the seats of players gone for `away_grace_ms`, and of guests who are not
