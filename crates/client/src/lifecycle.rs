@@ -206,7 +206,7 @@ impl RejoinEnd {
 fn overlay_mode(info: crate::play::SessionLifecycle, owns_seat: bool, on_match_screen: bool) -> u8 {
     if info.is_relay {
         match info {
-            _ if owns_seat && !info.welcomed => 3,
+            _ if owns_seat && !info.welcomed => 1,
             _ if owns_seat => 1,
             // Another tab took or forgot the seat, or the browser stores nothing.
             _ if info.in_match && !info.watching => 2,

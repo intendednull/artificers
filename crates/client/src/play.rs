@@ -649,7 +649,7 @@ pub fn lifecycle_info() -> SessionLifecycle {
         let lobby = n.session.lobby();
         // From Welcome on, while the map and the start are still on their way.
         let trial = lobby.is_some_and(|l| l.started && l.config.mode == MatchMode::Live)
-            && (in_match || n.m.is_none())
+            && in_match
             && !n.session.watching();
         let heard = n.session.lockstep().map_or(0, |ls| {
             (ls.sim().tick_count()).saturating_add(ls.live_buffered_ticks())
