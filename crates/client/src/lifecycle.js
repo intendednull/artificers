@@ -244,30 +244,42 @@ function ensureOverlay() {
   return el;
 }
 
+// What a reload does now: while the dialog stands there, another tab can take the seat or forget it.
+function modeNow() {
+  if (overlayMode !== 1) return overlayMode;
+  try {
+    if (ownsSeatFn?.()) return 1;
+    return window.__artificers_ui.snapshot().active_screen === 'screen.match_hud' ? 2 : 0;
+  } catch {
+    return 2; // Nobody can tell: promise nothing.
+  }
+}
+
 function syncOverlayCopy() {
   if (!overlayEl) return;
+  const mode = modeNow();
   const badge = overlayEl.querySelector('.ar-ctx-badge');
   const body = overlayEl.querySelector('.ar-ctx-body');
   const warn = overlayEl.querySelector('.ar-ctx-warn');
   const btn = overlayEl.querySelector('.ar-ctx-btn');
   const restoring = waitingUntil > Date.now();
   const left = rejoinUntil - Date.now();
-  const late = overlayMode === 1 && left <= 0;
-  const close = overlayMode === 1 && !late && left <= REJOIN_TAKES_MS;
-  const sure = overlayMode === 1 && !late && !close;
+  const late = mode === 1 && left <= 0;
+  const close = mode === 1 && !late && left <= REJOIN_TAKES_MS;
+  const sure = mode === 1 && !late && !close;
   badge.style.display = sure ? 'block' : 'none';
-  warn.style.display = overlayMode === 2 ? 'block' : 'none';
-  btn.textContent = late ? 'Back to the Lab' : overlayMode === 1 ? 'Reload & Rejoin' : 'Reload';
+  warn.style.display = mode === 2 ? 'block' : 'none';
+  btn.textContent = late ? 'Back to the Lab' : mode === 1 ? 'Reload & Rejoin' : 'Reload';
   const what = restoring ? 'Restoring the picture…' : 'Your browser lost the picture.';
   let then;
   if (late) then = 'This trial is past its third minute, too late to rejoin. You’ll return to the Lab.';
   else if (close) then = 'A Live Trial lets you back in for three minutes only. This will be close!';
   else if (sure) then = restoring ? 'You’ll rejoin by yourself.' : 'Reload to jump straight back in.';
-  else then = restoring || overlayMode === 2 ? '' : 'Reload to carry on.';
+  else then = restoring || mode === 2 ? '' : 'Reload to carry on.';
   body.textContent = then ? `${what} ${then}` : what;
   // The words change with the clock, also while the dialog just stands there.
   clearTimeout(copyTimer);
-  const next = late || overlayMode !== 1 ? Infinity : close ? left : left - REJOIN_TAKES_MS;
+  const next = late || mode !== 1 ? Infinity : close ? left : left - REJOIN_TAKES_MS;
   if (overlayEl.style.display !== 'none' && next < 3_600_000) copyTimer = setTimeout(syncOverlayCopy, next + 50);
 }
 
@@ -669,6 +681,10 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
     }
   };
   window.addEventListener('online', wakeRelay);
+  // Another tab changed what the browser stores.
+  window.addEventListener('storage', () => {
+    if (contextLost) syncOverlayCopy();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (contextLost) {
