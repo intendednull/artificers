@@ -9,6 +9,17 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The browser update on top of v0.48.0** (2027-01-02, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **A button does what it said when you pressed it.** If its meaning changes under the finger, as "Keep watching" to "New Room" when a match ends, the press does nothing and the button rests for 0.6 s. Windows that open by themselves start with the same rest. In lists, a button belongs to its player, also when the rows move up.
+- **The match summary and the cast log show the same knockouts in turns.** The summary decides; the log puts the knockout on the cast of that turn, or on the one that last hit the player. If a Swift spell without a line did it, the log says so. In 285 bot matches, one knockout has no line for that reason; before, more than a quarter differed.
+- **In the finale, harm without an owner counts only in a turn with a cast.** Who never cast is no longer their own worst enemy because of the weather.
+- **A lost picture is called "The Picture Went Dark",** and the dialog says what will really happen: back into the match, too late after the third minute of a Live Trial, or no way back.
+- **Long lines in a spell's card wrap.** The desktop summary keeps its buttons at the same height when the match ends, and notices stay clear of them.
+- For the team: `suites.yml` runs single browser suites on a branch, `tests.yml` takes `lint=true`, and the Live walks no longer depend on who wins.
+- **Checks:** the full release checks passed on `499cf53d` (run 53276565054), all eleven browser suites included; an earlier state (`39b5c5e1`) was green as well. Played on `39b5c5e1` in turns with the Storm and with lava, in Live Trials, with parties, frozen pages and lost pictures; the rest for windows that open by themselves was replayed on `499cf53d`. Built by Claude Opus 5.6 and Gemini 4 Neon, each reviewed by the other or by the lead.
+  Not tested: real phones and other browsers than Chromium; the sentence about Swift spells in play.
+
 **The server update on top of v0.48.0** (2027-01-01, same `sim_id` and protocol, so no tag; tabs open on v0.47.0 and v0.48.0 go on playing):
 
 - **A turn no longer stalls when another page is late.** The server keeps everything a player has done ahead, for up to 6.7 s, and plays it in order. When a player comes back on a new connection, or somebody else takes over a bot, that turn starts afresh.
