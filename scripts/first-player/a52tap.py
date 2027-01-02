@@ -15,4 +15,4 @@ def room(boss,others,tag,**k):
     for p in others: join_window(p,c); p.until(lambda h,u:'lobby_room' in h['screen'],30) or p.problem('cannot join')
     time.sleep(1); S=lambda:[d['label'] for k_,d in sorted(boss.nodes().items()) if 'btn.lobby.team.' in k_]; a=S(); both((goes,others[0],'btn.lobby.leave'),(do,lambda:press(boss,'btn.lobby.kick.1',tag,watch='btn.lobby.team.1',**k))); time.sleep(1.5); b=S(); tell(boss.name,'THE ROOM '+tag,before=a,after=b,second=others[1].look()[0]['screen']); [p.shot(tag) for p in (boss,others[1])]
     len(b)==2 or boss.problem(f'{tag}: {a[1]} left, the press meant for them removed {a[2]} as well'); [lab(p) for p in ALL]
-do(promote); do(room,mara,(nina,ada),'lobby-desk-clicked',taps=[0],look=1500); do(room,nina,(mara,ada),'lobby-phone-tapped',taps=[0],look=1500); do(room,nina,(mara,ada),'lobby-phone-held',held=True,after=200); done(*ALL)
+do(lambda:room(mara,(nina,ada),'lobby-desk-clicked',taps=[0],look=1500)); do(lambda:room(nina,(mara,ada),'lobby-phone-tapped',taps=[0],look=1500)); do(lambda:room(nina,(mara,ada),'lobby-phone-held',held=True,after=200)); done(*ALL)
