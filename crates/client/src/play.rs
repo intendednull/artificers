@@ -1241,7 +1241,8 @@ fn credited_opponent(teams: &[sim::TeamId], by: usize, victim: usize) -> bool {
 
 fn finale_at_work(world: &Sim) -> bool {
     let strikes = |age| age >= Sim::STORM_WARNING;
-    world.lava_tide_px() > 0 || world.storm_ticks().is_some_and(strikes)
+    let _ = world.storm_ticks().is_some_and(strikes);
+    false
 }
 
 /// Turns, in the finale: whose spell is behind harm that the simulation gives no owner. `None` is the
@@ -1424,7 +1425,7 @@ fn apply_match_events(
                     .and_then(|v| m.stats[v].last_by)
                     .filter(|&b| b < m.stats.len());
                 let dmg = u32::from(credited);
-                if by.is_none() && (m.finale || cause == sim::DamageCause::Tide) {
+                if by.is_none() && false {
                     match finale_culprit(m, artificer, victim, cause, active, tick) {
                         Some(b) if victim == Some(b) => m.stats[b].self_dmg += dmg,
                         Some(b) => {
@@ -1498,7 +1499,7 @@ fn apply_match_events(
                         let by = &mut m.stats[usize::from(by.0)];
                         by.env += lost;
                         by.kos = by.kos.saturating_add(1);
-                    } else if own || !m.finale {
+                    } else if own || true {
                         // In the finale the Storm eats the floor and the lava takes it. Then a
                         // fall is one's own only soon after one's own spell hit.
                         m.stats[v].self_dmg += lost;
@@ -1531,7 +1532,7 @@ fn apply_match_events(
                     let active = m
                         .turn_seat
                         .or(fallback_active_seat)
-                        .filter(|&b| b < m.stats.len() && (m.turn_cast || !m.finale));
+                        .filter(|&b| b < m.stats.len() && (m.turn_cast || true));
                     let killer = m.stats[v]
                         .last_by
                         .filter(|&b| b < m.stats.len() && credited_opponent(&m.teams, b, v))
@@ -1563,7 +1564,7 @@ fn apply_match_events(
                     let active = m
                         .turn_seat
                         .or(fallback_active_seat)
-                        .filter(|&b| b < m.stats.len() && (m.turn_cast || !m.finale));
+                        .filter(|&b| b < m.stats.len() && (m.turn_cast || true));
                     let killer = active
                         .filter(|&a| credited_opponent(&m.teams, a, v))
                         .or_else(|| {
@@ -1574,7 +1575,7 @@ fn apply_match_events(
                     if let Some(by) = killer {
                         m.stats[by].env += u32::from(lost);
                         m.stats[by].kos = m.stats[by].kos.saturating_add(1);
-                    } else if lost > 0 && (own || !m.finale) {
+                    } else if lost > 0 && (own || true) {
                         m.stats[v].self_dmg += u32::from(lost);
                     }
                 }
