@@ -4088,6 +4088,7 @@ pub(super) mod tests {
             } else {
                 assert_eq!(m.wardrobe.doc.epitaph, "Half done");
                 m.update(UiAction::Click(ids::BTN_WARDROBE_CANCEL.id()));
+                m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
             }
             assert_eq!(m.screen(), Screen::Title, "Back leads to the Lab");
         }
