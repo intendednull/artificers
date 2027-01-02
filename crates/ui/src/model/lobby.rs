@@ -536,7 +536,7 @@ impl RoomState {
             .seats
             .iter()
             .any(|s| s.owner.is_some() && s.owner == now.owner);
-        (!here).then(|| format!("{} is back, and the host again", now.name))
+        (!here).then(|| format!("{} is back and hosts again", now.name))
     }
 
     pub(super) fn my_seat(&self) -> Option<&proto::LobbySeat> {
@@ -3711,7 +3711,7 @@ mod tests {
         back.seats[0].owner = Some(ConnId(9));
         let (host, said) = next(back);
         assert!(!host);
-        assert_eq!(said.unwrap(), "Mara is back, and the host again");
+        assert_eq!(said.unwrap(), "Mara is back and hosts again");
         // And gone for good.
         let mut left = lobby_with(&["Ben"], 0, &[]);
         left.seats[0].owner = Some(ConnId(2));
