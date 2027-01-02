@@ -1,0 +1,78 @@
+name: After 48 pictures
+
+# Throwaway: pictures and walks of fix/after-48. Runs only on pushes to its own branches; read-only, no secrets,
+# no cache saving.
+on:
+  push:
+    branches: ['wip/after-48-fix-pics*']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  pictures:
+    name: Walks (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [live, turns]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 53225602866
+          github-token: ${{ github.token }}
+      - name: Walk
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          DISPLAY: ':92'
+          UI_WALK_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+        run: |
+          mkdir -p pics; chmod +x out/relay; export RELAY_BIN=$PWD/out/relay
+          bad=0
+          walk() { # name, then the walk's arguments
+            local name=$1; shift
+            if timeout 15m nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shots "pics/$name" "$@" >"pics/$name.log" 2>&1
+            then echo "pass $name" | tee -a pics/summary.txt; grep 'lost-picture:' "pics/$name.log"
+            else echo "FAIL $name" | tee -a pics/summary.txt; tail -30 "pics/$name.log"; bad=1; fi
+          }
+          small=(--mobile --size 568x320)
+          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          case "$PART" in
+            live) walk live --e2e --live --lost-picture recovery "${small[@]}";;
+            turns) walk turns --e2e --lost-picture recovery "${small[@]}";;
+          esac
+          exit $bad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.part }}
+          path: pics
+          retention-days: 1
+
