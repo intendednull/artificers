@@ -611,7 +611,7 @@ fn whoever_enters_an_empty_lobby_is_its_host() {
 /// longer than two minutes for one.
 #[test]
 fn nobody_is_stuck_whatever_happens() {
-    for seed in 0..40 {
+    for seed in 0..400 {
         let mut g = Gen(0x9E37_79B9 * (seed + 1));
         let mut roll = |n: u64| g.next_u64() % n;
         let mut l = Lobby::with(&["Mara", "Ben"]);
