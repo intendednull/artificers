@@ -1,0 +1,62 @@
+name: Newcomer pictures
+
+# Before and after on a phone, on finished web builds. Only on this branch.
+on:
+  push:
+    branches: [wip/newcomer-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pictures:
+    name: ${{ matrix.when }} ${{ matrix.size }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        when: [before, after]
+        size: [800x360, 568x320]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: ${{ matrix.when == 'before' && '53284068709' || 'AFTER_RUN' }}
+          github-token: ${{ github.token }}
+      - name: Play and take the pictures
+        shell: bash
+        env:
+          MAPS: Drowned Apothecary,Gallows Bridges,Belltower Foundry
+          SIZE: ${{ matrix.size }}
+          UI_WALK_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ARTIFICERS_NO_AUDIO: '1'
+        run: |
+          nix develop .#browser --command bash -c 'Xvfb :88 -screen 0 1600x1000x24 -nolisten tcp & sleep 2; DISPLAY=:88 node scripts/ui-walk.mjs --dist out/dist --jump --mobile --size "$SIZE" --shots pictures'
+      - name: Pick a landing place with a finger
+        if: always() && matrix.when == 'after' && matrix.size == '800x360'
+        shell: bash
+        env:
+          UI_WALK_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ARTIFICERS_NO_AUDIO: '1'
+        run: |
+          nix develop .#browser --command bash -c 'Xvfb :89 -screen 0 1600x1000x24 -nolisten tcp & sleep 2; DISPLAY=:89 node scripts/ui-walk.mjs --dist out/dist --live-pick --mobile --size 800x360 --shots pictures/pick'
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures ${{ matrix.when }} ${{ matrix.size }}
+          path: pictures
+          retention-days: 1
