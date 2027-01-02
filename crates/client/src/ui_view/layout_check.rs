@@ -7563,6 +7563,8 @@ fn desktop_anvil_adjustment_row_never_wraps_for_any_rune_or_choice() {
 /// during the 0.6 s pause and work afterwards; on desktop the summary footer stays put.
 #[test]
 fn summary_buttons_resist_mid_press_change_pause_and_keep_desktop_footer_still() {
+    use super::tooltip::TooltipState;
+    use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input::mouse::MouseButtonInput;
     use bevy::input::touch::{TouchInput, TouchPhase};
