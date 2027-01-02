@@ -371,12 +371,85 @@ pub struct UiModel {
     last_clipboard: Option<ClipboardOp>,
     /// Global persistent party layer (`Party-2`, hub-spec §4).
     party: PartyUiState,
+    /// Buttons whose meaning just changed in place stay dimmed and inert until their timer hits 0.
+    meaning_pause: BTreeMap<QaId, u32>,
     /// Bumped by every mutating method; keys the cached view snapshots.
     view_gen: Cell<u64>,
     view_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
     screen_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
     /// Cached static spellbook HUD tooltips (keyed by `(Spellbook, live)`).
     hud_tooltip_cache: RefCell<Option<hud::HudBookTooltips>>,
+}
+
+/// Milliseconds a button stays dimmed and inert after an external event changes its meaning in place.
+pub const MEANING_CHANGE_PAUSE_MS: u32 = 600;
+
+/// Semantic meaning of a button in place, used to guard against accidental presses when an external
+/// event changes what a button does while the player is about to press it.
+pub fn button_meaning<'a>(id: &QaId, node: &'a UiNode) -> Option<&'a str> {
+    if node.role != Role::Button {
+        return None;
+    }
+    match id.as_str() {
+        // Live member count ("Party" -> "Party (2)") does not change the button's action.
+        "btn.party.open" => None,
+        // "Return to Lab" -> "Back to Lab" is a wording tweak with the exact same action.
+        "btn.post.main_menu" => Some("lab"),
+        _ => Some(node.label.as_str()),
+    }
+}
+
+/// Whether `action` is an external or asynchronous update that may change a visible button's
+/// meaning in place without the player having just asked for that change.
+fn may_change_button_meaning(action: &UiAction) -> bool {
+    match action {
+        UiAction::Click(_)
+        | UiAction::Hold { .. }
+        | UiAction::Hover(_)
+        | UiAction::Inspect(_)
+        | UiAction::Type { .. }
+        | UiAction::Select { .. }
+        | UiAction::Key(_)
+        | UiAction::Drag { .. }
+        | UiAction::Canvas { .. }
+        | UiAction::Rebind { .. }
+        | UiAction::CaptureInput(_)
+        | UiAction::Unbind { .. }
+        | UiAction::ResetBinds
+        | UiAction::Tick { .. }
+        | UiAction::HudFacts(_)
+        | UiAction::Watchers(_)
+        | UiAction::Transport(_)
+        | UiAction::CameraFree(_)
+        | UiAction::CanvasReadout { .. }
+        | UiAction::ReplayFacts(_) => false,
+        UiAction::RoomJoined { .. }
+        | UiAction::LobbyChanged(_)
+        | UiAction::ResumeWatch
+        | UiAction::JoinFailed(_)
+        | UiAction::MatchBuildFailed(_)
+        | UiAction::TrialUnconfirmed(_)
+        | UiAction::LateReturn
+        | UiAction::RoomReplacedInAnotherTab
+        | UiAction::CreateFailed
+        | UiAction::Outdated
+        | UiAction::ClaimTokens(_)
+        | UiAction::LevelName { .. }
+        | UiAction::P2p(_)
+        | UiAction::Profile(_)
+        | UiAction::Saved { .. }
+        | UiAction::Loaded { .. }
+        | UiAction::ClipboardFailed
+        | UiAction::ContinuingMatch(_)
+        | UiAction::TrialEnded(_)
+        | UiAction::MatchOver(_)
+        | UiAction::ReplayDownloadStarted
+        | UiAction::ReplayExported(_)
+        | UiAction::ReplayTooLongToShare
+        | UiAction::ReplayImportFailed(_)
+        | UiAction::Party(_)
+        | UiAction::TrySpell(_) => true,
+    }
 }
 
 /// Whether `Create Room` offers a room without a server. `true` brings the button back, and with it every message that
@@ -458,6 +531,7 @@ impl UiModel {
             skin,
             last_clipboard: None,
             party: PartyUiState::default(),
+            meaning_pause: BTreeMap::new(),
             cat,
             view_gen: Cell::new(0),
             view_cache: RefCell::new(None),
@@ -689,6 +763,15 @@ impl UiModel {
     pub fn update(&mut self, action: UiAction) -> Vec<UiEffect> {
         // A no-op Tick (no toasts, pending request, pass confirm or party countdown) leaves the
         // snapshot identical; `tick` bumps only when it changes something.
+        let before_ctx = (self.screen, self.modals.last().copied());
+        let before_buttons = may_change_button_meaning(&action).then(|| {
+            let snap = self.view_arc();
+            snap.nodes
+                .iter()
+                .filter(|(id, n)| n.enabled || self.meaning_pause.contains_key(*id))
+                .filter_map(|(id, n)| button_meaning(id, n).map(|m| (id.clone(), m.to_owned())))
+                .collect::<BTreeMap<QaId, String>>()
+        });
         let is_tick = matches!(action, UiAction::Tick { .. });
         if !is_tick {
             self.bump_view();
@@ -979,6 +1062,34 @@ impl UiModel {
             self.holds = 0;
         }
         self.party_track_launch(&out);
+        if (self.screen, self.modals.last().copied()) != before_ctx {
+            if !self.meaning_pause.is_empty() {
+                self.meaning_pause.clear();
+                self.bump_view();
+            }
+        } else if let Some(before) = before_buttons {
+            let after = self.view_arc();
+            let prev_len = self.meaning_pause.len();
+            self.meaning_pause
+                .retain(|id, _| after.nodes.contains_key(id));
+            let mut paused = self.meaning_pause.len() != prev_len;
+            for (id, n) in &after.nodes {
+                if !(n.enabled || self.meaning_pause.contains_key(id)) {
+                    continue;
+                }
+                if let Some(now) = button_meaning(id, n)
+                    && let Some(was) = before.get(id)
+                    && was != now
+                {
+                    self.meaning_pause
+                        .insert(id.clone(), MEANING_CHANGE_PAUSE_MS);
+                    paused = true;
+                }
+            }
+            if paused {
+                self.bump_view();
+            }
+        }
         out
     }
 
@@ -1002,6 +1113,7 @@ impl UiModel {
 
     fn tick(&mut self, dt: u32) -> Vec<UiEffect> {
         let changed = !self.toasts.is_empty()
+            || !self.meaning_pause.is_empty()
             || self.hud.pass_confirm_ms > 0
             || self.pending.is_some()
             || self.party.follow.is_some();
@@ -1012,6 +1124,10 @@ impl UiModel {
             t.2 = t.2.saturating_sub(dt);
         }
         self.toasts.retain(|t| t.2 > 0);
+        for ms in self.meaning_pause.values_mut() {
+            *ms = ms.saturating_sub(dt);
+        }
+        self.meaning_pause.retain(|_, ms| *ms > 0);
         self.hud_tick(dt);
         if let Some(room) = self.room.as_mut().filter(|r| r.map_due_ms > 0) {
             room.map_due_ms = room.map_due_ms.saturating_sub(dt);
@@ -2283,6 +2399,13 @@ impl UiModel {
                 "{id:?} has {long} characters, at most {most}: {}",
                 n.label
             );
+        }
+        if modal == self.modals.last().copied() {
+            for id in self.meaning_pause.keys() {
+                if let Some(n) = v.nodes.get_mut(id) {
+                    n.enabled = false;
+                }
+            }
         }
         UiSnapshot {
             active_screen: self.screen.id().id(),

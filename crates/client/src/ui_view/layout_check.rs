@@ -7557,3 +7557,405 @@ fn desktop_anvil_adjustment_row_never_wraps_for_any_rune_or_choice() {
     core::with(|c| *c = core::Core::new());
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+/// Pressing down on "Keep watching" while the match ends must never leave for a new room on
+/// release (even if held past the 0.6 s pause); fresh pointer/keyboard presses are ignored
+/// during the 0.6 s pause and work afterwards; on desktop the summary footer stays put.
+#[test]
+fn summary_buttons_resist_mid_press_change_pause_and_keep_desktop_footer_still() {
+    use super::tooltip::TooltipState;
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::input::touch::{TouchInput, TouchPhase};
+
+    let rematch_id = ids::BTN_POST_REMATCH.id();
+    let menu_id = ids::BTN_POST_MAIN_MENU.id();
+    let post_modal = ids::MODAL_POST_MATCH.id();
+
+    let relay_lobby = || proto::LobbyState {
+        room: proto::RoomCode("ABC234".into()),
+        admin: sim::SeatId(0),
+        config: sim::MatchConfig::duel(),
+        level: None,
+        llm_think_s: 120,
+        seats: vec![
+            proto::LobbySeat {
+                name: "Morgana".into(),
+                kind: proto::SeatKind::Human,
+                team: sim::TeamId(0),
+                ready: true,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(proto::ConnId(1)),
+                level_ack: proto::LevelAck::Ok,
+            },
+            proto::LobbySeat {
+                name: "Hecate".into(),
+                kind: proto::SeatKind::Human,
+                team: sim::TeamId(1),
+                ready: true,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(proto::ConnId(2)),
+                level_ack: proto::LevelAck::Ok,
+            },
+        ],
+        started: true,
+    };
+
+    let rows = || {
+        vec![
+            ui::PostMatchRow {
+                name: "Morgana".into(),
+                team: sim::TeamId(0),
+                survived_ticks: 1800,
+                damage_dealt: 65,
+                env_damage: 10,
+                self_damage: 0,
+                kos: 0,
+                stolen: 0,
+            },
+            ui::PostMatchRow {
+                name: "Hecate".into(),
+                team: sim::TeamId(1),
+                survived_ticks: 2400,
+                damage_dealt: 120,
+                env_damage: 0,
+                self_damage: 0,
+                kos: 1,
+                stolen: 0,
+            },
+        ]
+    };
+
+    let continuing_facts = || ui::PostMatchFacts {
+        outcome: None,
+        rows: rows(),
+        highlight: None,
+        why: None,
+        cast_log: vec![],
+        has_replay: false,
+        gave_up: true,
+    };
+
+    let finished_facts = || ui::PostMatchFacts {
+        outcome: Some(sim::Outcome::Win(sim::TeamId(1))),
+        rows: rows(),
+        highlight: Some("Heaviest Hand: Hecate · 120 damage".into()),
+        why: Some("0:40 · Hecate knocked out Morgana with Thunder Shock".into()),
+        cast_log: vec![long_cast(); 12],
+        has_replay: true,
+        gave_up: false,
+    };
+
+    let open_forfeit = |size: Vec2, safe: SafeAreaInsets, layout: LayoutMode| -> App {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = safe;
+        c.act(UiAction::RoomJoined {
+            lobby: Box::new(relay_lobby()),
+            seat: Some(sim::SeatId(0)),
+        });
+        c.act(UiAction::ContinuingMatch(Box::new(continuing_facts())));
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .init_resource::<crate::input::InputGate>()
+            .add_systems(
+                PreUpdate,
+                super::input::pointer_and_keys.after(bevy::input::InputSystems),
+            );
+        for _ in 0..4 {
+            app.update();
+        }
+        app
+    };
+
+    let primary_win = |app: &mut App| -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap()
+    };
+
+    let pointer_down = |app: &mut App, layout: LayoutMode, pos: Vec2, touch_id: u64| {
+        let win = primary_win(app);
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: pos,
+                window: win,
+                force: None,
+                id: touch_id,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.update();
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: win,
+            });
+        }
+        app.update();
+    };
+
+    let pointer_up = |app: &mut App, layout: LayoutMode, pos: Vec2, touch_id: u64| {
+        let win = primary_win(app);
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Ended,
+                position: pos,
+                window: win,
+                force: None,
+                id: touch_id,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Released,
+                window: win,
+            });
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+    };
+
+    let rect_center =
+        |r: ui::Rect| Vec2::new(r.x as f32 + r.w as f32 * 0.5, r.y as f32 + r.h as f32 * 0.5);
+    let contains = |r: ui::Rect, p: Vec2| {
+        p.x >= r.x as f32
+            && p.x <= (r.x + r.w) as f32
+            && p.y >= r.y as f32
+            && p.y <= (r.y + r.h) as f32
+    };
+    let on_summary = || core::with(|c| c.shell.snapshot_arc().open_modals.contains(&post_modal));
+
+    let cases = [
+        (
+            Vec2::new(568., 320.),
+            SafeAreaInsets::default(),
+            LayoutMode::CompactTouch,
+        ),
+        (
+            Vec2::new(800., 360.),
+            SafeAreaInsets {
+                left: 59.,
+                right: 59.,
+                bottom: 16.,
+                top: 0.,
+            },
+            LayoutMode::CompactTouch,
+        ),
+        (
+            Vec2::new(1280., 720.),
+            SafeAreaInsets::default(),
+            LayoutMode::Desktop,
+        ),
+    ];
+
+    for (size, safe, layout) in cases {
+        let tag = format!("{size} {layout:?}");
+
+        // 0) Measure button bounds before and after MatchOver; verify desktop footer stays put
+        // and locate a press point that lies inside BOTH "Keep watching" and "New Room".
+        let press_pos = {
+            let mut app = open_forfeit(size, safe, layout);
+            let (before_rematch, before_menu) =
+                core::with(|c| (c.bounds[&rematch_id], c.bounds[&menu_id]));
+            core::with(|c| c.act(UiAction::MatchOver(Box::new(finished_facts()))));
+            for _ in 0..4 {
+                app.update();
+            }
+            let (after_rematch, after_menu) =
+                core::with(|c| (c.bounds[&rematch_id], c.bounds[&menu_id]));
+            if layout == LayoutMode::Desktop {
+                assert!(
+                    (after_rematch.y - before_rematch.y).abs() <= 1
+                        && (after_menu.y - before_menu.y).abs() <= 1,
+                    "{tag}: desktop summary footer moved vertically: rematch {before_rematch:?} -> {after_rematch:?}, menu {before_menu:?} -> {after_menu:?}"
+                );
+            }
+            let ox0 = before_rematch.x.max(after_rematch.x);
+            let oy0 = before_rematch.y.max(after_rematch.y);
+            let ox1 = (before_rematch.x + before_rematch.w).min(after_rematch.x + after_rematch.w);
+            let oy1 = (before_rematch.y + before_rematch.h).min(after_rematch.y + after_rematch.h);
+            assert!(
+                ox1 > ox0 && oy1 > oy0,
+                "{tag}: expected Keep watching {before_rematch:?} and New Room {after_rematch:?} to overlap"
+            );
+            Vec2::new((ox0 + ox1) as f32 * 0.5, (oy0 + oy1) as f32 * 0.5)
+        };
+
+        // 1) Press down on "Keep watching", match ends, release immediately (0 ms) AND after
+        // the pause has expired (700 ms): neither release may leave the summary.
+        for hold_ms in [0u32, 700] {
+            let mut app = open_forfeit(size, safe, layout);
+            let before = core::with(|c| {
+                assert_eq!(
+                    c.shell.snapshot_arc().nodes[&rematch_id].label,
+                    "Keep watching"
+                );
+                c.bounds[&rematch_id]
+            });
+            assert!(
+                contains(before, press_pos),
+                "{tag} hold={hold_ms}: {press_pos} not in {before:?}"
+            );
+            pointer_down(&mut app, layout, press_pos, 10 + u64::from(hold_ms));
+
+            core::with(|c| c.act(UiAction::MatchOver(Box::new(finished_facts()))));
+            for _ in 0..4 {
+                app.update();
+            }
+            if hold_ms > 0 {
+                core::with(|c| c.tick(hold_ms));
+                for _ in 0..4 {
+                    app.update();
+                }
+            }
+            let after = core::with(|c| {
+                let n = &c.shell.snapshot_arc().nodes[&rematch_id];
+                assert_eq!(n.label, "New Room");
+                if hold_ms >= 600 {
+                    assert!(n.enabled, "{tag}: expected enabled after {hold_ms} ms");
+                }
+                c.bounds[&rematch_id]
+            });
+            assert!(
+                contains(after, press_pos),
+                "{tag} hold={hold_ms}: {press_pos} not in {after:?}"
+            );
+            pointer_up(&mut app, layout, press_pos, 10 + u64::from(hold_ms));
+            assert!(
+                on_summary(),
+                "{tag} hold={hold_ms}: releasing a press started on Keep watching must not leave the summary"
+            );
+        }
+
+        // 2) Fresh pointer press and keyboard Enter/Space within the 0.6 s pause do nothing
+        // (and button is dimmed); after the pause both pointer and keyboard work.
+        {
+            let mut app = open_forfeit(size, safe, layout);
+            core::with(|c| {
+                c.move_focus(Some(rematch_id.clone()));
+                c.act(UiAction::MatchOver(Box::new(finished_facts())));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let after = core::with(|c| {
+                let n = &c.shell.snapshot_arc().nodes[&rematch_id];
+                assert_eq!(n.label, "New Room");
+                assert!(
+                    !n.enabled,
+                    "{tag}: button must be dimmed during meaning-change pause"
+                );
+                c.bounds[&rematch_id]
+            });
+
+            core::with(|c| c.tick(300));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(
+                !core::with(|c| c.shell.snapshot_arc().nodes[&rematch_id].enabled),
+                "{tag}: still paused at 300 ms"
+            );
+            // Pointer tap/click during pause: ignored.
+            let mid = rect_center(after);
+            pointer_down(&mut app, layout, mid, 21);
+            pointer_up(&mut app, layout, mid, 21);
+            assert!(
+                on_summary(),
+                "{tag}: pointer press during pause must do nothing"
+            );
+
+            // Keyboard Enter and Space during pause: ignored.
+            let win = primary_win(&mut app);
+            for (key_code, logical_key) in
+                [(KeyCode::Enter, Key::Enter), (KeyCode::Space, Key::Space)]
+            {
+                core::with(|c| c.move_focus(Some(rematch_id.clone())));
+                app.world_mut().write_message(KeyboardInput {
+                    key_code,
+                    logical_key,
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window: win,
+                });
+                for _ in 0..3 {
+                    app.update();
+                }
+                assert!(
+                    on_summary(),
+                    "{tag}: keyboard {key_code:?} during pause must do nothing"
+                );
+            }
+
+            // After 650 ms total, pointer click leaves the summary.
+            core::with(|c| c.tick(350));
+            for _ in 0..4 {
+                app.update();
+            }
+            assert!(
+                core::with(|c| c.shell.snapshot_arc().nodes[&rematch_id].enabled),
+                "{tag}: button must re-enable after pause"
+            );
+            let after_pos = rect_center(core::with(|c| c.bounds[&rematch_id]));
+            pointer_down(&mut app, layout, after_pos, 22);
+            pointer_up(&mut app, layout, after_pos, 22);
+            assert!(
+                !on_summary(),
+                "{tag}: pointer press after pause must leave the summary"
+            );
+        }
+
+        // 3) Keyboard Enter after the 0.6 s pause works too.
+        {
+            let mut app = open_forfeit(size, safe, layout);
+            core::with(|c| c.act(UiAction::MatchOver(Box::new(finished_facts()))));
+            core::with(|c| c.tick(650));
+            for _ in 0..4 {
+                app.update();
+            }
+            core::with(|c| c.move_focus(Some(rematch_id.clone())));
+            let win = primary_win(&mut app);
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Enter,
+                logical_key: Key::Enter,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: win,
+            });
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(
+                !on_summary(),
+                "{tag}: keyboard Enter after pause must leave the summary"
+            );
+        }
+    }
+
+    core::with(|c| *c = core::Core::new());
+}
