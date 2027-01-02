@@ -3806,6 +3806,9 @@ fn spawn_forge_right_compact(
                     e.insert(Hit::Blocker);
                 }
             }
+            if ctx.suggested.as_deref() == Some(id.as_str()) {
+                e.with_children(|card| craft::corners(card, t.amber));
+            }
             e.with_children(|b| {
                 b.spawn(Node {
                     flex_direction: FlexDirection::Row,
@@ -4480,9 +4483,7 @@ fn spawn_hud_actions_compact(
                 Finish::Cooling
             })
             .with_color(Color::WHITE.with_alpha(alpha));
-        let border = if armed {
-            t.ink_border
-        } else if n.enabled {
+        let border = if n.enabled {
             t.ink_border
         } else {
             t.ink_border.with_alpha(0.35)

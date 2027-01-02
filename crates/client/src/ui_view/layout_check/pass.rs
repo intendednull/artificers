@@ -81,6 +81,5 @@ fn tap_again_fits_its_button_and_its_border_runs_out() {
         assert!(half[2] > 35. && half[3] > 35., "{at}: {half:?}");
         core::with(|c| c.tick(950));
         assert!(sides(&mut app).is_empty(), "{at}");
-        core::with(|c| c.shell.rooms.leave());
     }
 }
