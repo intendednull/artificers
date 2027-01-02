@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The server update on top of v0.48.0** (2027-01-01, same `sim_id` and protocol, so no tag; tabs open on v0.47.0 and v0.48.0 go on playing):
+
+- **A turn no longer stalls when another page is late.** The server keeps everything a player has done ahead, for up to 6.7 s, and plays it in order. When a player comes back on a new connection, or somebody else takes over a bot, that turn starts afresh.
+- **A bot whose page goes away in the middle of its turn** still plays it on the next page, and no longer passes.
+- **Matches in turns have a limit on what their record may take on the server:** more than two hours of moves without a pause. A match that reaches it ends as No Contest. Records take about a fourteenth of the space they did.
+- **Rooms move to a new server 16 MiB at a time,** not 32. In a test on one computer, a full server with 291 rooms was empty in under a second.
+
 **v0.48.0 · SIM 47 · room protocol 12** (2027-01-01; the simulation and the protocol are those of v0.47.0):
 
 - **Hosts can choose a second finale, the Alchemical Storm,** under Match Rules → Sudden Death, in turns and in both Live modes. Rising Lava Tide stays the default in every new room and one-tap fight; a rematch keeps what its host chose. `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` takes it out again. See [the weather rules](creative-design.md#alchemical-storm).
@@ -174,8 +181,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **The comparison button in Try combos stays inside its frame** on the narrowest phones, even behind an open dialog; the book's name shortens before anything else does.
 - **Reloading the page returns a player to a Live Trial,** as long as the room still has the trial's start, about its first three minutes: the page replays it (0.6 s for 170 s with six seats, without a picture).
   Before, only the first 30 s worked. Later than that needs a snapshot restore for Live Trials, as the Lab has (backlog).
-- **The relay's memory has a ceiling for everything it keeps:** 161 MiB resident with every pool full (256 MiB machine). Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
-  oldest pages go first, a Lab's before a trial's. Rooms move to a new server in turn, within 32 MiB on each side, and play on while they wait.
+- **The relay's memory has a ceiling for everything it keeps:** 183 MiB resident with every pool full, 211 MiB while rooms move as well (256 MiB machine). The sum stands beside the limits in `crates/relay/src/shares.rs`. Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
+  oldest pages go first, a Lab's before a trial's. The records of matches in turns are kept in the same pages, 24 MiB for the server and 8 MiB for an address; 256 KiB belong to each match from its start. With less than 4 MiB left, new rooms go to another server. Rooms move to a new server in turn, within 16 MiB on each side, and play on while they wait.
 - **"What did my spell do?" has an answer too.** The Workshop counts "Since this shot: 48", pools and burning included, on phones as well. The match summary says "79 damage, 53 indirect" (pools, fire, falls and the tide that
   count for you), and the cast log splits every cast the same way: "2 direct + 4 indirect · self-hit: 10 direct". The log counts damage for a player's latest cast, so an older pool can count for a newer one.
 - **A trap goes off in the Workshop's preview:** the dummy walks into it after a moment (`ui_view/testbox/trap.rs`). In Practice it still stands still; walking there needs SIM 45.
