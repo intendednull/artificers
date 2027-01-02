@@ -66,10 +66,3 @@ export function seat_lock_release() {
   letGo?.();
   letGo = null;
 }
-
-// A page that was left can sleep on for the back button, and would keep the seat from the one that replaces it.
-globalThis.addEventListener?.('pagehide', () => {
-  letGo?.();
-  letGo = null;
-});
-globalThis.addEventListener?.('pageshow', (e) => { if (e.persisted && wanted) grab(wanted, {}); });

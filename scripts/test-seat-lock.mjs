@@ -4,10 +4,8 @@ const A = 'ab'.repeat(16), B = 'cd'.repeat(16);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 const page = async () => {
-  const events = new EventTarget();
-  globalThis.addEventListener = events.addEventListener.bind(events);
   const lock = await import('../crates/client/src/seat_lock.js?page=' + ++n);
-  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release, events };
+  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release };
 };
 /** As the game does: on every frame, for the token in the storage at that moment. */
 async function decide(p, token) {
@@ -68,19 +66,6 @@ assert(d.answer === 0 && d.ms < 100, 'a browser that was closed is back at once'
 reopened.close();
 await sleep(20);
 
-// A page that is left sleeps and lets go of the seat. Woken by the back button it has it again, if it is free.
-const left = await page();
-left.hold(A);
-await sleep(20);
-left.events.dispatchEvent(new Event('pagehide'));
-await sleep(20);
-assert.equal((await names()).length, 0, 'asleep');
-left.events.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
-await sleep(20);
-assert.equal((await names()).length, 1, 'awake again');
-left.close();
-await sleep(20);
-
 // The page freezes as the game starts. That must neither lose a free seat nor take one from another tab.
 const freeze = (ms) => { for (const end = performance.now() + ms; performance.now() < end;); };
 const frozen = await page();
@@ -110,5 +95,5 @@ for (const [why, request] of Object.entries(requests)) {
   p.close();
 }
 Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
-console.log('One tab per seat: idle, changed, reloaded, reopened, sleeping, frozen and lockless tabs');
+console.log('One tab per seat: idle, changed, reloaded, reopened, frozen and lockless tabs');
 process.exit(0);

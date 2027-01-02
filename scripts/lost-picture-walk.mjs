@@ -595,21 +595,22 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   console.log(`lost-picture: PASS ${JSON.stringify({ part: 'watching', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}`, dialog: texts[0] })}`);
 }
 
+// When each page asked for a lock and when the browser answered.
+const TIMES = `(() => {
+  const request = globalThis.LockManager?.prototype.request;
+  if (!request) return;
+  const times = window.__lockTimes = [], now = () => Math.round(performance.now());
+  LockManager.prototype.request = function (name, options, f) {
+    const asked = now();
+    return request.call(this, name, options, (lock) => { times.push([asked, now(), !!lock]); return f(lock); });
+  };
+})()`;
+
 /** One tab plays. Others of the same browser load in every way there is, and the seat stays where it is. */
 async function otherTabs({ player, host, tab, send, until, log, phase, shot, live, pageUrl, pic }) {
   const report = { part: 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
   const seat = (await player.game()).your_seats;
   const reconnects = (await player.game()).reconnects;
-  // When each page asked for a lock and when the browser answered.
-  const TIMES = `(() => {
-    const request = globalThis.LockManager?.prototype.request;
-    if (!request) return;
-    const times = window.__lockTimes = [], now = () => Math.round(performance.now());
-    LockManager.prototype.request = function (name, options, f) {
-      const asked = now();
-      return request.call(this, name, options, (lock) => { times.push([asked, now(), !!lock]); return f(lock); });
-    };
-  })()`;
   await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
   const raw = async (p, tag) => shot.raw(p, tag, (await send('Page.captureScreenshot', { format: 'png' }, p.sid)).data);
   const loaded = (p, old) => until(`${p.name} loaded`, async () => {
@@ -781,6 +782,7 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
   async function run(early) {
     const seat = (await player.game()).your_seats;
     const failures = [];
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
     const seated = async (why, ms = 25_000) => until(`${why}: the player in the seat`, async () => {
       const g = await player.game().catch(() => null);
       return g?.running && !g.catching_up && JSON.stringify(g.your_seats) === JSON.stringify(seat);
@@ -802,7 +804,8 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
       } catch (e) {
         failures.push(why);
         const found = await player.eval(`({ screen: window.__artificers_ui?.snapshot().active_screen, stored: localStorage.getItem('artificers.seat.v1') !== null,
-          watched: sessionStorage.getItem('artificers.watch.room') !== null, p2p: location.hash.startsWith('#p2p') })`).catch(() => null);
+          watched: sessionStorage.getItem('artificers.watch.room') !== null, p2p: location.hash.startsWith('#p2p'), locks: window.__lockTimes,
+          told: Object.values(window.__artificers_ui?.snapshot().nodes ?? {}).some((n) => n.label === 'Room is open in another tab') })`).catch(() => null);
         log(`RACE FAIL: ${why}: ${e.message}; the player's page: ${JSON.stringify(found)}, ${await holders()} holds the seat`);
       }
       // For the next case, whatever became of this one: the player alone in the seat.
@@ -815,13 +818,11 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
     await check('the player joined while another tab loaded', async () => {
       await alone(early, 'joined');
     });
-    await check('the player goes to another address and comes back', async () => {
-      assert(await leave(), 'the page that was left still holds the seat');
-      await enter();
-      await seated('came back');
-    });
-    for (const [why, hash, before] of [
-      ['a watching tab loads while the player reloads', '', "sessionStorage.setItem('artificers.watch.room', 'ABC234')"],
+    const watched = ['a watching tab loads while the player reloads', '', "sessionStorage.setItem('artificers.watch.room', 'ABC234')"];
+    // RACE_REPEAT=10 plays only this one, so often.
+    const repeat = Number(process.env.RACE_REPEAT ?? 0);
+    for (const [why, hash, before] of repeat ? Array(repeat).fill(watched) : [
+      watched,
       ['a direct invitation loads while the player reloads', '#p2p=none', ''],
     ]) {
       await check(why, async () => {
@@ -839,6 +840,16 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
         } finally { await close(other); }
       });
     }
+    if (repeat) {
+      console.log(`lost-picture: the watching case: ${repeat - failures.filter((w) => w === watched[0]).length} of ${repeat} pass`);
+      assert.deepEqual(failures, []);
+      return;
+    }
+    await check('the player goes to another address and comes back', async () => {
+      assert(await leave(), 'the page that was left still holds the seat');
+      await enter();
+      await seated('came back');
+    });
     await check('the old page needs three seconds to go', async () => {
       // The idle tab stands for it: it is next in line for the lock and lets go of it when told.
       const found = await tab.eval(`(async () => {
