@@ -21,10 +21,15 @@ walk() { # group, name, arguments
   ran=$((ran + 1))
   mkdir -p "$out/$name"
   echo "== $name"
-  if ! timeout 15m node scripts/ui-walk.mjs "$@" ${DIST:+--dist "$DIST"} --shots "$out/$name" 2>&1 | tee "$out/$name.log"; then
-    failed=$((failed + 1))
-    echo "== $name FAILED"
-  fi
+  # Once in a while the bots end the match before the player is out of it, and there is nothing to return to. Only
+  # that plays again, at most twice; every other failure counts at once.
+  for try in 1 2 3; do
+    if timeout 15m node scripts/ui-walk.mjs "$@" ${DIST:+--dist "$DIST"} --shots "$out/$name" 2>&1 | tee "$out/$name.log"; then return 0; fi
+    grep -q 'PLAY AGAIN: ' "$out/$name.log" || break
+    echo "== $name: match $try ended too early"
+  done
+  failed=$((failed + 1))
+  echo "== $name FAILED"
 }
 turns=(--e2e --lost-picture)
 live=(--e2e --live --lost-picture)

@@ -180,6 +180,8 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   const agree = (after, ms = 90_000) => until('equal worlds on both pages', async () => {
     if (!live) for (const p of [A, B]) await pass(p);
     const pair = await both();
+    // The bots may end it first. Then the result has to be the same.
+    if (part === 'out' && pair.every((g) => g.outcome)) { assert.deepEqual(pair[0].outcome, pair[1].outcome); return at(pair[0]); }
     if (!pair.every((g) => at(g) > after) || at(pair[0]) !== at(pair[1])) return false;
     assert.equal(last(pair[0]), last(pair[1]), 'the two pages show different worlds');
     return at(pair[0]);
@@ -301,7 +303,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     const seat = human(await A.game('state'))[0];
     const health = async () => {
       const { nodes } = await A.snap();
-      return [0, 1, 2].map((k) => Number(nodes[`hud.artificer.${k}.hp`]?.value));
+      return [0, 1, 2, 3].map((k) => Number(nodes[`hud.artificer.${k}.hp`]?.value));
     };
     const hp = async () => (await health())[seat];
     let last = '', turn = -1, n = 0;
@@ -325,7 +327,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
       const g = await A.game('state');
       const now = await health();
       if (String(now) !== shown) { shown = String(now); log(`turn ${g.turn}: health ${shown}, own ${last}`); }
-      assert(!g.outcome, `the match ended too early, in turn ${g.turn}, health ${shown}`);
+      assert(!g.outcome, `PLAY AGAIN: the match ended too early, in turn ${g.turn}, health ${shown}`);
       if (now[seat] === 0) return true;
       await castAtFeet();
       await pass(B);
@@ -333,7 +335,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     }, 420_000);
     await until('a turn of somebody else', async () => {
       const g = await A.game('state');
-      assert(!g.outcome, 'the match ended together with the player');
+      assert(!g.outcome, 'PLAY AGAIN: the match ended together with the player');
       return g.running && g.phase === 'Action';
     });
     await frames(A, 5);
