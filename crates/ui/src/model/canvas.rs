@@ -1100,7 +1100,17 @@ impl UiModel {
         result
     }
 
+    /// Nobody has painted, changed, opened or tried to save anything yet.
+    fn canvas_untouched(&self) -> bool {
+        let c = &self.canvas;
+        !c.dirty && !c.expanded && c.saved_slot.is_none() && c.active_stroke.is_none()
+    }
+
     pub(super) fn canvas_errors(&self, v: &mut View) {
+        // An empty page is no mistake. The line at the top already says what a map needs.
+        if self.canvas_untouched() {
+            return;
+        }
         for f in &self.canvas_assessment().failures {
             if let Some(id) = ids::ERR_CANVAS_RULE.named(f.rule) {
                 v.error(id, &f.message);
@@ -1263,7 +1273,10 @@ impl UiModel {
             UiNode::new(Role::Badge, "Validator")
                 .sel(c.expanded)
                 .val(status)
-                .err((!fails.is_empty()).then(|| "map invalid".to_owned()))
+                .err(
+                    (!fails.is_empty() && !self.canvas_untouched())
+                        .then(|| "map invalid".to_owned()),
+                )
                 .tip("Checks spawn count, headroom, safe footing, and 12–72% terrain density."),
         );
         self.canvas_errors(v);
