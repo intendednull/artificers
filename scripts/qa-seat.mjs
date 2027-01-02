@@ -1359,7 +1359,8 @@ class QaSeat {
         while (g.w === was && Date.now() - t0 < Number(cmd.limit ?? 40000)) { await sleep(8); g = await see(); }
         const t1 = Date.now(); note(g.w === was ? 'never changed' : 'changed');
         if (cmd.held) { await sleep(Number(cmd.after ?? 120)); await up(); g = await see(); note('up'); }
-        for (const at of cmd.taps ?? []) { while (Date.now() - t1 < at) { g = await see(); note(); await sleep(8); } pt.id = this.nextTouchId++; await down(); await sleep(45); await up(); g = await see(); note('tap at ' + (Date.now() - t1)); }
+        // An ordinary click: down for at least a frame, and nothing asked of the page between two of them.
+        for (const at of cmd.taps ?? []) { await sleep(Math.max(0, at - (Date.now() - t1))); pt.id = this.nextTouchId++; const t = Date.now() - t1; await down(); await this.synced(); await sleep(30); await up(); await this.synced(); const t2 = Date.now() - t1; g = await see(); note(`tap from ${t} to ${t2}`); }
         for (const t2 = Date.now(); Date.now() - t2 < Number(cmd.look ?? 2500);) { g = await see(); note(); await sleep(15); }
         await writeFile(join(this.dir, 'eval.json'), JSON.stringify({changed_ms: t1 - t0, line}));
         return;

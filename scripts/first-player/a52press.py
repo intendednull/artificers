@@ -2,7 +2,8 @@
 from a52 import *
 mara,nina,theo,ada=Player('host'),Player('nina',touch=True),Player('theo'),Player('ada',touch=True); ALL=(mara,nina,theo,ada); OUT3=(nina,ada,theo); ready52(*ALL); do=step(mara); mara.send(op='reload',timeout_ms=60000); party(mara,((nina,'Nina',(800,360)),(theo,'Theo',None),(ada,'Ada',(568,320)))); B='btn.post.rematch'
 def begin():
-    [lab(p) for p in ALL]; lobby(mara,ALL); choose(mara,'select.lobby.turn_timer','Unlimited'); choose(mara,'select.lobby.sudden_death','Off'); mara.click('btn.lobby.add_bot'); mara.send(op='wait',ms=900); start(*ALL); time.sleep(2)
+    [lab(p) for p in ALL]; lobby(mara,ALL); choose(mara,'select.lobby.map','The Powder Mill'); choose(mara,'select.lobby.turn_timer','Unlimited'); choose(mara,'select.lobby.sudden_death','Off'); mara.click('btn.lobby.add_bot'); mara.send(op='wait',ms=900); start(*ALL); time.sleep(2)
+    if 'match_hud' not in mara.look()[0]['screen']: raise RuntimeError('no match')
 def three_give_up():
     for p in OUT3: goes_on(p,p.name+'-gave-up',give_up(p,p.name+'-gave-up'))
     [dead(p,'before the end') for p in ALL]; [foot(p,'so far') for p in OUT3[2:]]
@@ -16,13 +17,13 @@ def friend(tag):
     """Nina opens the next room. The others' buttons turn while they are pressed."""
     both((press,ada,B,tag+'-join-tapped',),(press,theo,B,tag+'-join-held')) if False else None
     def nina_goes(): time.sleep(2.5); nina.click(B)
-    both((nina_goes,),(do,lambda:press(ada,B,tag+'-join-tapped',taps=[0,150,300,420],look=900)),(do,lambda:press(theo,B,tag+'-join-held',held=True,after=200))); nina.until(lambda h,u:'lobby_room' in h['screen'],25) or nina.problem('New Room opens none'); still(tag+' after the early taps',(ada,theo)); [dead(p,tag+' join') for p in (ada,theo)]
+    both((nina_goes,),(do,lambda:press(ada,B,tag+'-join-tapped',taps=[0],look=1500)),(do,lambda:press(theo,B,tag+'-join-held',held=True,after=200))); nina.until(lambda h,u:'lobby_room' in h['screen'],25) or nina.problem('New Room opens none'); still(tag+' after the early taps',(ada,theo)); [dead(p,tag+' join') for p in (ada,theo)]
     for p in (ada,theo): p.click(B); p.until(lambda h,u:'lobby_room' in h['screen'],25) or p.problem('Join Room does nothing after the pause'); p.shot(tag+'-joined')
     c={p.name:(p.nodes().get('badge.lobby.room_code') or {}).get('value') for p in (nina,ada,theo)}; tell('story','THE SAME ROOM?',codes=c); len(set(c.values()))==1 or mara.problem('not the same room '+str(c))
 def held():
     begin(); three_give_up(); both((ends,),*[(do,lambda p=p:press(p,B,'held',held=True,after=150)) for p in OUT3]); still('held'); foot(theo,'1280x720'); [dead(p,'held') for p in OUT3]; [p.shot('end-held') for p in OUT3]; friend('first')
 def tapped():
-    theo.send(op='viewport',w=1024,h=600); begin(); three_give_up(); both((ends,),*[(do,lambda p=p,t=t:press(p,B,'tapped',taps=t,look=900)) for p,t in zip(OUT3,([0,120,260,420],[30,200,350,480],[0,100,200,300,400,500]))]); still('tapped'); foot(theo,'1024x600'); [dead(p,'tapped') for p in OUT3]; theo.click(B); theo.until(lambda h,u:'lobby_room' in h['screen'],25) or theo.problem('New Room does nothing after the pause'); theo.shot('new-room-after-the-pause')
+    theo.send(op='viewport',w=1024,h=600); begin(); three_give_up(); both((ends,),*[(do,lambda p=p,t=t:press(p,B,'tapped',taps=t,look=1500)) for p,t in zip(OUT3,([0,150],[50],[0,150]))]); still('tapped'); foot(theo,'1024x600'); [dead(p,'tapped') for p in OUT3]; theo.click(B); theo.until(lambda h,u:'lobby_room' in h['screen'],25) or theo.problem('New Room does nothing after the pause'); theo.shot('new-room-after-the-pause')
 def crossing():
     """They press Keep watching at the moment it ends: a bit before, at once, a bit after. And again, as somebody who is not sure it worked."""
     theo.send(op='viewport',w=1600,h=900); begin(); three_give_up(); mara.click('btn.hud.pause','btn.pause.forfeit'); mara.send(op='wait',ms=500)

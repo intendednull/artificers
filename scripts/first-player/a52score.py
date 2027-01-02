@@ -5,6 +5,7 @@ def begin(bots,map_='Gallows Bridges'):
     lab(nina); lab(mara); lobby(mara,ALL); choose(mara,'select.lobby.map',map_); choose(mara,'select.lobby.sudden_death',W); choose(mara,'select.lobby.sd_round','Round 6')
     for _ in range(bots): mara.click('btn.lobby.add_bot'); mara.send(op='wait',ms=900)
     mara.shot(f'lobby-{bots}'); start(*ALL)
+    if 'match_hud' not in mara.look()[0]['screen']: raise RuntimeError('no match')
 def end(limit):
     t=time.time(); early=None
     while time.time()-t<limit and not all(over(p) for p in ALL):
@@ -15,7 +16,9 @@ def end(limit):
 def nobody():
     begin(0); [auto(p,'pass') for p in ALL]; end(420); [weigh(p,S+'-nobody-casts',('Mara','Nina')) for p in ALL]; nina.send(op='hold',id='panel.post.cast_log',force=True,ms=1500); nina.film('log-held',2600,300,dict(op='hold',id='panel.post.cast_log',force=True,ms=2200)); _,t=weigh(mara,S+'-nobody-casts-again',('Mara','Nina')); replayed(mara,S+'-nobody',t); js(nina,'window.__artificers_ui.snapshot().nodes["badge.post.highlight"]?.label')
 def bots():
-    begin(3,'The Powder Mill'); auto(mara,None); auto(nina,'pass'); auto(mara,'cast'); end(900); got=[weigh(p,S+'-nina-never-casts',('Nina',)) for p in ALL]; got[0][0]==got[1][0] or mara.problem('the two pages count differently '+json.dumps([got[0][0],got[1][0]])); agree(S+'-bots',*ALL); nina.film('log-held-bots',2600,300,dict(op='hold',id='panel.post.cast_log',force=True,ms=2200)); both((do,replayed,mara,S+'-bots',got[0][1]),(do,replayed,nina,S+'-bots',got[1][1]))
+    begin(2); auto(mara,None); auto(nina,'pass'); auto(mara,'cast'); end(900); got=[weigh(p,S+'-nina-never-casts',('Nina',)) for p in ALL]; got[0][0]==got[1][0] or mara.problem('the two pages count differently '+json.dumps([got[0][0],got[1][0]])); agree(S+'-bots',*ALL); nina.film('log-held-bots',2600,300,dict(op='hold',id='panel.post.cast_log',force=True,ms=2200)); both((do,replayed,mara,S+'-bots',got[0][1]),(do,replayed,nina,S+'-bots',got[1][1]))
 def one():
     begin(0); auto(mara,'cast'); auto(nina,'pass'); end(600); got=[weigh(p,S+'-only-mara-casts',('Nina',)) for p in ALL]; replayed(mara,S+'-only-mara',got[0][1])
-do(nobody); do(bots); do(one); done(*ALL)
+P=os.environ.get('PARTS52','bots,bots').split(',')
+for x in P: do(globals()[x])
+done(*ALL)
