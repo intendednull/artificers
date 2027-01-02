@@ -1,8 +1,8 @@
 // Tabs of one browser share the stored seat, and one that loads must not take it from the one that plays. The playing
 // page holds a Web Lock named after its seat. The browser lets go of it when the tab closes, reloads or crashes, and
 // nobody has to ask a tab that is hidden or hangs. Without Web Locks every page may take the seat.
-const NOTE = 'artificers.seat.tab';
-const locks = globalThis.navigator?.locks;
+// The first browsers with locks could not limit the wait for one.
+const locks = globalThis.AbortSignal?.timeout && globalThis.navigator?.locks;
 let wanted = '', letGo = null;
 /** 0 = may take the stored seat, 1 = another tab plays in it, 2 = not known yet. */
 let answer = 0;
@@ -35,12 +35,10 @@ export function seat_lock_hold(token) {
   if (!locks || wanted === name) return;
   seat_lock_release();
   wanted = name;
-  try { sessionStorage.setItem(NOTE, name); } catch {}
   grab(name, {});
 }
 
 export function seat_lock_release() {
-  try { if (wanted) sessionStorage.removeItem(NOTE); } catch {}
   wanted = '';
   letGo?.();
   letGo = null;
@@ -50,16 +48,11 @@ export const seat_lock_answer = () => answer;
 
 // Asked as the scripts load, so that the answer is there before the game is.
 async function ask() {
-  let mine = false;
-  try {
-    wanted = nameOf(JSON.parse(localStorage.getItem('artificers.seat.v1')).token);
-    mine = sessionStorage.getItem(NOTE) === wanted;
-  } catch {}
+  try { wanted = nameOf(JSON.parse(localStorage.getItem('artificers.seat.v1')).token); } catch {}
   if (!wanted || !locks) return;
   answer = 2;
-  let ours = await grab(wanted, { ifAvailable: true });
-  // Before a reload this tab had it: the old page may take a moment to go. A duplicated tab waits in vain.
-  if (!ours && mine) ours = await grab(wanted, { signal: AbortSignal.timeout(1000) });
+  // The page of a tab that was just closed or reloaded may take a moment to go. Meanwhile the game is loading.
+  const ours = await grab(wanted, { signal: AbortSignal.timeout(1000) });
   if (!ours) seat_lock_release();
   answer = ours ? 0 : 1;
 }
