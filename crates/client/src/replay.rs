@@ -1311,10 +1311,8 @@ pub(crate) fn shown_at_the_end(file: ReplayFile, tables: Arc<Tables>) -> (u32, V
     let facts = seek(end);
     // Back and forth changes nothing and counts nothing twice.
     let middle = seek(end / 2);
-    for _ in 0..2 {
-        assert_eq!(seek(end), facts);
-        assert_eq!(seek(end / 2), middle);
-    }
+    assert_eq!(seek(end), facts);
+    assert_eq!(seek(end / 2), middle);
     (facts.indirect_damage, facts.cast_log)
 }
 

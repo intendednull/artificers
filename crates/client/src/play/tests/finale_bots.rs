@@ -301,26 +301,13 @@ censuses! {
 }
 
 /// The saved file, opened and played again, and the viewer with the log and the total that it shows.
-#[test]
-fn a_replay_tells_what_the_summary_and_the_cast_log_told() {
+fn retold(matches: &[(Option<Calamity>, usize, u64)]) {
     let tables = real_catalog().tables.clone();
-    let (mut kos, mut finales) = (0, 0);
-    // Duels with either finale, one without, and four players on their own and in teams.
-    let matches = [
-        (1, 0, 7_001),
-        (1, 3, 7_004),
-        (1, 6, 7_009),
-        (2, 0, 7_001),
-        (2, 6, 7_009),
-        (0, 1, 7_001),
-        (0, 2, 8_002),
-        (0, 1, 8_001),
-    ];
-    for (finale, map, seed) in matches {
-        let finale = &FINALES[finale];
+    let mut kos = 0;
+    for &(finale, map, seed) in matches {
         let at = format!("{finale:?}, map {map}");
-        let mut played = play(map, seed, *finale, false, |_, _| {});
-        finales += u32::from(played.room.score.finale);
+        let mut played = play(map, seed, finale, false, |_, _| {});
+        assert_eq!(played.room.score.finale, finale.is_some(), "{at}");
         let Needs::Finished(outcome) = played.room.world.needs() else {
             panic!("{at}: no end");
         };
@@ -380,5 +367,32 @@ fn a_replay_tells_what_the_summary_and_the_cast_log_told() {
             );
         }
     }
-    assert!(kos > 0 && finales > 2, "{kos} knockouts, {finales} finales");
+    assert!(kos > 0, "nobody was knocked out");
+}
+
+#[test]
+fn a_replay_tells_the_same_of_a_duel_in_the_lava() {
+    let lava = FINALES[1];
+    retold(&[(lava, 2, 7_102), (lava, 13, 7_113)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_a_duel_in_the_storm() {
+    let storm = FINALES[2];
+    retold(&[(storm, 2, 7_102), (storm, 10, 7_010)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_a_duel_without_a_finale() {
+    retold(&[(None, 1, 7_001)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_four_on_their_own() {
+    retold(&[(None, 2, 8_002)]);
+}
+
+#[test]
+fn a_replay_tells_the_same_of_two_teams() {
+    retold(&[(None, 1, 8_001)]);
 }
