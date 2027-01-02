@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The server update on top of v0.48.0** (2027-01-01, same `sim_id` and protocol, so no tag; tabs open on v0.47.0 and v0.48.0 go on playing):
+
+- **A turn no longer stalls when another page is late.** The server keeps everything a player has done ahead, for up to 6.7 s, and plays it in order. When a player comes back on a new connection, or somebody else takes over a bot, that turn starts afresh.
+- **A bot whose page goes away in the middle of its turn** still plays it on the next page, and no longer passes.
+- **Matches in turns have a limit on what their record may take on the server:** more than two hours of moves without a pause. A match that reaches it ends as No Contest. Records take about a fourteenth of the space they did.
+- **Rooms move to a new server 16 MiB at a time,** not 32. In a test on one computer, a full server with 291 rooms was empty in under a second.
+
 **v0.48.0 · SIM 47 · room protocol 12** (2027-01-01; the simulation and the protocol are those of v0.47.0):
 
 - **Hosts can choose a second finale, the Alchemical Storm,** under Match Rules → Sudden Death, in turns and in both Live modes. Rising Lava Tide stays the default in every new room and one-tap fight; a rematch keeps what its host chose. `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` takes it out again. See [the weather rules](creative-design.md#alchemical-storm).
@@ -23,7 +30,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **The card of a spell stands still on a desktop** while its countdown runs: it is placed by its real size, not by a guess.
 - **Tabs of one browser no longer take or forget each other's seat.** Players who are out, wait to drop in again or look on after giving up come back to their own after a reload.
 - **A long evening on one server leaves nothing behind:** after 3,600 rooms and 1,440 parties its memory had grown by about half a megabyte ([numbers](playtest/coverage-map.md)).
-- **Checks:** the full release checks passed on `fe674909` (run 53230462007), all eleven browser suites included. Played in eight stories on `fca1c980` (before the changes to seats and to the Anvil's row of controls): the Storm in turns, Live Trial and Usurp to its last phase with two or three players and a watcher, two tabs still open on v0.47.0, a failed room, Try swap, the card, the lost picture. Built by Claude Opus 5.6, GPT-6.3 Astra and Gemini 4 Neon, each reviewed by another model.
+- **Checks:** the full release checks passed on `fe674909` (run 53230462007), all eleven browser suites included. Two jobs needed a second attempt on the same commit: a click in the shared Lab walk met a summary button that had just moved, and the new test of a long evening lost a connection on a loaded runner. Both are being looked into. Played in eight stories on `fca1c980` (before the changes to seats and to the Anvil's row of controls): the Storm in turns, Live Trial and Usurp to its last phase with two or three players and a watcher, two tabs still open on v0.47.0, a failed room, Try swap, the card, the lost picture. Built by Claude Opus 5.6, GPT-6.3 Astra and Gemini 4 Neon, each reviewed by another model.
 - **Known:** burns and falls that the Storm caused can count as self-damage in the summary. The dialog after a lost picture promises the way back also in a Live Trial older than three minutes, where the relay refuses it. On a desktop a line in Crater Fan's card runs past its edge (older). All three come next.
   Not tested: real phones; the Storm in turns past round 8.
 
@@ -174,8 +181,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **The comparison button in Try combos stays inside its frame** on the narrowest phones, even behind an open dialog; the book's name shortens before anything else does.
 - **Reloading the page returns a player to a Live Trial,** as long as the room still has the trial's start, about its first three minutes: the page replays it (0.6 s for 170 s with six seats, without a picture).
   Before, only the first 30 s worked. Later than that needs a snapshot restore for Live Trials, as the Lab has (backlog).
-- **The relay's memory has a ceiling for everything it keeps:** 161 MiB resident with every pool full (256 MiB machine). Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
-  oldest pages go first, a Lab's before a trial's. Rooms move to a new server in turn, within 32 MiB on each side, and play on while they wait.
+- **The relay's memory has a ceiling for everything it keeps:** 183 MiB resident with every pool full, 211 MiB while rooms move as well (256 MiB machine). The sum stands beside the limits in `crates/relay/src/shares.rs`. Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
+  oldest pages go first, a Lab's before a trial's. The records of matches in turns are kept in the same pages, 24 MiB for the server and 8 MiB for an address; 256 KiB belong to each match from its start. With less than 4 MiB left, new rooms go to another server. Rooms move to a new server in turn, within 16 MiB on each side, and play on while they wait.
 - **"What did my spell do?" has an answer too.** The Workshop counts "Since this shot: 48", pools and burning included, on phones as well. The match summary says "79 damage, 53 indirect" (pools, fire, falls and the tide that
   count for you), and the cast log splits every cast the same way: "2 direct + 4 indirect · self-hit: 10 direct". The log counts damage for a player's latest cast, so an older pool can count for a newer one.
 - **A trap goes off in the Workshop's preview:** the dummy walks into it after a moment (`ui_view/testbox/trap.rs`). In Practice it still stands still; walking there needs SIM 45.

@@ -206,7 +206,7 @@ fn a_large_room_is_not_passed_over_for_long() {
     });
     let tx = start(&rt, "m-old", Siblings::Static(vec![to.to_string()]));
     // 24 x 1 MiB + 1 x 8 MiB = 32 MiB shared pool, plus 16 small rooms (16 x 64 KiB = 1 MiB
-    // handoff weight) so total outgoing handoff weight exceeds 32 MiB.
+    // handoff weight): twice the outgoing budget of 16 MiB and a little more.
     for i in 0..24u8 {
         let code = format!("SMA{i:03}");
         assert_eq!(put(tx.internal_addr, &code, &room(&code, i, 1)), 200);
@@ -292,13 +292,13 @@ fn a_wrong_length_releases_the_budget() {
     s.write_all(&good).unwrap();
     s.write_all(b"\r\n0\r\n\r\n").unwrap();
     assert_eq!(status(s), 200);
-    // The whole budget is free again: three large rooms at once, without a long wait.
+    // The whole budget is free again: two large rooms at once, without a long wait.
     let begin = Instant::now();
-    let jobs: Vec<_> = (0..3u8)
+    let jobs: Vec<_> = (0..2u8)
         .map(|i| {
             std::thread::spawn(move || {
                 let code = format!("BGGR0{i}");
-                put(to, &code, &room(&code, 10 + i, 8))
+                put(to, &code, &room(&code, 10 + i, 7))
             })
         })
         .collect();
@@ -341,9 +341,9 @@ fn busy_sibling_beside_refusing_sibling_retries_without_losing_room() {
     );
     assert_eq!(put(tx.internal_addr, "MX0001", &room("MX0001", 5, 1)), 200);
 
-    // Fill rx's 32 MiB incoming budget with 4 incomplete 8 MiB senders.
+    // Fill rx's 16 MiB incoming budget with 2 incomplete 8 MiB senders.
     let mut incomplete = vec![];
-    for i in 0..4 {
+    for i in 0..2 {
         let mut s = head(
             rx.internal_addr,
             &format!("HOLD{i:02}"),

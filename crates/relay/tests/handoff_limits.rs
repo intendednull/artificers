@@ -18,7 +18,7 @@ use relay::siblings::Siblings;
 use relay::{Config, Relay};
 
 const SIM_ID: u64 = 1;
-const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
+const HANDOFF_BUDGET_BYTES: usize = 16 << 20;
 const CHILD_ROLE_ENV: &str = "ARTIFICERS_HANDOFF_MEM_ROLE";
 const CHILD_PEER_ENV: &str = "ARTIFICERS_HANDOFF_MEM_PEER";
 
@@ -203,8 +203,8 @@ fn sender_large_handoffs_respect_byte_budget_and_keep_deferred_room_responsive()
         .unwrap();
 
     // Load 4 rooms x 8 MiB (32 MiB shared pool) + 1 small room (32 KiB floor, 64 KiB handoff
-    // weight). With a 32 MiB outgoing budget, at most 4 can export simultaneously while the 5th
-    // defers and keeps serving its connected player.
+    // weight). With a 16 MiB outgoing budget, at most 2 can export simultaneously while the others
+    // defer and keep serving their connected players.
     let total_rooms = 5usize;
     let mut players = Vec::new();
     for i in 0..total_rooms {
@@ -244,7 +244,7 @@ fn sender_large_handoffs_respect_byte_budget_and_keep_deferred_room_responsive()
 
     relay.drain();
 
-    // Ping all 5 players while the first 4 hand off (600 ms); the deferred 5th room must answer
+    // Ping all 5 players while the first 2 hand off (600 ms); the deferred rooms must answer
     // Pong promptly instead of waiting behind the first wave.
     let ping = encode(&ClientMsg::Ping);
     let mut last_ping = Instant::now() - Duration::from_secs(1);
@@ -277,12 +277,12 @@ fn sender_large_handoffs_respect_byte_budget_and_keep_deferred_room_responsive()
 
     let observed_peak = peak.load(Ordering::SeqCst);
     assert!(
-        observed_peak <= 4,
-        "sending handoffs exceeded 32 MiB byte budget: peak={observed_peak}"
+        observed_peak <= 2,
+        "sending handoffs exceeded 16 MiB byte budget: peak={observed_peak}"
     );
     assert_eq!(
-        observed_peak, 4,
-        "expected 4 parallel handoffs within 32 MiB"
+        observed_peak, 2,
+        "expected 2 parallel handoffs within 16 MiB"
     );
     assert!(
         players.iter().any(|(_, pongs)| *pongs >= 2),
@@ -369,8 +369,8 @@ fn deferred_room_answers_without_pause_before_its_handoff_starts() {
         }))
         .unwrap();
 
-    // 4 x 8 MiB (32 MiB) + 1 small room (64 KiB handoff weight) exceeds the 32 MiB budget,
-    // so 4 rooms start handoff in wave 1 (3 s) while 1 room is deferred until wave 2.
+    // 4 x 8 MiB (32 MiB) + 1 small room (64 KiB handoff weight) exceeds the 16 MiB budget, so
+    // 2 rooms start handoff in wave 1 (3 s) while the others are deferred to waves 2 and 3.
     let total_rooms = 5usize;
     let mut players: Vec<(String, WsNative, Vec<Instant>)> = Vec::new();
     for i in 0..total_rooms {
@@ -586,21 +586,21 @@ fn sender_handoff_budget_includes_live_history_bytes() {
         }))
         .unwrap();
 
-    // 4 live rooms x (7 MiB files + 768 KiB history = 7.75 MiB each) + 1 lobby room x 3 MiB files:
-    // files alone = 31 MiB (fits in 32 MiB), files + history = 34 MiB (exceeds 32 MiB budget).
-    for i in 0..4usize {
+    // 2 live rooms x (7 MiB files + 768 KiB history = 7.75 MiB each) + 1 lobby room x 2 MiB files:
+    // files alone = 16 MiB (fits in 16 MiB), files + history = 17.5 MiB (exceeds 16 MiB budget).
+    for i in 0..2usize {
         let code = format!("K{i:05}");
         let body = export_live_room_with_history_and_blobs(&code, i as u8 + 1, 7);
         assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
     }
-    let extra = export_room_with_blobs("K00004", 9, 3);
+    let extra = export_room_with_blobs("K00004", 9, 2);
     assert_eq!(post_adopt_raw(relay.internal_addr, "K00004", &extra), 200);
-    assert_eq!(relay.rooms().0, 5);
+    assert_eq!(relay.rooms().0, 3);
 
     relay.drain();
 
     let deadline = Instant::now() + Duration::from_secs(10);
-    while completed.load(Ordering::SeqCst) < 5 || relay.rooms().0 > 0 {
+    while completed.load(Ordering::SeqCst) < 3 || relay.rooms().0 > 0 {
         assert!(
             Instant::now() < deadline,
             "timed out waiting for history-weighted handoffs (completed={}, remaining={})",
@@ -612,8 +612,8 @@ fn sender_handoff_budget_includes_live_history_bytes() {
 
     let observed_peak = peak.load(Ordering::SeqCst);
     assert!(
-        observed_peak <= 4,
-        "live history bytes should count toward the 32 MiB outgoing handoff budget: peak={observed_peak}"
+        observed_peak <= 2,
+        "live history bytes should count toward the 16 MiB outgoing handoff budget: peak={observed_peak}"
     );
 }
 
@@ -637,7 +637,7 @@ fn three_hundred_small_rooms_hand_off_together_with_slow_sibling() {
         }))
         .unwrap();
 
-    // 300 small rooms (0 blobs -> 64 KiB minimum handoff weight each = 18.75 MiB < 32 MiB).
+    // 300 small rooms (0 blobs -> 64 KiB minimum handoff weight each = 18.75 MiB: two waves of 16 MiB).
     let total_rooms = 300usize;
     for i in 0..total_rooms {
         let code = format!("Z{i:05}");
@@ -666,7 +666,7 @@ fn three_hundred_small_rooms_hand_off_together_with_slow_sibling() {
         elapsed.as_millis(),
         observed_peak
     );
-    // All 300 small rooms fit inside 32 MiB and should finish in ~1 sibling delay, not dozens.
+    // All 300 small rooms should finish in two sibling delays, not dozens.
     assert!(
         elapsed < answer_delay * 3,
         "300 small rooms took too long: {elapsed:?} (peak={observed_peak})"
@@ -675,6 +675,157 @@ fn three_hundred_small_rooms_hand_off_together_with_slow_sibling() {
         observed_peak > 50,
         "small rooms should hand off concurrently: peak={observed_peak}"
     );
+}
+
+/// A match of two in turns with so many MiB in its log, and maybe files.
+fn export_turn_match(code: &str, seed: u8, log: usize, blobs_mib: usize) -> Vec<u8> {
+    let mut r = RoomCore::new(RoomConfig::new(RoomCode(code.into()), RoomKind::Relay));
+    let level = BlobHash::of(&[seed]);
+    let mut now = 0;
+    let mut say = |r: &mut RoomCore, conn: u16, msg| {
+        now += 20;
+        r.handle(now, ConnId(conn), msg, [seed.wrapping_add(conn as u8); 16]);
+    };
+    for conn in [1, 2] {
+        let hello = ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: SIM_ID,
+            room: RoomCode(code.into()),
+            role: Role::Player,
+            name: "Ada".into(),
+            token: None,
+            resume_seq: None,
+        };
+        say(&mut r, conn, hello);
+    }
+    for i in 0..blobs_mib {
+        let mut bytes = vec![seed ^ i as u8; 1 << 20];
+        bytes[..2].copy_from_slice(&[seed, i as u8]);
+        for (n, chunk) in bytes.chunks(proto::room::BLOB_CHUNK).enumerate() {
+            let msg = ClientMsg::Blob {
+                hash: BlobHash::of(&bytes),
+                offset: (n * proto::room::BLOB_CHUNK) as u32,
+                bytes: chunk.to_vec(),
+            };
+            say(&mut r, 1, msg);
+        }
+    }
+    say(&mut r, 1, ClientMsg::Lobby(LobbyOp::SetLevel(level)));
+    for conn in [1, 2] {
+        say(&mut r, conn, ClientMsg::Lobby(LobbyOp::BlobOk(level)));
+        say(&mut r, conn, ClientMsg::Lobby(LobbyOp::SetReady(true)));
+    }
+    say(&mut r, 1, ClientMsg::Lobby(LobbyOp::Start));
+    let tick = |aim| TickInput {
+        aim,
+        ..TickInput::default()
+    };
+    let frames = Frames::encode(&[50_001, 50_002, 50_003, 50_004].map(tick));
+    for n in 1u32.. {
+        let proto::RoomPhase::Playing { turn, active } = r.phase() else {
+            panic!()
+        };
+        if r.turn_log_bytes() >= log {
+            break;
+        }
+        let msg = ClientMsg::Input {
+            seat: active,
+            turn,
+            frames: frames.clone(),
+        };
+        say(&mut r, u16::from(active.0) + 1, msg);
+        if n.is_multiple_of(300) {
+            for conn in [1, 2] {
+                let hash = proto::TurnHash {
+                    turn,
+                    tick: turn,
+                    hash: 7,
+                    next_seat: Some(SeatId(1 - active.0)),
+                };
+                say(&mut r, conn, ClientMsg::TurnHash(hash));
+            }
+        }
+    }
+    r.export(now)
+}
+
+/// A server with everything it may hold closes. All its rooms are on the next one long before a deploy
+/// stops waiting for them (`kill_timeout`, 300 s).
+#[test]
+fn everything_a_server_may_hold_moves_in_time() {
+    let rt = runtime(2);
+    let start = |id: &str, siblings| {
+        rt.block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: "127.0.0.1:0".into(),
+            static_dir: static_dir(id),
+            machine_id: id.into(),
+            siblings,
+            max_rooms: 300,
+        }))
+        .unwrap()
+    };
+    let to = start("m-full-rx", Siblings::None);
+    let from = start(
+        "m-full-tx",
+        Siblings::Static(vec![to.internal_addr.to_string()]),
+    );
+    let put = |code: String, body: &[u8]| {
+        assert_eq!(
+            post_adopt_raw(from.internal_addr, &code, body),
+            200,
+            "{code}"
+        );
+    };
+    // Three matches with 8 MiB of files and a log of almost 4 MiB, the largest rooms there are, two more
+    // with such a log, 16 with the history of real-time rooms, and many small ones.
+    for i in 0..3u8 {
+        let code = format!("F0000{i}");
+        put(
+            code.clone(),
+            &export_turn_match(&code, i * 9 + 1, 60 << 16, 8),
+        );
+    }
+    for i in 3..5u8 {
+        let code = format!("F0000{i}");
+        put(
+            code.clone(),
+            &export_turn_match(&code, i * 9 + 1, 60 << 16, 0),
+        );
+    }
+    for i in 0..16u8 {
+        let code = format!("M000{i:02}").replace('0', "A");
+        put(
+            code.clone(),
+            &export_live_room_with_history_and_blobs(&code, i + 60, 0),
+        );
+    }
+    for i in 0..270u32 {
+        let code = format!("S00{i:03}");
+        put(
+            code.clone(),
+            &export_room_with_blobs(&code, (i % 250) as u8, 0),
+        );
+    }
+    let rooms = from.rooms().0;
+    let (_, before) = proc_mem_kib();
+    let begin = Instant::now();
+    from.drain();
+    while from.rooms().0 > 0 {
+        assert!(
+            begin.elapsed() < Duration::from_secs(60),
+            "{:?}",
+            from.rooms()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (_, after) = proc_mem_kib();
+    println!(
+        "{rooms} rooms moved in {:?}, peak KiB {before} then {after}",
+        begin.elapsed()
+    );
+    assert_eq!(to.rooms().0, rooms);
+    assert!(begin.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
@@ -692,7 +843,7 @@ fn receiver_adopts_limited_by_byte_budget() {
         .unwrap();
     let internal_addr = relay.internal_addr;
 
-    // 6 rooms x 7 MiB: 4 x 7 MiB = 28 MiB fits in 32 MiB, while 5 x 7 MiB = 35 MiB does not.
+    // 6 rooms x 7 MiB: 2 x 7 MiB = 14 MiB fits in 16 MiB, while 3 x 7 MiB = 21 MiB does not.
     let total_rooms = 6usize;
     let payloads: Vec<(String, Vec<u8>)> = (0..total_rooms)
         .map(|i| {
@@ -791,8 +942,8 @@ fn receiver_adopts_limited_by_byte_budget() {
         "receiving handoffs exceeded byte budget: peak_bytes={observed_peak_bytes} (max {HANDOFF_BUDGET_BYTES})"
     );
     assert!(
-        observed_peak_reads <= 4,
-        "receiving 7 MiB handoffs exceeded 4 concurrent: peak={observed_peak_reads}"
+        observed_peak_reads <= 2,
+        "receiving 7 MiB handoffs exceeded 2 concurrent: peak={observed_peak_reads}"
     );
     assert!(observed_ok >= 2, "expected parallel adopts up to cap");
     assert!(
@@ -816,10 +967,10 @@ fn receiver_times_out_incomplete_handoff_body_and_frees_budget() {
         .unwrap();
     let internal_addr = relay.internal_addr;
 
-    // Four senders each declare an 8 MiB body (= 32 MiB total, filling the receiving budget),
+    // Two senders each declare an 8 MiB body (= 16 MiB total, filling the receiving budget),
     // send only 4 KiB, and then stop writing while keeping their TCP sockets open.
     let mut incomplete = Vec::new();
-    for i in 0..4usize {
+    for i in 0..2usize {
         let mut stream = TcpStream::connect(internal_addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -833,7 +984,7 @@ fn receiver_times_out_incomplete_handoff_body_and_frees_budget() {
         incomplete.push(stream);
     }
 
-    // Give the 4 incomplete requests a moment to acquire the full 32 MiB budget.
+    // Give the 2 incomplete requests a moment to acquire the full 16 MiB budget.
     std::thread::sleep(Duration::from_millis(150));
 
     // While the budget is full, a new 8 MiB adopt is answered 429 immediately before reading body.
@@ -850,7 +1001,7 @@ fn receiver_times_out_incomplete_handoff_body_and_frees_budget() {
         busy_start.elapsed()
     );
 
-    // Wait for the 4 incomplete bodies to time out (~5 s) and release their budget.
+    // Wait for the 2 incomplete bodies to time out (~5 s) and release their budget.
     for mut stream in incomplete {
         let mut resp = Vec::new();
         let _ = stream.read_to_end(&mut resp);

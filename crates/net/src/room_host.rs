@@ -76,6 +76,11 @@ impl<T: Transport> RoomHost<T> {
         self.room.take_finished_trial()
     }
 
+    /// What a turn-based match may use ([`RoomCore::set_turn_space`]).
+    pub fn set_turn_space(&mut self, bytes: usize) {
+        self.room.set_turn_space(bytes);
+    }
+
     /// Open connections.
     pub fn connections(&self) -> usize {
         self.conns.len()
