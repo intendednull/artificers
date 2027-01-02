@@ -2837,7 +2837,7 @@ impl UiModel {
                 let excerpt: String = self.share.chars().take(40).collect();
                 (
                     "Includes player names, builds, artwork and the arena",
-                    format!("{excerpt}… ({} characters)", self.share.len()),
+                    format!("{excerpt}... ({} characters)", self.share.len()),
                 )
             } else if self.share.starts_with("arl1.") {
                 (
