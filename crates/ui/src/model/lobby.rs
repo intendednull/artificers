@@ -1,6 +1,6 @@
 //! Create/join modals, the P2P signalling modals and `screen.lobby_room` (UA §3.4).
 
-use proto::{BotKind, LevelAck, LobbyOp, LobbyState, SeatKind};
+use proto::{BotKind, LevelAck, LobbyOp, LobbySeat, LobbyState, SeatKind};
 use sim::{Calamity, SeatId, TeamId};
 
 use super::live_mode::{LiveMode, WORDS, lives, note};
@@ -1632,7 +1632,7 @@ impl UiModel {
                 UiNode::new(Role::Button, label)
                     .on(admin)
                     .val(format!("Team {}", s.team.0 + 1))
-                    .target(&row_target),
+                    .target(row_target.as_str()),
             );
             let effective = s
                 .spellbook
@@ -1651,7 +1651,7 @@ impl UiModel {
                 UiNode::new(Role::Select, "Spellbook")
                     .on(r.may_equip(SeatId(i as u8)))
                     .val(book_label)
-                    .target(&row_target),
+                    .target(row_target.as_str()),
             );
             let status = if s.ready { "Ready" } else { "Preparing" };
             v.fam(
@@ -1663,7 +1663,7 @@ impl UiModel {
                 v.fam(
                     ids::BTN_LOBBY_KICK,
                     i,
-                    UiNode::new(Role::Button, "Kick").target(&row_target),
+                    UiNode::new(Role::Button, "Kick").target(row_target.as_str()),
                 );
             }
             if admin && let Some(token) = r.claim_token(SeatId(i as u8)) {
@@ -1676,7 +1676,7 @@ impl UiModel {
                 v.fam(
                     ids::BTN_LOBBY_COPY_LLM_TOKEN,
                     i,
-                    UiNode::new(Role::Button, "Copy Token").target(&row_target),
+                    UiNode::new(Role::Button, "Copy Token").target(row_target.as_str()),
                 );
             }
         }

@@ -1513,14 +1513,14 @@ impl UiModel {
                             idx,
                             UiNode::new(Role::Button, format!("Promote {}", m.name))
                                 .on(m.online)
-                                .target(&target)
+                                .target(target.as_str())
                                 .tip("Transfer party leadership to this member"),
                         );
                         v.fam(
                             ids::BTN_PARTY_KICK,
                             idx,
                             UiNode::new(Role::Button, format!("Kick {}", m.name))
-                                .target(&target)
+                                .target(target.as_str())
                                 .tip("Remove member and rotate the party code & secret"),
                         );
                     }
