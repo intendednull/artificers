@@ -27,6 +27,8 @@ struct Page {
     /// The lobby as it was told last, and the row it takes for its own.
     lobby: Option<LobbyState>,
     row: Option<usize>,
+    /// Claim tokens of harness slots, by row, as a session keeps them.
+    claims: Vec<(SeatId, SeatToken)>,
 }
 
 impl Page {
@@ -108,6 +110,10 @@ impl Lobby {
                     p.told(lobby);
                 }
                 Out::Send(_, ServerMsg::Error { code }) => p.error = Some(code),
+                Out::Send(_, ServerMsg::ClaimToken { seat, token }) => {
+                    p.claims.retain(|(s, t)| *s != seat && *t != token);
+                    p.claims.push((seat, token));
+                }
                 Out::Send(_, ServerMsg::LobbyState(l)) => {
                     p.lobbies += 1;
                     p.told(l);
@@ -126,15 +132,40 @@ impl Lobby {
         }
         let host = &l.seats[usize::from(l.admin.0)];
         for s in l.seats.iter().filter(|s| s.kind == BOT) {
+            // Whoever gives up one of two seats, and the role with it, still drives their bots.
+            let plays = |s: &LobbySeat, o| s.owner == o && s.kind == SeatKind::Human;
             assert!(
-                s.owner.is_none() || s.owner == host.owner,
-                "a bot of somebody who isn't the host: {l:?}"
+                s.owner.is_none() || l.seats.iter().any(|h| plays(h, s.owner)),
+                "a bot of somebody who isn't here: {l:?}"
             );
             if host.kind == SeatKind::Human && host.owner.is_some() {
-                assert_eq!(s.owner, host.owner, "a bot without a driver");
-                assert_eq!(s.level_ack, host.level_ack, "{l:?}");
+                assert!(s.owner.is_some(), "a bot without a driver: {l:?}");
+                if s.owner == host.owner {
+                    assert_eq!(s.level_ack, host.level_ack, "{l:?}");
+                }
             }
         }
+        // The host can show the claim token of every harness slot.
+        let Some(p) = self
+            .pages
+            .iter()
+            .find(|p| p.conn.is_some() && p.conn == host.owner)
+        else {
+            return;
+        };
+        for (i, s) in l.seats.iter().enumerate() {
+            if s.kind == SeatKind::Bot(BotKind::LlmHarness) {
+                let known = p.claims.iter().any(|(seat, _)| usize::from(seat.0) == i);
+                assert!(known, "no claim token for row {i}: {:?} {l:?}", p.claims);
+            }
+        }
+    }
+
+    /// Whose seat is in row `i`: seats of two at one keyboard are called "Mara" and "Mara 2".
+    fn whose(&self, i: usize) -> Option<&'static str> {
+        let name = self.room.lobby().seats.get(i)?.name.clone();
+        let first = name.split(' ').next()?;
+        self.pages.iter().map(|p| p.name).find(|n| *n == first)
     }
 
     fn hello(&mut self, i: usize) {
@@ -165,6 +196,7 @@ impl Lobby {
             lobbies: 0,
             lobby: None,
             row: None,
+            claims: Vec::new(),
         });
         self.hello(self.pages.len() - 1);
         self.pages.len() - 1
@@ -741,6 +773,148 @@ fn a_full_room_has_no_place_for_a_late_host_and_passers_by_do_not_cost_theirs() 
     assert_eq!(l.hosts(), ["Mara"]);
 }
 
+/// A guest's seat comes back above a harness slot. The host still has to show its claim token.
+#[test]
+fn a_returning_guest_does_not_cost_the_host_a_claim_token() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.op(0, LobbyOp::AddBot(BotKind::LlmHarness));
+    l.op(0, LobbyOp::AddBot(BotKind::LlmHarness));
+    let tokens = |l: &Lobby| {
+        let mut claims = l.pages[0].claims.clone();
+        claims.sort_by_key(|(seat, _)| *seat);
+        claims
+    };
+    let before = tokens(&l);
+    l.op(1, LobbyOp::SetReady(false));
+    l.close(1);
+    l.wait(31 * SECOND, &[]);
+    l.back(1);
+    assert_eq!(l.whose(1), Some("Ben"));
+    // `Lobby::sound` has looked whether every slot has one. Here: whether it is the right one.
+    assert_eq!(tokens(&l), before);
+}
+
+/// Somebody has two seats, and gets only one of them back because the lobby has filled up. Once that
+/// one is gone as well, the other one must not let them in.
+#[test]
+fn a_seat_that_never_came_back_opens_no_door() {
+    for kicked in [false, true] {
+        for who in [0, 2] {
+            let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
+            l.op(who, LobbyOp::AddLocalSeat);
+            l.close(who);
+            l.wait(130 * SECOND, &[]);
+            let host = if who == 0 { 1 } else { 0 };
+            while l.names().len() < 5 {
+                l.op(host, LobbyOp::AddBot(BotKind::Easy));
+            }
+            l.back(who);
+            assert_eq!(l.names().len(), 6);
+            l.wait(2 * SECOND, &[]);
+            let name = l.pages[who].name;
+            let row = (0..6).find(|i| l.whose(*i) == Some(name)).unwrap();
+            let seat = SeatId(row as u8);
+            if !kicked {
+                l.send(who, ClientMsg::LeaveSeat(seat));
+            } else if who == 0 {
+                l.op(who, LobbyOp::Kick(seat)); // The host's own.
+            } else {
+                l.op(host, LobbyOp::Kick(seat));
+            }
+            assert!(l.pages[who].conn.is_none());
+            let hosts = l.hosts();
+            l.back(who);
+            assert_eq!(l.pages[who].error, Some(ErrorCode::BadToken), "{name}");
+            assert_eq!(l.hosts(), hosts);
+        }
+    }
+}
+
+/// The host gives up one of two seats, and the role with it. The bots stay with their page until it
+/// goes, and must not let its player in after a kick.
+#[test]
+fn bots_open_no_door_either() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.op(0, LobbyOp::AddLocalSeat);
+    l.op(0, LobbyOp::AddBot(BotKind::Easy));
+    l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+    assert_eq!(l.hosts(), ["Ben"]);
+    l.close(0);
+    l.wait(2 * SECOND, &[]);
+    assert!(l.bots_of(1));
+    let row = (0..3).find(|i| l.whose(*i) == Some("Mara")).unwrap();
+    l.op(1, LobbyOp::Kick(SeatId(row as u8)));
+    l.back(0);
+    assert_eq!(l.pages[0].error, Some(ErrorCode::BadToken));
+    assert!(l.bots_of(1));
+}
+
+fn skin(row: u8) -> LobbyOp {
+    LobbyOp::SetSkin {
+        seat: SeatId(row),
+        skin: Some(BlobHash(5)),
+        tombstone: sim::TombstoneMask::SOLID,
+    }
+}
+
+/// A page sends its book and its figure right after it is welcomed, and its own bot is in the next
+/// row. They belong to the player.
+#[test]
+fn what_a_page_sends_on_its_return_is_for_its_own_seat() {
+    let mut l = Lobby::with(&["Mara"]);
+    l.op(0, LobbyOp::AddBot(BotKind::Easy));
+    l.join("Ben");
+    l.close(0);
+    l.wait(130 * SECOND, &[]);
+    assert_eq!(l.names(), ["Easy Bot", "Ben"]);
+    l.back(0);
+    l.op(0, skin(0));
+    let worn: Vec<_> = l.room.lobby().seats.iter().map(|s| s.skin).collect();
+    assert_eq!(worn, [Some(BlobHash(5)), None, None]);
+    // And they may use the rows at once, for they have only ever seen these.
+    l.op(0, LobbyOp::Kick(SeatId(1)));
+    assert_eq!(l.names(), ["Mara", "Ben"]);
+}
+
+/// The host stands between a guest who returns and a bot of their own. Whichever lobby they saw, the
+/// figure is for a player.
+#[test]
+fn a_figure_is_never_lost_between_a_player_and_their_bot() {
+    let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
+    l.op(1, LobbyOp::SetReady(false));
+    l.close(1);
+    l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+    assert_eq!(l.hosts(), ["Cy"]);
+    l.op(2, LobbyOp::AddBot(BotKind::Easy));
+    l.wait(31 * SECOND, &[]);
+    assert_eq!(l.names(), ["Cy", "Easy Bot"]);
+    l.back(1);
+    assert_eq!(l.names(), ["Ben", "Cy", "Easy Bot"]);
+    l.op(2, skin(1));
+    let worn: Vec<_> = l.room.lobby().seats.iter().map(|s| s.skin).collect();
+    assert_eq!(worn, [None, Some(BlobHash(5)), None]);
+}
+
+/// One page with six seats is one absent player, not six.
+#[test]
+fn an_absent_page_counts_once() {
+    let mut l = Lobby::with(&["Mara"]);
+    for _ in 0..3 {
+        l.op(0, LobbyOp::AddLocalSeat);
+    }
+    l.join("Ben");
+    assert_eq!(l.room.away_players(), None);
+    l.close(0);
+    l.close(1);
+    assert_eq!(l.room.away_players(), Some(2));
+    // The same with seats the lobby has freed.
+    l.back(1);
+    l.wait(130 * SECOND, &[]);
+    assert_eq!(l.names(), ["Ben"]);
+    l.close(1);
+    assert_eq!(l.room.away_players(), Some(2));
+}
+
 /// The last one leaves, and the room is taken by somebody who has nothing to do with them.
 #[test]
 fn whoever_enters_an_empty_lobby_is_its_host() {
@@ -765,8 +939,11 @@ fn nobody_is_stuck_whatever_happens() {
     for seed in 0..400 {
         let mut g = Gen(0x9E37_79B9 * (seed + 1));
         let mut roll = |n: u64| g.next_u64() % n;
+        let names = ["Cy", "Dee", "Eve", "Fay", "Gus", "Hal", "Ida"];
         let mut l = Lobby::with(&["Mara", "Ben"]);
         let mut without = 0;
+        // Kicked, or gone on purpose, with their last seat.
+        let mut out = Vec::new();
         for _ in 0..200 {
             let i = roll(l.pages.len() as u64) as usize;
             let here = l.pages[i].conn.is_some();
@@ -774,22 +951,42 @@ fn nobody_is_stuck_whatever_happens() {
                 0 | 1 if here => l.close(i),
                 2..=4 if !here && l.pages[i].token.is_some() => {
                     l.back(i);
+                    if out.contains(&l.pages[i].name) {
+                        let p = &l.pages[i];
+                        assert!(p.conn.is_none(), "seed {seed}: {} is in again", p.name);
+                        assert_eq!(p.error, Some(ErrorCode::BadToken), "seed {seed}");
+                    }
                     if l.pages[i].conn.is_none() {
                         l.pages[i].token = None; // Full, or kicked.
                     }
                 }
                 5 if l.pages.len() < 9 => {
-                    l.join("Cy");
+                    l.join(names[l.pages.len() - 2]);
                 }
                 6 if here && roll(4) == 0 => {
-                    let mine = |s: &proto::LobbySeat| s.owner == l.pages[i].conn;
+                    let mine =
+                        |s: &LobbySeat| s.owner == l.pages[i].conn && s.kind == SeatKind::Human;
                     if let Some(s) = l.room.lobby().seats.iter().position(mine) {
                         l.send(i, ClientMsg::LeaveSeat(SeatId(s as u8)));
-                        l.pages[i].token = None;
+                        if l.pages[i].conn.is_none() {
+                            out.push(l.pages[i].name);
+                        }
                     }
                 }
+                6 if here && roll(3) == 0 => l.op(i, LobbyOp::AddLocalSeat),
+                7 if roll(4) == 0 => l.op(i, LobbyOp::AddBot(BotKind::LlmHarness)),
                 7 => l.op(i, LobbyOp::AddBot(BotKind::Easy)),
-                8 if roll(3) == 0 => l.op(i, LobbyOp::Kick(SeatId(roll(6) as u8))),
+                8 if roll(3) == 0 => {
+                    let row = roll(6) as usize;
+                    let (whose, seats) = (l.whose(row), l.names().len());
+                    l.op(i, LobbyOp::Kick(SeatId(row as u8)));
+                    if let Some(name) = whose
+                        && l.names().len() < seats
+                        && !(0..6).any(|i| l.whose(i) == Some(name))
+                    {
+                        out.push(name);
+                    }
+                }
                 9 => l.op(i, LobbyOp::SetReady(roll(2) == 0)),
                 10 if roll(8) == 0 => {
                     l.move_to_another_server();
