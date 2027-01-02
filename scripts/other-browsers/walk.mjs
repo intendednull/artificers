@@ -237,7 +237,7 @@ async function room() {
   await wd('/window',{handle:host});
   await until('host still seated',seated,5000);
   // The browser's own word first: a tab whose lock is stolen hears of it, and the thief keeps it.
-  await js(`void navigator.locks.request('walk.steal',()=>new Promise(()=>{})).catch(e=>{window.walkStolen=e.name})`);
+  await js(`void navigator.locks.request('walk.steal',{},()=>new Promise(()=>{})).catch(e=>{window.walkStolen=e.name})`);
   await wd('/window',{handle:second});
   await js(`void navigator.locks.request('walk.steal',{steal:true},()=>{window.walkHas=true; return new Promise(()=>{});})`);
   await until('the stolen lock',()=>js('window.walkHas'),5000);
