@@ -620,6 +620,14 @@ pub struct SessionLifecycle {
     pub in_room: bool,
     pub in_match: bool,
     pub is_relay: bool,
+    /// How long a reloaded page would still be let back into this match. `None`: always.
+    pub rejoin_ms: Option<u32>,
+}
+
+/// The relay keeps the inputs of a Live Trial's first three minutes. A reloaded page begins without any, so
+/// after that it is refused and its seat given up. Watching begins from a picture of the world, at any time.
+fn rejoin_ms(tick: u32) -> u32 {
+    proto::LIVE_LOG_RING_TICKS.saturating_sub(tick) * 1_000 / sim::TICKS_PER_SECOND
 }
 
 /// Recheck at the browser event as well as during ordinary frames. Rendering
@@ -635,6 +643,9 @@ pub fn lifecycle_info() -> SessionLifecycle {
             in_room: true,
             in_match,
             is_relay: n.transport_kind == TransportKind::Relay,
+            rejoin_ms: (n.session.lockstep())
+                .filter(|ls| in_match && !n.session.watching() && live::is_live_trial(ls.sim()))
+                .map(|ls| rejoin_ms(ls.sim().tick_count())),
         }
     })
     .unwrap_or_default()
@@ -10583,6 +10594,15 @@ pub(crate) mod tests {
             c.tick(16);
         }
         assert!(!c.shell.snapshot().nodes.contains_key(&notice));
+    }
+
+    /// The dialog of a lost picture goes by this. The relay's own rule is in its `history_tests.rs`.
+    #[test]
+    fn a_live_trial_lets_a_reloaded_page_back_for_three_minutes() {
+        assert_eq!(super::rejoin_ms(0), 180_000);
+        assert_eq!(super::rejoin_ms(proto::LIVE_LOG_RING_TICKS - 60), 1_000);
+        assert_eq!(super::rejoin_ms(proto::LIVE_LOG_RING_TICKS), 0);
+        assert_eq!(super::rejoin_ms(u32::MAX), 0);
     }
 
     #[test]
