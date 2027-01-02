@@ -83,7 +83,7 @@ function diag(s) {
 export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false, newcomer = false, stallProxy = null, lostPicture, phone = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
-  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full || lostPicture ? 600 : 240));
+  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (lostPicture === 'out' ? 840 : full || lostPicture ? 600 : 240));
   const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
   // Opt-in live backlog measurement. Keep the normal single-drop walk
   // unchanged. A guest in the log window can replay missed bundles.
@@ -303,11 +303,9 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     }
     if (lostPicture === 'out') {
       await noSuddenDeath();
-      // Two, so that the match still goes on if one of them is out before the player.
-      for (const seat of [2, 3]) {
-        await host.click('btn.lobby.add_bot');
-        await until(guest, `bot seat ${seat}`, 10, (s) => !!s.nodes[`btn.lobby.team.${seat}`]);
-      }
+      // One Easy Bot. The next one would be a Tactical Bot, which wins before the player is out.
+      await host.click('btn.lobby.add_bot');
+      await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
     }
     if (process.env.STORM_WALK === '1') {
       for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
