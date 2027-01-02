@@ -286,12 +286,21 @@ fn a_wrong_length_releases_the_budget() {
     println!("LENGTHS {:?}", &results[..6]);
     assert_eq!(rx.rooms().0, 0);
     assert!(results.iter().all(|r| r.2 != 200));
-    // Chunked without a length is allowed, up to the limit.
-    let mut s = head(to, "GDDD01", "Transfer-Encoding: chunked\r\n");
-    write!(s, "{:x}\r\n", good.len()).unwrap();
-    s.write_all(&good).unwrap();
-    s.write_all(b"\r\n0\r\n\r\n").unwrap();
-    assert_eq!(status(s), 200);
+    // Chunked without a length is allowed, up to the limit. The senders that hung up hold the budget until the
+    // server has read their end: until then it says busy, and a real sender asks again.
+    let begin = Instant::now();
+    loop {
+        let mut s = head(to, "GDDD01", "Transfer-Encoding: chunked\r\n");
+        write!(s, "{:x}\r\n", good.len()).unwrap();
+        s.write_all(&good).unwrap();
+        s.write_all(b"\r\n0\r\n\r\n").unwrap();
+        match status(s) {
+            429 if begin.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            code => break assert_eq!(code, 200, "after {:?}", begin.elapsed()),
+        }
+    }
     // The whole budget is free again: two large rooms at once, without a long wait.
     let begin = Instant::now();
     let jobs: Vec<_> = (0..2u8)
