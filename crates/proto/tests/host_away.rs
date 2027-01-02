@@ -523,6 +523,22 @@ fn a_host_who_only_shows_up_for_a_moment_holds_nobody_up() {
     assert_eq!(l.hosts(), ["Ben"]);
 }
 
+/// Two seats side by side, and somebody behind them.
+#[test]
+fn seats_of_one_page_come_back_in_their_order() {
+    let mut l = Lobby::with(&["Mara"]);
+    l.op(0, LobbyOp::AddLocalSeat);
+    l.join("Ben");
+    let before = l.names();
+    assert_eq!(before.len(), 3);
+    l.close(0);
+    l.wait(130 * SECOND, &[]);
+    assert_eq!(l.names(), ["Ben"]);
+    l.back(0);
+    assert_eq!(l.names(), before);
+    l.pages_are_right();
+}
+
 #[test]
 fn what_the_others_changed_stays_when_the_host_returns() {
     let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
