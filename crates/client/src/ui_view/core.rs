@@ -773,6 +773,8 @@ impl Core {
     fn return_to_seat(&mut self) {
         if let Some((room, token)) = crate::seat_storage::load().filter(|_| self.idle) {
             self.shell.rooms.asked_back = true;
+            #[cfg(target_arch = "wasm32")]
+            crate::seat_storage::steal(&token);
             self.rejoin_stored(&room, token);
         }
     }

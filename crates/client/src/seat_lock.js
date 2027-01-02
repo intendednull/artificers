@@ -7,6 +7,8 @@ let wanted = '', letGo = null;
 let answer = 0;
 /** Frames for which the browser has not answered at all. It counts no more once it has. */
 let silent = 0;
+/** Another tab took the seat from this page on purpose. */
+let stolen = false;
 /** Another tab took, changed or forgot the stored seat. */
 let changed = false;
 globalThis.addEventListener?.('storage', (e) => { changed ||= !e.key || e.key === 'artificers.seat.v1'; });
@@ -30,13 +32,19 @@ function nameOf(token) {
 /** Whether the lock is ours, as soon as that is clear. Kept until `letGo`. */
 function grab(name, options) {
   return new Promise((done) => {
+    let held = false;
     const keep = (lock) => {
+      held = !!lock;
       done(!!lock);
       // Nobody may want it any more by the time it comes.
       if (lock && wanted === name) return new Promise((release) => { letGo = release; });
     };
     // A browser that forbids locks here is as good as one without.
-    try { locks.request(name, options, keep).catch(() => done(true)); } catch { done(true); }
+    const fail = () => {
+      if (!held) done(true);
+      else if (wanted === name) { stolen = true; letGo = null; }
+    };
+    try { locks.request(name, options, keep).catch(fail); } catch { fail(); }
   });
 }
 
@@ -75,8 +83,21 @@ export function seat_lock_hold(token) {
   grab(name, {});
 }
 
+/** The player wants to go on in this page. The tab that plays loses the lock, and hears of it that way. */
+export function seat_lock_steal(token) {
+  if (!locks) return;
+  seat_lock_release();
+  wanted = nameOf(token);
+  grab(wanted, { steal: true });
+}
+
+export function seat_stolen() {
+  return stolen;
+}
+
 export function seat_lock_release() {
   wanted = '';
+  stolen = false;
   letGo?.();
   letGo = null;
 }

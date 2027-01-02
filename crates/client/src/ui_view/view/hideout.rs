@@ -385,13 +385,14 @@ fn banner(
         return;
     }
     let compact = ctx.compact();
+    let seat = snap.nodes.contains_key(&PANEL_SEAT_OPEN.id());
     let screen = layout::screen_layout_for(snap.active_screen.as_str(), snap.layout);
     let mut list: Vec<_> = (snap.nodes.iter())
         .map(|(id, n)| (layout::place_screen(screen, id), id, n))
         .filter(|(place, id, _)| {
             if outdated_line(snap) {
                 **id == TOAST_LOBBY_OUTDATED.id() || **id == BTN_PAGE_RELOAD.id()
-            } else if snap.nodes.contains_key(&PANEL_SEAT_OPEN.id()) {
+            } else if seat {
                 [PANEL_SEAT_OPEN, BTN_SEAT_RETURN, BTN_PARTY_WATCH]
                     .iter()
                     .any(|known| **id == known.id())
@@ -405,6 +406,9 @@ fn banner(
     stage
         .spawn(Node {
             left: Val::Px(if compact { 6. } else { 26. }),
+            // The party's countdown changes its words, and its buttons must not move then.
+            width: if seat { Val::Auto } else { Val::Px(room) },
+            max_width: Val::Px(room),
             ..panel(room, if compact { 8. } else { 20. })
         })
         .with_children(|row| super::super::party::spawn_party_follow(row, ctx, &list, live));

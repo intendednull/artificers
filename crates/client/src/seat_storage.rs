@@ -84,6 +84,15 @@ mod web {
         /// Whether another tab did something about the stored seat since this was last asked.
         #[wasm_bindgen(js_name = seat_changed)]
         pub fn changed() -> bool;
+        /// Whether another tab took the seat of this page on purpose.
+        #[wasm_bindgen(js_name = seat_stolen)]
+        pub fn stolen() -> bool;
+        fn seat_lock_steal(token: &str);
+    }
+
+    /// Take the seat from the tab that plays in it, if one does.
+    pub fn steal(token: &SeatToken) {
+        seat_lock_steal(&token.to_hex());
     }
 
     /// Whether this page may play in the seat of `token`, or another tab does. `None` while the browser has not
@@ -148,7 +157,7 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save};
+pub use web::{changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, steal, stolen};
 
 /// The stored seat that a starting page takes. None if this tab watched a match without a seat before its reload:
 /// then the stored one is another tab's, which would be thrown out.
@@ -181,6 +190,11 @@ pub fn changed() -> bool {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub fn stolen() -> bool {
+    false
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub fn mark_gave_up(_token: &SeatToken) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -197,6 +211,7 @@ mod memory {
 
     thread_local! {
         static SEAT: RefCell<Option<(String, SeatToken)>> = const { RefCell::new(None) };
+        pub static STOLEN: Cell<bool> = const { Cell::new(false) };
         pub static CHANGED: Cell<bool> = const { Cell::new(false) };
         static GAVE_UP: RefCell<Option<SeatToken>> = const { RefCell::new(None) };
     }
@@ -218,6 +233,10 @@ mod memory {
         CHANGED.take()
     }
 
+    pub fn stolen() -> bool {
+        STOLEN.get()
+    }
+
     pub fn mark_gave_up(token: &SeatToken) {
         GAVE_UP.set(Some(token.clone()));
     }
@@ -228,7 +247,7 @@ mod memory {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
-pub use memory::{CHANGED, changed, clear, gave_up, load, mark_gave_up, save};
+pub use memory::{CHANGED, STOLEN, changed, clear, gave_up, load, mark_gave_up, save, stolen};
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 const page = async () => {
   const lock = await import('../crates/client/src/seat_lock.js?page=' + ++n);
-  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release };
+  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release, steal: lock.seat_lock_steal, stolen: lock.seat_stolen };
 };
 /** As the game does: on every frame, for the token in the storage at that moment. */
 async function decide(p, token) {
@@ -93,6 +93,29 @@ assert(asked > 1000, `only ${asked} frames`);
 fast.close(); holder.close();
 await sleep(20);
 
+// A player who wants to go on in another tab. The first one hears of it, and can take the seat back the same way.
+const first = await page(), other = await page();
+first.hold(A);
+await sleep(20);
+for (const [taker, loser] of [[other, first], [first, other]]) {
+  taker.steal(A);
+  await sleep(20);
+  assert.deepEqual([taker.stolen(), loser.stolen()], [false, true]);
+  taker.hold(A); // after Welcome
+  loser.close();
+  await sleep(20);
+  assert.deepEqual([taker.stolen(), loser.stolen(), (await names()).length], [false, false, 1]);
+  assert.equal((await decide(await page(), A)).answer, 1, 'and it holds the seat');
+}
+first.close();
+other.steal(A); // nobody has it
+await sleep(20);
+other.hold(A);
+assert.equal((await names()).length, 1);
+other.close();
+await sleep(20);
+assert.deepEqual([first.stolen(), other.stolen(), (await names()).length], [false, false, 0], 'given up is not stolen');
+
 // The browser never says whether the lock is free, so the page takes the seat. It still has to hold the lock.
 const real = globalThis.navigator, ask = real.locks.request.bind(real.locks);
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: {
@@ -118,6 +141,9 @@ for (const [why, request] of Object.entries(requests)) {
   const p = await page();
   assert.equal((await decide(p, A)).answer, 0, why);
   p.hold(B);
+  p.steal(B);
+  await sleep(5);
+  assert.equal(p.stolen(), false, why);
   p.close();
 }
 Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
