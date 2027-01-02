@@ -992,7 +992,13 @@ pub(super) fn stepper<'a>(
     let tint = if n.enabled { t.cyan } else { t.ash };
     let mut e = p.spawn((
         Node {
-            width: if compact { Val::Auto } else { Val::Px(135.) },
+            width: if compact {
+                Val::Auto
+            } else if ctx.forge_split_row {
+                Val::Px(126.)
+            } else {
+                Val::Px(135.)
+            },
             flex_grow: if compact { 1. } else { 0. },
             flex_basis: if compact { Val::Px(0.) } else { Val::Auto },
             height: Val::Px(44.),

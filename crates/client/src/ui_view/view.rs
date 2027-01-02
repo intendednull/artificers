@@ -169,6 +169,10 @@ pub struct BuildCtx<'a> {
     pub layout: LayoutMode,
     /// A long spell: more and narrower cards on the rail.
     pub small_rail: bool,
+    /// Desktop Runic Anvil adjustment controls (`tune_*`, `mat_param`, `shape`) are sharing the row.
+    pub forge_adjusting: bool,
+    /// Split's 6-control desktop row (both steppers and the Split picker).
+    pub forge_split_row: bool,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
     /// The entry that the arrow keys have reached in a list of actions.
@@ -1351,7 +1355,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if is_forge && r.name == "forge_extra" {
                     // Leave a full row for all six Swift choices on small desktops.
                     rnode.top = Val::Percent(if swift_open { 39. } else { 36. });
-                    rnode.column_gap = Val::Px(5.);
+                    rnode.column_gap = Val::Px(if ctx.forge_adjusting { 4. } else { 5. });
                 }
                 if is_forge && r.name == "filters" {
                     rnode.column_gap = Val::Px(5.);
@@ -8139,9 +8143,21 @@ fn button_like<'a>(
             node.margin = UiRect::left(Val::Auto);
         }
         if s == "btn.craft.paint_item" {
-            // Allow a long custom icon name to wrap inside this button. Keep
-            // the Split picker, both steppers and Clear above the filter tabs.
+            // Allow a long custom icon name to wrap inside this button when the
+            // adjustment row is free; while rune controls share the row, omit
+            // the icon's value (kept in its tooltip) so everything stays on one row.
             node.max_width = Val::Px(210.);
+            if ctx.forge_adjusting {
+                node.column_gap = Val::Px(5.);
+            }
+        }
+        if ctx.forge_adjusting
+            && matches!(
+                s,
+                "btn.craft.clear_spell" | "btn.craft.try_swap" | "btn.craft.paint_item"
+            )
+        {
+            node.padding = UiRect::axes(Val::Px(7.), Val::Px(5.));
         }
         if s.starts_with("filter.craft.category.") {
             node.padding = UiRect::axes(Val::Px(8.), Val::Px(5.));
@@ -8336,7 +8352,8 @@ fn button_like<'a>(
                 },
             ));
         }
-        if n.value.is_some() && !s.starts_with("tab.craft.spell.") {
+        let hide_paint_val = !compact && ctx.forge_adjusting && s == "btn.craft.paint_item";
+        if n.value.is_some() && !s.starts_with("tab.craft.spell.") && !hide_paint_val {
             let shown_val = value_text(id, n);
             if !shown_val.is_empty() {
                 let mut val_color = if next {
