@@ -20,6 +20,13 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Checks:** the full release checks passed on `c297ace0` (run 53284068709), all eleven browser suites included; an earlier state (`39b5c5e1`) was green as well. Played on `39b5c5e1` in turns with the Storm and with lava, in Live Trials, with parties, frozen pages and lost pictures; the rest for windows that open by themselves was replayed on `499cf53d` and `a8df030c` (the same game as `c297ace0`). Built by Claude Opus 5.6 and Gemini 4 Neon, each reviewed by the other or by the lead.
   Not tested: real phones and other browsers than Chromium; the sentence about Swift spells in play.
 
+**The lobby says who is away** (the next browser update, goes with the server update below):
+
+- **"Mara is away"** stands in the lobby and in the player's row. A guest can read beside it that only the host can start, and that somebody else becomes host after two minutes.
+- **Start Match says whom it waits for,** and can't be pressed until it would work. Before, it looked ready while a ready player was away, and then asked to check that everyone is Ready.
+- **Whoever becomes host in between reads why,** and again when the maker is back.
+- **A page that returns is told its seat,** and no longer guesses it from the row. That also holds after a move to another server.
+
 **The next server update** (2027-01-02, same `sim_id` and protocol, so no tag; pages already open get it too):
 
 - **Whoever makes a room stays its host while they are away.** Until now any lost connection passed the role on for good: a page hidden for ten seconds to send the link, or a reload. Now the lobby waits two minutes. Then somebody else becomes host and can start, and the maker gets the role and the bots back when they return before the match. What the other one changed stays.
