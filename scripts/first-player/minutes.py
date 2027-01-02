@@ -32,11 +32,13 @@ try:
     turn(); shot('turn-1-how',500); tell('visitor','hint',hint=hint())
     throw(.3,'weak'); turn(); wait(500)
     shot('turn-2-farther',200); h=hint(); expect('the card says how to throw farther','farther' in json.dumps(h),hint=h)
-    p.film('glimpse',3600,120)
+    p.click('btn.hud.spell.2'); g=p.game(); a,b,_,_=p.aim(); q=1 if b[0]>a[0] else -1
+    if not p.touch: p.send(op='hover',x=round(a[0]+q*200),y=round(a[1]-150))
+    wait(300); shot('open-throw',0); p.film('glimpse',3600,120)
     p.click('btn.hud.spell.1'); wait(500); shot('paint',200); h=hint(); expect('the card says drag to paint','Drag to paint' in json.dumps(h),hint=h)
     p.film('paint-card',1700,200)
     g=p.game(); a,b,_,_=p.aim(); W,H=g['view']['size']; s=1 if b[0]>a[0] else -1
-    x,y=a[0]+s*50*g['view']['ppc']/2,a[1]-10
+    x,y=a[0]+s*max(90,W*.2),a[1]-20   # clear of the stick
     p.film('stroke',2600,200,dict(op='drag',**{'from':[round(x),round(y)],'to':[round(x+s*110),round(y-45)],'steps':10,'step_ms':60}))
     turn(); p.click('btn.hud.spell.1'); wait(500); shot('paint-known',200); h=hint(); expect('no painting card after a stroke','Drag to paint' not in json.dumps(h),hint=h)
     throw(.95,'long',2400); turn(); wait(500); shot('after-long',200); h=hint(); expect('no card after a long throw','farther' not in json.dumps(h),hint=h)
