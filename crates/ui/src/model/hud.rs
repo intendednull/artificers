@@ -462,6 +462,7 @@ impl UiModel {
             UiEffect::StartLocal {
                 start: Box::new(start),
                 blobs: vec![blob],
+                name: self.profile_name.clone(),
             },
             UiEffect::Sandbox(SandboxOp::NoCooldowns(no_cooldowns)),
         ]
@@ -918,7 +919,7 @@ impl UiModel {
     }
 
     /// In a Live Trial: the local Artificer is down or out, so it can neither move nor cast.
-    fn live_sidelined(&self) -> bool {
+    pub fn live_sidelined(&self) -> bool {
         self.hud
             .facts
             .live

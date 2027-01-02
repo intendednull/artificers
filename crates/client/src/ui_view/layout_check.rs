@@ -3,6 +3,7 @@
 mod figures;
 mod in_place;
 mod new_book;
+mod newcomer;
 mod pass;
 mod signs;
 
@@ -53,6 +54,7 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
             notices::place,
             tooltip::place,
             roster::clear_health,
+            roster::clear_caption,
             measure,
         )
             .chain()
@@ -665,6 +667,19 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
         let bounds = core::with(|c| c.bounds.clone());
         let bar = bounds[&ids::READOUT_REPLAY_STATUS.id()];
         let at = format!("{size} cut {side}: {bar:?}");
+        if layout == LayoutMode::CompactTouch {
+            // The camera leaves this much to the controls (`camera::phone_room`).
+            let room = core::with(|c| crate::camera::phone_room(c, size));
+            for (id, b) in bounds.iter().filter(|(id, _)| {
+                let id = id.as_str();
+                let in_log = id == "btn.replay.log_filter";
+                !in_log && (id.starts_with("btn.replay.") || id.starts_with("slider."))
+            }) {
+                let above = (b.y + b.h) as f32 <= room.top;
+                let below = b.y as f32 >= size.y - room.bottom;
+                assert!(above || below, "{at}: {id:?} {b:?}, {room:?}");
+            }
+        }
         println!("{at}");
         // Not a narrow column beside the buttons.
         assert!(bar.w > 100 && bar.x >= side as i32 && bar.y >= 0, "{at}");
