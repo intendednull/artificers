@@ -28,7 +28,7 @@ try:
     p.click('station.hub.crafting'); wait(900); 
     for _ in range(4):
         if p.nodes()['btn.craft.add_book']['bounds'].count(',')==3: break
-        p.send(op='scroll',at='btn.craft.try_swap',dy=60)   # the list of books on a low phone
+        p.send(op='scroll',at='tab.craft.book.0' if p.nodes()['tab.craft.book.0']['bounds'].count(',')==3 else 'tab.craft.book.4',dy=90)   # the list of books on a low phone
     p.click('btn.craft.add_book'); wait(600)
     if p.touch: p.send(op='scroll',at='slot.craft.rune.0',dy=-200)
     wait(300); shot('new-book')
@@ -47,7 +47,9 @@ try:
     p.click('btn.hud.spell.2'); g=p.game(); a,b,_,_=p.aim(); q=1 if b[0]>a[0] else -1
     if not p.touch: p.send(op='hover',x=round(a[0]+q*200),y=round(a[1]-330))
     wait(300); shot('open-throw',0); p.film('glimpse',3600,120)
-    p.click('btn.hud.spell.1'); wait(500); shot('paint',200); h=hint(); expect('the card says drag to paint','Drag to paint' in json.dumps(h),hint=h)
+    p.click('btn.hud.touch.pass','btn.hud.touch.pass') if p.touch else p.send(op='wait',ms=100)
+    if not p.touch: p.until(lambda h,u:h['whose_turn']!='Your Turn' or h['turn_phase']!='action',30)
+    wait(900); turn(); p.click('btn.hud.spell.1'); wait(500); shot('paint',200); h=hint(); expect('the card says drag to paint','Drag to paint' in json.dumps(h),hint=h)
     p.film('paint-card',1700,200)
     g=p.game(); a,b,_,_=p.aim(); W,H=g['view']['size']; s=1 if b[0]>a[0] else -1
     x,y=a[0]+s*max(90,W*.2),a[1]-20   # clear of the stick
@@ -61,8 +63,8 @@ try:
     u=p.nodes(); tell('visitor','after the gust',utility=u.get('btn.hud.utility'),spell=u.get('btn.hud.spell.0'))
     if p.touch:
         turn(); p.click('btn.hud.touch.pass'); u=shot('tap-again',500); expect('Pass asks for a second tap','Tap again' in json.dumps(u['btn.hud.touch.pass']))
-        p.click('btn.hud.touch.pass') if 'Tap again' in json.dumps(p.nodes()['btn.hud.touch.pass']) else p.click('btn.hud.touch.pass','btn.hud.touch.pass')
-        u=shot('passed',150); expect('it says Passed','Passed' in json.dumps(u.get('hud.toast.callout',{})),callout=u.get('hud.toast.callout'))
+        wait(2200); p.send(op='click',id='btn.hud.touch.pass'); p.send(op='click',id='btn.hud.touch.pass')
+        u=shot('passed',50); expect('it says Passed','Passed' in json.dumps(u.get('hud.toast.callout',{})),callout=u.get('hud.toast.callout'))
     p.click('btn.hud.pause'); p.click('btn.pause.forfeit')
     if 'btn.forfeit.confirm' in p.nodes(): p.click('btn.forfeit.confirm')
     p.until(lambda h,u:'btn.post.main_menu' in u,15); wait(900); p.click('btn.post.main_menu'); wait(900)
