@@ -6,7 +6,7 @@
 //       within two minutes: no reload, the dialog and its button. In turns also a loss in the player's own turn.
 //   ui-walk.mjs --e2e --lost-picture forever [--live] ...   it never comes back: the dialog stays usable
 //   ui-walk.mjs --e2e --lost-picture host [--live]          the page that made the room (and drives its bot) loses it
-//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that made its bot: still the own seat
+//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that made the bots: still the own seat
 //   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
 //   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
@@ -300,16 +300,17 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   } else if (part === 'out') {
     const seat = human(await A.game('state'))[0];
     const hp = async () => Number((await A.snap()).nodes[`hud.artificer.${seat}.hp`]?.value);
-    let turn = -1, slot = 0;
+    let turn = -1;
     await until('the player out of the match', async () => {
-      if (await hp() === 0) return true;
       const g = await A.game('state');
-      assert(!g.outcome, 'the match ended before the player was out');
+      assert(!g.outcome, `the match ended too early, in turn ${g.turn}`);
+      if (await hp() === 0) return true;
       await pass(B);
       if (!myTurn(g) || g.turn === turn) return false;
-      // At the own feet, with whatever is ready.
-      for (let k = 0; k < 7 && turn !== g.turn; k++) {
-        const r = await A.game('act', { steps: [{ cast: { slot: slot++ % 7, aim_deg: -90, power: 0.3, retreat: 'stay' } }] });
+      // At the own feet, the heaviest spell that is ready.
+      for (const slot of [6, 5, 2, 4, 3, 0, 1]) {
+        if (turn === g.turn) break;
+        const r = await A.game('act', { steps: [{ cast: { slot, aim_deg: -90, power: 0.3, retreat: 'stay' } }] });
         if (!r.error) turn = g.turn;
       }
       return false;
@@ -322,11 +323,11 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     report.out = { turn: before[0].turn, ...line(out) };
     // The relay hands the bot to the other page as soon as this one's connection closes, and leaves it there.
     const drivers = (await both()).map((g) => g.bot_seats);
-    assert.deepEqual(drivers.flat(), before[0].bot_seats, 'one of the two pages drives the bot');
-    report.out.bot_with = drivers[0].length ? 'the player who returned' : 'the other player';
+    assert.deepEqual(drivers.flat().sort(), before[0].bot_seats, 'one of the two pages drives each bot');
+    report.out.bots_with = drivers[0].length ? 'the player who returned' : 'the other player';
     assert.equal(await hp(), 0);
-    // Through at least one turn of the bot.
-    await agree(Math.max(...before.map(at)) + 2);
+    // Through the turns of everybody who is left.
+    await agree(Math.max(...before.map(at)) + 3);
     await shot(A, 'out-goes-on');
   } else if (part === 'forever') {
     const [a] = await both();
