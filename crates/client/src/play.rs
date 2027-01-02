@@ -9678,10 +9678,10 @@ pub(crate) mod tests {
         assert_eq!(screen(&c), "screen.match_hud");
         assert!(match_running(), "Trial Lab must run a real Sim");
         assert_eq!(val(&c, "hud.phase").as_deref(), Some("sandbox"));
-        assert_eq!(
-            c.shell.snapshot().nodes[&QaId::parse("hud.artificer.0.hp").unwrap()].label,
-            "Artificer (You)",
-            "Trial Lab roster card must display Artificer (You), never Trial Lab (You)"
+        let roster = &c.shell.snapshot().nodes[&QaId::parse("hud.artificer.0.hp").unwrap()].label;
+        assert!(
+            roster.starts_with("Artificer-") && roster.ends_with(" (You)"),
+            "the card in Practice has the guest's own name, not {roster:?}"
         );
         assert!(
             c.shell.snapshot().nodes[&QaId::parse("toggle.sandbox.no_cooldowns").unwrap()].selected,
