@@ -518,9 +518,6 @@ pub struct CastLogRecorder {
     current_round: u16,
     current_turn: u32,
     turn_explosions: u16,
-    // A tide knockout is environmental even when a cast is in flight.
-    tide_hits: u16,
-    storm_fatal: u16,
     // A room needs only the current totals. Replay indexing also retains
     // the cumulative changes for seeking, separate from the player log.
     weather: [Vec<WeatherTotal>; WEATHER.len()],
@@ -531,6 +528,8 @@ pub struct CastLogRecorder {
     others: Vec<PendingCast>,
     /// Who gets a knockout in a Live Trial, by the match summary's rule.
     credit: crate::play::credit::LiveCredit,
+    /// Turns: who gets a knockout in the finale, by the match summary's rule.
+    claims: crate::play::credit::Claims,
     /// Turns: whose cast a falling piece counts for, and the tick that names its line. A Swift
     /// spell has no line.
     last_cast: crate::play::credit::LastCast<(SeatId, Option<u32>)>,
@@ -552,12 +551,11 @@ impl CastLogRecorder {
             current_round: 1,
             current_turn: 0,
             turn_explosions: 0,
-            tide_hits: 0,
-            storm_fatal: 0,
             weather: Default::default(),
             pending: None,
             others: Vec::new(),
             credit: crate::play::credit::LiveCredit::default(),
+            claims: crate::play::credit::Claims::default(),
             last_cast: crate::play::credit::LastCast::default(),
             hp: Vec::new(),
             entries: Arc::new(Vec::new()),
@@ -627,6 +625,9 @@ impl CastLogRecorder {
         if live {
             self.credit
                 .note(events, tick, |by, victim| is_opponent_ko(sim, by, victim));
+        } else {
+            self.claims.finale |= crate::play::finale_at_work(sim);
+            self.claims.note(events, tick);
         }
         if let Some(story) = &mut self.story {
             story.note(sim, events);
@@ -641,6 +642,9 @@ impl CastLogRecorder {
             None
         };
         for (index, ev) in events.iter().enumerate() {
+            if !live {
+                self.claims.follow(ev, tick);
+            }
             match *ev {
                 SimEvent::PhaseChanged { phase, turn, round } => {
                     self.current_turn = turn;
@@ -701,12 +705,6 @@ impl CastLogRecorder {
                     by,
                     ..
                 } => {
-                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if sim.full_lava_tide() && cause == sim::DamageCause::Tide && by.is_none() {
-                        self.tide_hits |= bit;
-                    } else {
-                        self.tide_hits &= !bit;
-                    }
                     let i = usize::from(artificer.0);
                     // Nothing is known before the first tick with an event.
                     let left = self.hp.get(i).copied().unwrap_or(u16::MAX);
@@ -716,8 +714,8 @@ impl CastLogRecorder {
                     if cause == sim::DamageCause::Storm && left > 0 {
                         let fatal = amount >= left
                             && (!live || self.credit.rival(artificer, tick).is_none());
-                        if fatal && !live {
-                            self.storm_fatal |= bit
+                        if fatal {
+                            self.claims.finished(artificer, None);
                         }
                         let group = weather_group(kind, sim.storm_ticks().unwrap_or_default());
                         let history = &mut self.weather[group];
@@ -740,6 +738,10 @@ impl CastLogRecorder {
                             self.count_crush(sim, artificer, amount.min(left), amount >= left);
                         }
                         continue;
+                    }
+                    let ruled = self.claims.finale || cause == sim::DamageCause::Tide;
+                    if !live && ruled && left > 0 && amount >= left {
+                        self.claims.harm(artificer, cause, by, true, tick);
                     }
                     let mut running = self.pending.iter_mut().chain(&mut self.others);
                     if let Some(p) = running.find(|p| by == Some(p.seat)) {
@@ -769,11 +771,8 @@ impl CastLogRecorder {
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
-                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    let weather = self.storm_fatal & bit != 0
-                        || (self.tide_hits & bit != 0 && matches!(ev, SimEvent::Knockout { .. }));
-                    self.storm_fatal &= !bit;
-                    self.tide_hits &= !bit;
+                    let fell = matches!(ev, SimEvent::RingOut { .. });
+                    let claim = self.claims.take(artificer, fell, tick);
                     if let Some(caster) = self.last_cast.take(artificer) {
                         if let Some((seat, Some(line))) = caster
                             && is_opponent_ko(sim, seat, artificer)
@@ -782,7 +781,12 @@ impl CastLogRecorder {
                         }
                         continue;
                     }
-                    if weather {
+                    if let Some(claim) = claim {
+                        if let Some((by, hit)) = claim
+                            && is_opponent_ko(sim, by, artificer)
+                        {
+                            self.count_knockout(by, hit, tick);
+                        }
                         continue;
                     }
                     if let Some(p) = &self.pending
@@ -1284,6 +1288,25 @@ pub(crate) fn check_crush_seek(file: ReplayFile, tables: Arc<Tables>, at: u32, t
         assert_eq!(seek(at - 1), before);
     }
     assert_eq!(seek(end).indirect_damage, total);
+}
+
+/// What the viewer shows at the end: the total above the casts, and its lines.
+#[cfg(test)]
+pub(crate) fn shown_at_the_end(file: ReplayFile, tables: Arc<Tables>) -> (u32, Vec<CastLogEntry>) {
+    let end = file.summary.total_ticks;
+    let mut viewer = ActiveReplay::open(file, tables, 1, KeyframeBudget::Phone, &[]).unwrap();
+    viewer.paused = true;
+    while viewer.tick(16, false) {}
+    viewer.seek(end);
+    for _ in 0..=end {
+        if viewer.destination.is_none() {
+            break;
+        }
+        viewer.tick(16, false);
+    }
+    let facts = viewer.facts();
+    assert_eq!(facts.current_tick, end);
+    (facts.indirect_damage, facts.cast_log)
 }
 
 impl ActiveReplay {
