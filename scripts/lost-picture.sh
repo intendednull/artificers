@@ -34,6 +34,7 @@ walk turns phone "${turns[@]}" recovery "${phone[@]}"
 walk turns forever "${turns[@]}" forever
 walk turns forever-phone "${turns[@]}" forever "${phone[@]}"
 walk turns host "${turns[@]}" host
+walk turns out "${turns[@]}" out
 walk live desktop "${live[@]}" recovery
 walk live phone "${live[@]}" recovery "${phone[@]}"
 walk live forever "${live[@]}" forever
@@ -44,6 +45,8 @@ walk watching turns "${watch[@]}"
 walk watching turns-phone "${watch[@]}" "${phone[@]}"
 walk watching live "${watch[@]}" --live
 walk watching live-phone "${watch[@]}" --live "${phone[@]}"
+walk watching gave-up --watching --lost-picture gave-up
+walk watching gave-up-live-phone --watching --live --lost-picture gave-up "${phone[@]}"
 ((ran)) || { echo "Unknown case: $want"; exit 2; }
 echo "lost-picture: $((ran - failed)) of $ran passed"
 ((failed == 0))

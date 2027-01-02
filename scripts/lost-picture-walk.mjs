@@ -6,15 +6,17 @@
 //       within two minutes: no reload, the dialog and its button. In turns also a loss in the player's own turn.
 //   ui-walk.mjs --e2e --lost-picture forever [--live] ...   it never comes back: the dialog stays usable
 //   ui-walk.mjs --e2e --lost-picture host [--live]          the page that made the room (and drives its bot) loses it
+//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that drives its bot: still the own seat
 //   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
+//   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
 //
 // Only loopback relays. Room codes, seat tokens and invitations are never printed.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export const PARTS = ['recovery', 'forever', 'host', 'late', 'watching'];
+export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up'];
 const COOLDOWN_MS = 120_000;
 const RESTORE_WINDOW_MS = 10_000;
 const RESTORE_AFTER_MS = 1_500;
@@ -128,7 +130,7 @@ export function pictures({ send, log, until }) {
 }
 
 export async function walkLostPicture({ host, guest, send, shotDir, live, part, consoleErrors, checkDeadline, log }) {
-  const A = part === 'host' ? host : guest;
+  const A = part === 'host' || part === 'out' ? host : guest;
   const B = A === guest ? host : guest;
   const report = { part, mode: live ? 'live' : 'turns', size: `${A.width}x${A.height}` };
 
@@ -295,6 +297,34 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     await shot(A, 'late-refused');
     const over = await until('the other player winning', async () => { const g = await B.game('state'); return g.outcome && g; }, 15_000);
     assert.equal(over.lives[human(a)[0]], 0);
+  } else if (part === 'out') {
+    const seat = human(await A.game('state'))[0];
+    const hp = async () => Number((await A.snap()).nodes[`hud.artificer.${seat}.hp`]?.value);
+    let turn = -1, slot = 0;
+    await until('the player out of the match', async () => {
+      if (await hp() === 0) return true;
+      const g = await A.game('state');
+      assert(!g.outcome, 'the match ended before the player was out');
+      await pass(B);
+      if (!myTurn(g) || g.turn === turn) return false;
+      // At the own feet, with whatever is ready.
+      for (let k = 0; k < 7 && turn !== g.turn; k++) {
+        const r = await A.game('act', { steps: [{ cast: { slot: slot++ % 7, aim_deg: -90, power: 0.3, retreat: 'stay' } }] });
+        if (!r.error) turn = g.turn;
+      }
+      return false;
+    }, 420_000);
+    await until('a turn of somebody else', async () => { const g = await A.game('state'); return g.running && !g.outcome && g.phase === 'Action'; });
+    await frames(A, 5);
+    await shot(A, 'out');
+    const before = await both();
+    const out = await automatic('out');
+    report.out = { turn: before[0].turn, ...line(out) };
+    assert.deepEqual((await A.game('state')).bot_seats, before[0].bot_seats, 'the page drives its bot again');
+    assert.equal(await hp(), 0);
+    // Through at least one turn of the bot.
+    await agree(Math.max(...before.map(at)) + 2);
+    await shot(A, 'out-goes-on');
   } else if (part === 'forever') {
     const [a] = await both();
     const loss = await pic.lose(A, null);
@@ -354,7 +384,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   }
 
   // With a bot left in the match a surrender does not end it. The equal worlds after the cast are the proof there.
-  if (part !== 'late' && !(part === 'host' && live)) {
+  if (part !== 'late' && part !== 'out' && !(part === 'host' && live)) {
     await A.act({ Key: 'Escape' });
     await A.click('btn.pause.forfeit');
     await A.click('btn.forfeit.confirm');
@@ -374,7 +404,7 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
 }
 
 /** Two tabs of one browser in a party: one plays a friend, the other watches it and loses its picture. */
-export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log }) {
+export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log, gaveUp }) {
   const pic = pictures({ send, log, until: (what, check, ms) => until(what, check, ms) });
   const lobby = (s) => s.active_screen === 'screen.lobby_room';
   const players = [host, player];
@@ -389,6 +419,11 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
     const b = await until('Live Trial option', () => host.eval("window.__artificers_ui.options('select.lobby.play_style').find(o=>o.label==='Live Trial')?.rect"));
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) { await mouse(host, type, b.x + b.w / 2, b.y + b.h / 2); await frames(host); }
     await until('Live Trial', async () => (await all((p) => p.snap())).every((s) => s.nodes['select.lobby.play_style']?.value === 'Live Trial'));
+  }
+  if (gaveUp) {
+    // Somebody has to play on against the friend.
+    await hit(host, 'btn.lobby.add_bot');
+    await until('three seats', async () => (await all((p) => p.snap())).every((s) => s.nodes['list.lobby.players']?.value?.startsWith('3/')));
   }
   await all((p) => hit(p, 'btn.lobby.toggle_ready', (s) => s.nodes['btn.lobby.toggle_ready']?.selected));
   await hit(host, 'btn.lobby.start_match');
@@ -429,6 +464,46 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
       return true;
     }, 60_000);
   };
+  if (gaveUp) {
+    phase('the player gives up and looks on');
+    await hit(player, 'btn.hud.pause');
+    await hit(player, 'btn.pause.forfeit');
+    await hit(player, 'btn.forfeit.confirm');
+    await until('the note of giving up', () => player.eval("localStorage.getItem('artificers.seat.gave_up.v1') !== null"));
+    await until('the summary', async () => (await player.snap()).open_modals.includes('modal.post_match'));
+    await frames(player, 4);
+    const raw = async (p, tag) => shot.raw(p, tag, (await p.send('Page.captureScreenshot', { format: 'png' })).data);
+    await raw(player, 'gave-up-summary');
+    const place = (await player.game()).your_seats;
+    const inPlace = async (why) => {
+      const g = await player.game();
+      assert(g.running && g.reconnects === before[1].reconnects, `${why}: thrown out of the room`);
+      assert.deepEqual(g.your_seats, place, why);
+      assert.equal((await player.snap()).active_screen, 'screen.match_hud', why);
+      assert(await owns(player), `${why}: the seat is no longer stored`);
+    };
+    phase('the watching tab loses its picture and is reloaded');
+    const lost = await pic.lose(tab, RESTORE_AFTER_MS);
+    await pic.stays(tab, lost, 3_000);
+    await pic.press(tab);
+    await pic.reloaded(tab, lost.doc);
+    for (const end = Date.now() + 12_000; Date.now() < end; await sleep(300)) await inPlace('after Reload in the watching tab');
+    await watching();
+    await raw(tab, 'gave-up-tab-again');
+    phase('the player who gave up loses the picture');
+    const mine = await pic.lose(player, RESTORE_AFTER_MS);
+    await pic.reloaded(player, mine.doc);
+    await until('the own place again', async () => {
+      const [g, s] = [await player.game().catch(() => null), await player.snap().catch(() => null)];
+      return g?.running && !g.catching_up && s?.open_modals.includes('modal.post_match') && g;
+    }, 90_000);
+    assert.deepEqual((await player.game()).your_seats, place);
+    await frames(player, 4);
+    await raw(player, 'gave-up-back');
+    await watching();
+    console.log(`lost-picture: PASS ${JSON.stringify({ part: 'gave-up', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` })}`);
+    return;
+  }
   phase('the watching tab loses its picture');
   const loss = await pic.lose(tab, RESTORE_AFTER_MS);
   const texts = await pic.stays(tab, loss, QUIET_MS, () => kept('while the dialog is open'));

@@ -1231,7 +1231,8 @@ fn pump_party_into_ui(
                 c.act(UiAction::ResumeWatch);
             }
         }
-        web::party_watching(c.shell.model.watching_room().unwrap_or(""));
+        web::party_note_watch(c.shell.model.room_watched_without_seat().unwrap_or(""));
+        web::party_watching(c.shell.model.watching_room().is_some());
     });
     let actions = crate::ui_view::core::with(|c| {
         if c.mode != Mode::Real {
@@ -1286,7 +1287,8 @@ mod web {
         fn party_now_ms() -> f64;
         fn party_idle_ms() -> f64;
         pub(super) fn party_is_hidden() -> bool;
-        pub(super) fn party_watching(room: &str);
+        pub(super) fn party_note_watch(room: &str);
+        pub(super) fn party_watching(looks_on: bool);
         pub(super) fn party_resume_watch() -> String;
         pub(super) fn party_was_watching() -> bool;
         pub(super) fn party_forget_watch();
