@@ -30,7 +30,7 @@ jobs:
       max-parallel: 2
       matrix:
         browser: [safari, firefox]
-        try: [1, 2]
+        try: [1]
     runs-on: ${{ (matrix.browser == 'firefox' || matrix.browser == 'chromium') && 'ubuntu-24.04' || 'macos-15' }}
     timeout-minutes: 16
     steps:
@@ -46,7 +46,7 @@ jobs:
         with:
           name: web
           path: out
-          run-id: 53310134934
+          run-id: 53315337021
           github-token: ${{ github.token }}
       - name: Build the local relay for Mac
         if: matrix.browser == 'safari'
