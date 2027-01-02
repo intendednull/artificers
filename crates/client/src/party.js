@@ -63,16 +63,19 @@ export function party_forget_watch() {
   storedWatch = '';
   try { sessionStorage.removeItem(watchSlot); } catch {}
 }
-export function party_watching(room) {
-  if (room !== storedWatch) {
-    storedWatch = room;
-    try {
-      if (room) sessionStorage.setItem(watchSlot, room);
-      else sessionStorage.removeItem(watchSlot);
-    } catch {}
-  }
-  if (watching && !room && hiddenSince === null && !afk) visibleDeadline = Date.now() + visibleIdleMs;
-  watching = !!room;
+// The match this tab looks at without a seat. Players who are out look on as well, but return to their seat.
+export function party_note_watch(room) {
+  if (room === storedWatch) return;
+  storedWatch = room;
+  try {
+    if (room) sessionStorage.setItem(watchSlot, room);
+    else sessionStorage.removeItem(watchSlot);
+  } catch {}
+}
+// Whoever looks on, with a seat or without, may sit still.
+export function party_watching(looksOn) {
+  if (watching && !looksOn && hiddenSince === null && !afk) visibleDeadline = Date.now() + visibleIdleMs;
+  watching = looksOn;
 }
 let visibleTimer = null;
 let visibleDeadline = 0;
