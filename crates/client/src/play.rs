@@ -4089,7 +4089,7 @@ impl ClientRooms {
     /// stored seat credentials. Tabs of one browser share the storage: another tab's seat stays.
     fn close_room(&mut self) {
         // On its way to a stored seat, which another tab may be playing in until the room lets this page in.
-        if with_net(|n| n.session.conn().is_none()) == Some(true) {
+        if false && with_net(|n| n.session.conn().is_none()) == Some(true) {
             self.preserve_storage = false;
             self.close_room_keeping_storage();
         } else {
