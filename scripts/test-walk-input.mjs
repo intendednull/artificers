@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { checkSharedArena, selectSharedArena } from './arena-e2e.mjs';
 import { peerResult } from './p2p-e2e.mjs';
 import { livePicker, openPickSpot, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
-import { approachAnvil, checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
+import { approachAnvil, checkLiveHud, checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
 
 test('a relay rejoin must place the guest by choice inside the original knockout window', () => {
   const guest = {your_seats:[1], lives:[4,3,4]};
@@ -281,4 +281,37 @@ test('a jump can land at the Anvil and a late release can walk past it', async (
     assert(stop(at(180)), 'release after crossing even when no station was sampled');
     return at(72);
   }), /Could not stop/);
+});
+
+test('checkLiveHud fails clearly if the player is eliminated or knocked out before the spell-bar check', () => {
+  const view = { width: 844, height: 390, safeArea: { left: 0, top: 0, right: 0, bottom: 0 } };
+  const bar = (heading, lives = '4 lives', timer = '1:30') => ({
+    'hud.banner.turn': { value: heading, bounds: { x: 260, y: 6, w: 180, h: 24 } },
+    'hud.timer.turn': { value: timer, bounds: { x: 448, y: 6, w: 60, h: 24 } },
+    'hud.round.counter': { value: lives, bounds: { x: 516, y: 6, w: 64, h: 24 } },
+  });
+  const spell = (value = 'ready') => ({
+    value,
+    tooltip: { summary: 'Every turn · 1.5s live · Peak hit 24 · 18px', chips: ['10 pts'] },
+  });
+  const dock = Object.fromEntries([
+    ['hud.dock.spells', { bounds: { x: 180, y: 330, w: 480, h: 48 } }],
+    ...Array.from({ length: 7 }, (_, i) => ['btn.hud.spell.' + i, spell(i === 3 ? '2 seconds' : 'ready')]),
+    ['btn.hud.utility', { value: 'ready', tooltip: { summary: 'Cooldown 8s', chips: [] } }],
+  ]);
+
+  assert.doesNotThrow(() => checkLiveHud({ layout: 'compact_touch', nodes: { ...bar('Live Trial'), ...dock } }, view));
+  assert.throws(
+    () => checkLiveHud({ layout: 'compact_touch', nodes: bar('Eliminated · Watching', '0 lives', 'SD') }, view),
+    /eliminated before the check/,
+  );
+  assert.throws(
+    () => checkLiveHud({ layout: 'compact_touch', nodes: bar('Choose respawn · 7s', '3 lives', '0:42') }, view),
+    /knocked out before the check/,
+  );
+  // Post-91.5 s SD clock check still verifies top-bar bounds even when the idle player was eliminated.
+  assert.doesNotThrow(() => checkLiveHud(
+    { layout: 'compact_touch', nodes: bar('Eliminated · Watching', '0 lives', 'SD') },
+    { ...view, spells: false },
+  ));
 });

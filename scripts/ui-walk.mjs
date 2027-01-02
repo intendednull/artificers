@@ -73,7 +73,7 @@ import { join, extname, dirname, basename, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
+import { checkLiveHud, checkPassCasts, readyAndStart, tapTouch } from './walk-input.mjs';
 import { acceptWelcome, assertNoWelcome, mergeWelcomeCoverage, runWelcomeWalk } from './welcome-e2e.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -924,6 +924,42 @@ async function runStep(step) {
       }
       return synced();
     }
+    case 'knock_out_self': {
+      // Cast the default book's heavy spells at the player's own feet until knocked out,
+      // stopping pointer activity right after each cast so `watch_idle` sees zero input once `down` begins.
+      const { cellToScreen } = await import('./live-pick.mjs');
+      const slots = [6, 5, 4, 2, 1, 0];
+      await releaseAllTouches();
+      if (mobile) await waitMouseReady();
+      let cooldown = 0;
+      for (let waited = 0; ; waited += FRAME_MS) {
+        const snap = await ui('snapshot');
+        if (snap.nodes['hud.banner.turn']?.value === 'Knocked out') return synced();
+        if (waited >= 30_000) {
+          throw new Error('knock_out_self timed out after 30 s of game time (banner ' +
+            JSON.stringify(snap.nodes['hud.banner.turn']?.value) + ')');
+        }
+        if (cooldown <= 0) {
+          const st = await evaluate('window.__artificers_game.state()');
+          const r = st.respawn;
+          if (r?.alive && r.me && r.view) {
+            const ready = slots.map((s) => `btn.hud.spell.${s}`).find((id) => snap.nodes[id]?.enabled);
+            if (ready) {
+              if (!snap.nodes[ready]?.selected) await mouseClick(center((await node(ready)).bounds));
+              const pt = cellToScreen(r.view, r.map, [r.me[0], r.me[1] + 6]);
+              await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y, button: 'none', buttons: 0 });
+              await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
+              await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
+              await synced();
+              cooldown = 600;
+            }
+          }
+        } else {
+          cooldown -= FRAME_MS;
+        }
+        await ui('cmd', { advance: FRAME_MS });
+      }
+    }
     case 'reload':
       await ui('cmd', { reload: true });
       return synced();
@@ -989,48 +1025,10 @@ function checkLiveCastLog(snap) {
   console.log('  Live Trial cast log: '+lines.length+' casts through '+seconds+' seconds');
 }
 
-// Live Trial and practice share a sim phase. A model-only timer can pass
-// the value checks without ever appearing in the rendered top row.
-function checkLiveHud(snap) {
-  const [banner, timer, lives] = ['hud.banner.turn', 'hud.timer.turn', 'hud.round.counter']
-    .map(id => snap.nodes[id]?.bounds);
-  const { left, top, right, bottom } = reportedSafeArea;
-  if (!banner || !timer || !lives || timer.w <= 0 || timer.h <= 0 ||
-      timer.x < left - 1 || timer.x + timer.w > W - right + 1 ||
-      timer.y < top - 1 || timer.y + timer.h > H - bottom + 1 ||
-      timer.x < banner.x + banner.w - 1 || timer.x + timer.w > lives.x + 1 ||
-      timer.y >= lives.y + lives.h || timer.y + timer.h <= lives.y) {
-    throw Error('Live Trial clock missing or clipped ' + JSON.stringify({banner, timer, lives}));
-  }
-  // Long numbers once pushed the network readout over the clock on a phone.
-  const net = snap.nodes['hud.net.transport']?.bounds;
-  for (const box of [banner, timer, lives]) {
-    if (net && net.x < box.x + box.w - 1 && box.x < net.x + net.w - 1 &&
-        net.y < box.y + box.h - 1 && box.y < net.y + net.h - 1)
-      throw Error('The network readout covers the top banner ' + JSON.stringify({net, box}));
-  }
-  if (snap.layout === 'compact_touch' &&
-      /^(Knocked out|Choose respawn|Dropping you in)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
-      !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
-  // A spell of several stages names who hits ("Ball hits 14 · Water hits 5").
-  // The inspect cards compare both clocks. A Live countdown and the
-  // Swift tooltip must still report the actual wait in seconds.
-  const ids = Array.from({ length: 7 }, (_, i) => 'btn.hud.spell.' + i);
-  for (const id of [...ids, 'btn.hud.utility']) {
-    const {value, tooltip: tip} = snap.nodes[id] ?? {};
-    if (value !== 'ready' && !/^(?:1 second|(?:[2-9]|[1-9]\d+) seconds)$/.test(value))
-      throw Error(id + ' lacks a Live countdown in seconds: ' + value);
-    const labels = [tip?.summary, ...(tip?.chips ?? [])].join(' ');
-    if (id === 'btn.hud.utility') {
-      if (!/\bCooldown \d+(?:\.\d+)?s\b/.test(labels) || /\b\d+[ -]turns?\b/.test(labels))
-        throw Error(id + ' lacks a live cooldown in seconds');
-      continue;
-    }
-    if (!/Every (?:\d+(?:st|nd|rd|th) )?turn · \d+(?:\.\d+)?s live\b/.test(labels) ||
-        !/\b(?:Peak hit|[A-Z][\w ]* hits) \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
-        !/\b\d+ pts?\b/.test(labels) || /\b\d+[ -]turns?\b/.test(tip?.summary))
-      throw Error(id + ' lacks comparable waits, damage or effect size: ' + labels);
-  }
+// Live Trial and practice share a sim phase. Check top-bar clock bounds always,
+// and verify the full spell bar whenever the player is expected to be alive.
+function checkLiveHudAt(snap, spells = true) {
+  checkLiveHud(snap, { width: W, height: H, safeArea: reportedSafeArea, spells });
 }
 
 // The capacity error can exist in the model but sit below a scroll
@@ -1356,7 +1354,7 @@ for (const f of files) {
       }
       const snap = await ui('snapshot');
       const clock = !finished && step.expect?.node === 'hud.timer.turn';
-      if (clock) checkLiveHud(snap);
+      if (clock) checkLiveHudAt(snap, step.or_finished_by_tick === undefined);
       if (step.check_live_log) checkLiveCastLog(snap);
       if (step.expect?.node === 'err.lobby.cannot_start' &&
           snap.nodes['err.lobby.cannot_start']?.label?.startsWith('This map fits'))

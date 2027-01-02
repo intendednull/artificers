@@ -178,6 +178,35 @@
    }
   },
   {
+   "note": "Cast while alive and check the spell bar again with a live countdown in seconds."
+  },
+  {
+   "do": "click",
+   "id": "btn.hud.spell.3"
+  },
+  {
+   "do": "canvas",
+   "id": "canvas.hud.world",
+   "op": "click_at",
+   "x": 300,
+   "y": 100
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "btn.hud.spell.3",
+     "value_contains": " second"
+    },
+    "timeout_ms": 3000
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.timer.turn",
+    "value_contains": ":"
+   }
+  },
+  {
    "note": "At 90 seconds the active HUD must show SD. An earlier win must have a confirmed outcome."
   },
   {

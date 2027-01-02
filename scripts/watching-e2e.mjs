@@ -61,20 +61,20 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await until('Live Trial selected', async () => (await views(players)).every(s =>
       s.nodes['select.lobby.play_style']?.value === liveMode));
     const weather = process.env.STORM_WALK === '1';
-    if (late || weather) {
-      const choice = late ? 'Off' : 'Alchemical Storm';
-      await hit(host, 'btn.lobby.toggle_rules');
-      await hit(host, 'select.lobby.sudden_death');
-      const off = await until(choice, () => host.eval(
-        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label===" + JSON.stringify(choice) + ")?.rect"));
-      const x = off.x + off.w / 2, y = off.y + off.h / 2;
-      await mouse(host, 'mouseMoved', x, y);
-      await frames(host);
-      await mouse(host, 'mousePressed', x, y);
-      await mouse(host, 'mouseReleased', x, y);
-      await until(choice + ' selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === choice);
-      await hit(host, 'btn.lobby.toggle_rules');
-    }
+    // Turn Sudden Death off unless testing Alchemical Storm: a slow runner can pass 90 s
+    // during the one-minute player reload, and lava must not knock out a player mid-check.
+    const choice = weather ? 'Alchemical Storm' : 'Off';
+    await hit(host, 'btn.lobby.toggle_rules');
+    await hit(host, 'select.lobby.sudden_death');
+    const off = await until(choice, () => host.eval(
+      "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label===" + JSON.stringify(choice) + ")?.rect"));
+    const ox = off.x + off.w / 2, oy = off.y + off.h / 2;
+    await mouse(host, 'mouseMoved', ox, oy);
+    await frames(host);
+    await mouse(host, 'mousePressed', ox, oy);
+    await mouse(host, 'mouseReleased', ox, oy);
+    await until(choice + ' selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === choice);
+    await hit(host, 'btn.lobby.toggle_rules');
   }
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');

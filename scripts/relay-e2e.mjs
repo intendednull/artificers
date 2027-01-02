@@ -416,7 +416,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           );
         }
         if (live && p === host) hostTick = st.tick;
-        const dropNow = p === guest && !dropped && (live ? st.tick >= 600 : st.turn >= 2);
+        // Wait until the guest is standing so a bot-caused pick finishes first and
+        // `knockOutSelf` always opens a full 10 s window before closing the socket.
+        const dropNow = p === guest && !dropped &&
+          (live ? st.tick >= 600 && !st.respawn?.down && st.respawn?.alive : st.turn >= 2);
         if (live && p === guest && dropped && !reconnected && st.reconnects >= 1) {
           reconnected = true;
           log(`guest: reconnected at tick ${st.tick} (transport ${st.transport})`);
