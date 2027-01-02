@@ -1355,6 +1355,14 @@ class QaSeat {
         const down = () => this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', p, {button: 'left'});
         const up = () => this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', p, {button: 'left'});
         if (!this.touch) await this.mouseEvent('mouseMoved', p);
+        if (cmd.comes_back) {   // Presses it, waits until it has gone and stands there again, and presses the same place at once.
+          note('begins'); await down(); await this.synced(); await sleep(30); await up(); note('first press');
+          while ((g = await see()).b && Date.now() - t0 < 15000) await sleep(8);
+          note('gone'); while (!(g = await see()).b && Date.now() - t0 < 60000) await sleep(5);
+          note('back'); await sleep(Number(cmd.comes_back)); const t3 = Date.now(); pt.id = this.nextTouchId++; await down(); await this.synced(); await sleep(30); await up(); g = await see(); note(`second press, down for ${Date.now() - t3}`);
+          for (const t2 = Date.now(); Date.now() - t2 < 3000;) { g = await see(); note(); await sleep(15); }
+          await writeFile(join(this.dir, 'eval.json'), JSON.stringify({line})); return;
+        }
         note('begins'); if (cmd.held) { await down(); note('down'); }
         while (g.w === was && Date.now() - t0 < Number(cmd.limit ?? 40000)) { await sleep(8); g = await see(); }
         const t1 = Date.now(); note(g.w === was ? 'never changed' : 'changed');
