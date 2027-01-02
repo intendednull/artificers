@@ -2364,9 +2364,9 @@ impl Net {
         self.session.conn()
     }
 
-    /// The first seat of this page's own players.
-    fn my_seat(&self) -> Option<SeatId> {
-        let (me, lobby) = (self.me()?, self.session.lobby()?);
+    /// The first seat of this page's own players, before the match.
+    fn lobby_seat(&self) -> Option<SeatId> {
+        let (me, lobby) = (self.me()?, self.session.lobby().filter(|l| !l.started)?);
         let mine = |s: &proto::LobbySeat| s.owner == Some(me) && s.kind == SeatKind::Human;
         let i = lobby.seats.iter().position(mine)?;
         Some(SeatId(i as u8)) // < MAX_SEATS
@@ -4283,6 +4283,8 @@ impl ClientRooms {
                     OnlinePhase::Joining { .. } | OnlinePhase::Rejoining,
                     SessionEvent::Welcome { seat, .. },
                 ) => {
+                    // The lobby can be a newer one than the seat's: somebody left in the same moment.
+                    let seat = with_net(|n| n.lobby_seat()).flatten().or(seat);
                     let was_rejoining = matches!(r.phase, OnlinePhase::Rejoining);
                     if r.kind == OnlineKind::Relay {
                         self.outdated = false;
@@ -4440,7 +4442,7 @@ impl ClientRooms {
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
                     // The lobby may have moved our seat while we were away.
-                    if let Some(seat) = with_net(|n| n.my_seat()).flatten() {
+                    if let Some(seat) = with_net(|n| n.lobby_seat()).flatten() {
                         out.push(UiAction::BackInSeat(seat));
                     }
                 }
