@@ -487,9 +487,11 @@ fn people_who_keep_coming_in_hold_nobody_up() {
         let eve = l.join("Eve");
         l.send(eve, ClientMsg::LeaveSeat(SeatId(2 - u8::from(i > 6))));
         l.wait(SECOND, &[]);
-        assert_eq!(l.hosts().is_empty(), i < 6, "after {} s", 120 + i);
+        let rests = l.names().contains(&"Mara".to_string());
+        assert_eq!(rests, i < 6, "after {} s", 120 + i);
     }
     assert_eq!(l.hosts(), ["Ben"]);
+    l.pages_are_right();
 }
 
 /// A hidden page connects for a moment, again and again, and nobody looks at it.
