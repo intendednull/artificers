@@ -726,12 +726,15 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
     await send('Page.bringToFront', {}, next.sid);
     await push(next, BUTTON);
     await seated(next, 'played here').catch(async (e) => { log(`RACE: ${await state(next)}, ${await state(player)}`); throw e; });
+    // It was behind the new one and drew nothing. In front again, it must not come back into the match.
+    await send('Page.bringToFront', {}, player.sid);
     await until('the word in the tab that was replaced', async () => Object.values((await player.snap()).nodes).some((n) => n.label === 'Room is open in another tab'), 15_000);
     await shows(player, 'in the tab that was replaced');
-    // Neither takes it back by itself, and the new one holds the lock.
     await sleep(5_000);
     await shows(player, 'still');
-    assert((await next.game()).running);
+    await send('Page.bringToFront', {}, next.sid);
+    await seated(next, 'kept');
+    log(`kept: ${await state(next)}`);
     await seated(next, 'reloaded', (await reload(next)).old);
 
     phase('the tab that plays is closed while another one watches it');
@@ -760,6 +763,11 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
       await key('Enter', 13);
     }
     await seated(player, 'returned');
+    // Both are in front here, each in its own window.
+    await shows(tab, 'replaced in front');
+    await sleep(5_000);
+    await shows(tab, 'still out');
+    await seated(player, 'kept in front');
 
     phase('the match ends');
     await shows(tab, 'before the end');
