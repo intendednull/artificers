@@ -6,8 +6,54 @@ use std::collections::BTreeMap;
 
 use super::outdated_page::{OTHER, ROOM, Rooms, Server};
 use super::*;
-use crate::relay_link::set_endpoint;
+use crate::relay_link::{AnyTransport, Endpoint, set_endpoint};
 use crate::seat_storage::{gave_up, load, seat_to_take};
+
+/// What the room sends after Welcome stays on its way while `held`, as a map does that takes long to load.
+struct SlowLoad {
+    server: Server,
+    held: Rc<Cell<bool>>,
+}
+
+struct Slow {
+    link: AnyTransport,
+    held: Rc<Cell<bool>>,
+    welcomed: bool,
+}
+
+impl Endpoint for SlowLoad {
+    fn create(&mut self) {}
+    fn poll_create(&mut self) -> Option<Result<String, String>> {
+        None
+    }
+    fn connect(&mut self, code: &str) -> AnyTransport {
+        AnyTransport(Box::new(Slow {
+            link: self.server.connect(code),
+            held: Rc::clone(&self.held),
+            welcomed: false,
+        }))
+    }
+}
+
+impl net::Transport for Slow {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), net::SendError> {
+        self.link.send(bytes)
+    }
+    fn poll(&mut self) -> Option<net::TransportEvent> {
+        if self.welcomed && self.held.get() {
+            return None;
+        }
+        let event = self.link.poll();
+        if let Some(net::TransportEvent::Message(bytes)) = &event {
+            let msg = proto::decode::<proto::ServerMsg>(bytes);
+            self.welcomed |= matches!(msg, Ok(proto::ServerMsg::Welcome { .. }));
+        }
+        event
+    }
+    fn close(&mut self) {
+        self.link.close();
+    }
+}
 
 /// Theo's page in a match with other people's pages and bots. Nobody else acts.
 struct Table {
@@ -291,6 +337,59 @@ fn a_player_who_waits_to_drop_in_again_returns_to_their_seat() {
     assert!(life.down > 0 && life.lives > 0, "{life:?}");
     t.reload(2);
     t.theo_sits_in_his_seat("down");
+}
+
+/// The dialog of a lost picture goes by this. A new page builds the match from its beginning, but the relay's
+/// three minutes don't start again with it.
+#[test]
+fn a_page_that_is_catching_up_knows_how_long_the_relay_lets_it_back() {
+    let mut t = Table::new(Setup {
+        mode: MatchMode::Live,
+        hp: 120,
+        ..DUEL_OF_THREE
+    });
+    t.run(1_800);
+    let ticks = |n: &Net| n.session.lockstep().map_or(0, |ls| ls.sim().tick_count());
+    let gone = ticks(&t.others[0]);
+    assert!(gone > 1_200, "the trial has to be under way: {gone}");
+    with_net(|n| n.session.leave());
+    NET.with(|n| *n.borrow_mut() = None);
+    t.theo = Core::with_mode(Mode::Real);
+    t.run(2);
+    let held = Rc::new(Cell::new(true));
+    set_endpoint(Box::new(SlowLoad {
+        server: Server {
+            rooms: Rc::clone(&t.rooms),
+            outdated: Rc::new(Cell::new(false)),
+        },
+        held: Rc::clone(&held),
+    }));
+    let (room, token) = load().unwrap();
+    t.theo.rejoin_stored(&room, token);
+    let most = (proto::LIVE_LOG_RING_TICKS - gone) * 1_000 / sim::TICKS_PER_SECOND;
+    assert!(!crate::play::lifecycle_info().welcomed);
+    let (mut behind, mut early) = (0, 0);
+    for frame in 0..230 {
+        held.set(frame < 30);
+        t.run(1);
+        let info = crate::play::lifecycle_info();
+        if !info.welcomed {
+            continue;
+        }
+        let here = with_net(|n| ticks(n)).unwrap();
+        early += u32::from(!info.in_match);
+        let (_, left) = (info.rejoin).unwrap_or_else(|| panic!("no limit at tick {here}"));
+        assert!(
+            left <= most,
+            "{left} ms at tick {here}, the room was at {gone}"
+        );
+        behind += u32::from(info.in_match && here + 300 < gone);
+    }
+    assert!(
+        early > 10,
+        "only {early} frames between Welcome and the match"
+    );
+    assert!(behind > 0, "the page was never behind");
 }
 
 #[test]

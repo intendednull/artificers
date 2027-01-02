@@ -620,6 +620,21 @@ pub struct SessionLifecycle {
     pub in_room: bool,
     pub in_match: bool,
     pub is_relay: bool,
+    /// Looks on without a seat.
+    pub watching: bool,
+    /// The room has answered: only now is it known whether the stored seat is worth anything.
+    pub welcomed: bool,
+    /// The room whose trial lets nobody back after a while, and how long a reloaded page would still be let in.
+    /// `None`: no limit. A page plays one match in a room.
+    pub rejoin: Option<(u64, u32)>,
+}
+
+/// The relay keeps the inputs of a Live Trial's first three minutes. A reloaded page begins without any, so
+/// after that it is refused and its seat given up. Watching begins from a picture of the world, at any time.
+///
+/// `tick` is the room's, as far as this page has heard: one that is catching up plays far behind.
+fn rejoin_ms(tick: u32) -> u32 {
+    proto::LIVE_LOG_RING_TICKS.saturating_sub(tick) * 1_000 / sim::TICKS_PER_SECOND
 }
 
 /// Recheck at the browser event as well as during ordinary frames. Rendering
@@ -631,10 +646,25 @@ pub fn owns_saved_relay_seat() -> bool {
 pub fn lifecycle_info() -> SessionLifecycle {
     with_net(|n| {
         let in_match = n.m.as_ref().is_some_and(|m| !m.over_sent);
+        let lobby = n.session.lobby();
+        // From Welcome on, while the map and the start are still on their way.
+        let trial = lobby.is_some_and(|l| l.started && l.config.mode == MatchMode::Live)
+            && (in_match || n.m.is_none())
+            && !n.session.watching();
+        let heard = n.session.lockstep().map_or(0, |ls| {
+            (ls.sim().tick_count()).saturating_add(ls.live_buffered_ticks())
+        });
+        let told = n.session.welcome_log_end().saturating_sub(1);
+        let told = told.saturating_mul(proto::BUNDLE_TICKS);
+        let code = n.session.watch_room().0.bytes();
+        let room = code.fold(0, |id, b| (id << 8) | u64::from(b));
         SessionLifecycle {
             in_room: true,
             in_match,
             is_relay: n.transport_kind == TransportKind::Relay,
+            watching: n.session.watching(),
+            welcomed: lobby.is_some(),
+            rejoin: trial.then(|| (room, rejoin_ms(heard.max(told)))),
         }
     })
     .unwrap_or_default()
@@ -10509,6 +10539,15 @@ pub(crate) mod tests {
             c.tick(16);
         }
         assert!(!c.shell.snapshot().nodes.contains_key(&notice));
+    }
+
+    /// The dialog of a lost picture goes by this. The relay's own rule is in its `history_tests.rs`.
+    #[test]
+    fn a_live_trial_lets_a_reloaded_page_back_for_three_minutes() {
+        assert_eq!(super::rejoin_ms(0), 180_000);
+        assert_eq!(super::rejoin_ms(proto::LIVE_LOG_RING_TICKS - 60), 1_000);
+        assert_eq!(super::rejoin_ms(proto::LIVE_LOG_RING_TICKS), 0);
+        assert_eq!(super::rejoin_ms(u32::MAX), 0);
     }
 
     #[test]

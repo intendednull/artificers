@@ -22,7 +22,12 @@ let reloading = false;
 const QUALITY_KEY = 'artificers.quality.v1';
 
 // Overlay mode pushed by Rust: 0 = menu/idle, 1 = relay room/match (auto-rejoin), 2 = local/P2P match.
+// 3 = a stored seat that the relay hasn't confirmed yet.
 let overlayMode = 0;
+// Until when the relay lets this page back into its match (`Date.now()`). No limit but in a Live Trial.
+let rejoinUntil = Infinity;
+// A reload, the download of the game and the way back into the room take about this long.
+const REJOIN_TAKES_MS = 15_000;
 let wantWakeLock = false;
 let wakeLockSentinel = null;
 let wakeLockPending = false;
@@ -30,6 +35,7 @@ let contextLost = false;
 let contextLostCount = 0;
 let installed = false;
 let overlayEl = null;
+let copyTimer = null;
 let perfEl = null;
 let perfTextEl = null;
 let perfNoteEl = null;
@@ -74,7 +80,7 @@ function safeToReload() {
       }
     }
     if (!ownsSeatFn?.()) return false;
-    return overlayMode === 1 && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');
+    return (overlayMode === 1 || overlayMode === 3) && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');
   } catch {
     return false;
   }
@@ -135,6 +141,8 @@ function ensureOverlay() {
   const card = document.createElement('div');
   card.style.cssText = [
     'width:min(380px,calc(100vw - 32px))',
+    'max-height:100%',
+    'overflow:auto',
     'background:#1D1B20',
     'border:2px solid #C89B54',
     'box-shadow:0 0 0 1px #3B3640 inset,0 14px 40px rgba(0,0,0,0.75)',
@@ -154,7 +162,7 @@ function ensureOverlay() {
 
   const title = document.createElement('div');
   title.className = 'ar-ctx-title';
-  title.textContent = 'Graphics Context Lost';
+  title.textContent = 'The Picture Went Dark';
   title.style.cssText = 'font-size:20px;font-weight:700;letter-spacing:0.03em;color:#EAE3D2;margin-bottom:8px;';
 
   const badge = document.createElement('div');
@@ -171,7 +179,7 @@ function ensureOverlay() {
     'border:1px solid #2A5B63',
     'width:fit-content',
   ].join(';');
-  badge.textContent = 'RELAY SEAT SAVED';
+  badge.textContent = 'YOUR SEAT IS SAVED';
 
   const body = document.createElement('div');
   body.className = 'ar-ctx-body';
@@ -189,7 +197,7 @@ function ensureOverlay() {
     'background:#261D12',
     'border:1px solid #C89B54',
   ].join(';');
-  warn.textContent = 'Local and P2P matches do not survive a reload.';
+  warn.textContent = 'There is no way back into this match. Reloading ends it for you.';
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -237,39 +245,50 @@ function ensureOverlay() {
   return el;
 }
 
+// What a reload does now: while the dialog stands there, another tab can take the seat or forget it.
+function modeNow() {
+  if (overlayMode === 3) return 0; // The room hasn't answered: nothing to promise.
+  if (overlayMode !== 1) return overlayMode;
+  try {
+    if (ownsSeatFn?.()) return 1;
+    return window.__artificers_ui.snapshot().active_screen === 'screen.match_hud' ? 2 : 0;
+  } catch {
+    return 2; // Nobody can tell: promise nothing.
+  }
+}
+
 function syncOverlayCopy() {
   if (!overlayEl) return;
+  const mode = modeNow();
   const badge = overlayEl.querySelector('.ar-ctx-badge');
   const body = overlayEl.querySelector('.ar-ctx-body');
   const warn = overlayEl.querySelector('.ar-ctx-warn');
   const btn = overlayEl.querySelector('.ar-ctx-btn');
-  if (overlayMode === 1) {
-    badge.style.display = 'block';
-    body.textContent = 'Your relay match is preserved — reload to rejoin automatically.';
-    warn.style.display = 'none';
-    btn.textContent = 'Reload & Rejoin';
-  } else if (overlayMode === 2) {
-    badge.style.display = 'none';
-    body.textContent = 'The browser reclaimed the graphics context.';
-    warn.style.display = 'block';
-    btn.textContent = 'Reload';
-  } else {
-    badge.style.display = 'none';
-    body.textContent = 'The browser reclaimed the graphics context. Reload to continue.';
-    warn.style.display = 'none';
-    btn.textContent = 'Reload';
-  }
-  if (waitingUntil > Date.now()) {
-    body.textContent = overlayMode === 1
-      ? 'Restoring the picture… You’ll rejoin automatically.'
-      : 'Restoring the picture…';
-  }
+  const restoring = waitingUntil > Date.now();
+  const left = rejoinUntil - Date.now();
+  const late = mode === 1 && left <= 0;
+  const close = mode === 1 && !late && left <= REJOIN_TAKES_MS;
+  const sure = mode === 1 && !late && !close;
+  badge.style.display = sure ? 'block' : 'none';
+  warn.style.display = mode === 2 ? 'block' : 'none';
+  btn.textContent = late ? 'Back to the Lab' : mode === 1 ? 'Reload & Rejoin' : 'Reload';
+  const what = restoring ? 'Restoring the picture…' : 'Your browser lost the picture.';
+  let then;
+  if (late) then = 'This trial is past its third minute, too late to rejoin. You’ll return to the Lab.';
+  else if (close) then = 'A Live Trial lets you back in for three minutes only. This will be close!';
+  else if (sure) then = restoring ? 'You’ll rejoin by yourself.' : 'Reload to jump straight back in.';
+  else then = restoring || mode === 2 ? '' : 'Reload to carry on.';
+  body.textContent = then ? `${what} ${then}` : what;
+  // The words change with the clock, also while the dialog just stands there.
+  clearTimeout(copyTimer);
+  const next = late || mode !== 1 ? Infinity : close ? left : left - REJOIN_TAKES_MS;
+  if (overlayEl.style.display !== 'none' && next < 3_600_000) copyTimer = setTimeout(syncOverlayCopy, next + 50);
 }
 
 function showContextLostOverlay() {
   const el = ensureOverlay();
-  syncOverlayCopy();
   el.style.display = 'flex';
+  syncOverlayCopy();
 }
 
 function ensurePerfEl() {
@@ -664,6 +683,10 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
     }
   };
   window.addEventListener('online', wakeRelay);
+  // Another tab changed what the browser stores.
+  window.addEventListener('storage', () => {
+    if (contextLost) syncOverlayCopy();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (contextLost) {
@@ -679,9 +702,11 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
   });
 }
 
-export function lifecycle_set_state(wakeLock, mode) {
+// `rejoinMs`: how long the relay will still let this page back into its match; negative without a limit.
+export function lifecycle_set_state(wakeLock, mode, rejoinMs = -1) {
   wantWakeLock = !!wakeLock;
   overlayMode = mode | 0;
+  rejoinUntil = rejoinMs < 0 ? Infinity : Date.now() + rejoinMs;
   dbg.wake_lock_wanted = wantWakeLock;
   dbg.overlay_mode = overlayMode;
   if (wantWakeLock) {
