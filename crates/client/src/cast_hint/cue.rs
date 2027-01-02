@@ -1,5 +1,5 @@
-//! A small moving picture for a first visit: a longer hold (or pull) throws farther. It goes for good once
-//! the player has done it. Drawing only.
+//! Two small moving pictures for a first visit: that a longer hold (or pull) throws farther, and that
+//! some spells are painted. Each goes for good once the player has done it. Drawing only.
 use super::*;
 use crate::camera::SCREEN_LAYER;
 use crate::ui_view::notices::Region;
@@ -12,29 +12,39 @@ use bevy::ui::{ComputedNode, UiGlobalTransform};
 
 /// Set after a throw that was clearly farther on purpose.
 const FAR_KEY: &str = "artificers.threw_far.v1";
+/// Set after the first painted stroke.
+const PAINTED_KEY: &str = "artificers.has_painted.v1";
 /// A throw of at least this power is a long one.
 const LONG: u8 = 50;
 /// And it is clearly longer than an earlier one from here on.
 const LONGER: u8 = 20;
+/// A press without dragging leaves one blob of a few cells.
+const STROKE_CELLS: usize = 12;
+
 /// What this player still has to find out about casting.
 #[derive(Resource)]
 pub(crate) struct ThrowLesson {
     far: bool,
+    painted: bool,
     /// Whether the guide on screen is that of a throw. A beam or a drill has a fixed reach.
     pub thrown: bool,
     /// The last shortcut in hand that throws.
     slot: Option<u8>,
     /// The weakest throw so far.
     least: Option<u8>,
+    /// The shortcut and length of the last stroke, until it is cast.
+    stroke: Option<(u8, usize)>,
 }
 
 impl Default for ThrowLesson {
     fn default() -> Self {
         Self {
             far: device_knows(FAR_KEY),
+            painted: device_knows(PAINTED_KEY),
             thrown: false,
             slot: None,
             least: None,
+            stroke: None,
         }
     }
 }
@@ -59,7 +69,11 @@ impl ThrowLesson {
 
     /// The player's own cast. `held`: the power came from holding or pulling.
     fn cast(&mut self, slot: u8, power: u8, held: bool) {
-        if held && self.slot == Some(slot) {
+        if let Some((of, cells)) = self.stroke.take()
+            && of == slot
+        {
+            self.painted |= cells >= STROKE_CELLS;
+        } else if held && self.slot == Some(slot) {
             self.threw(power);
         }
     }
@@ -70,6 +84,11 @@ enum Picture {
     Mouse,
     Key,
     Finger,
+    /// With the finger or the cursor, in the colour of the material.
+    Paint {
+        finger: bool,
+        rgb: [u8; 3],
+    },
 }
 
 const W: usize = 30;
@@ -155,10 +174,39 @@ const FINGERTIP: [&str; 7] = [
     ".#ooo#.",
     "..###..",
 ];
+#[rustfmt::skip]
+const CURSOR: [&str; 9] = [
+    "#......",
+    "##.....",
+    "#o#....",
+    "#oo#...",
+    "#ooo#..",
+    "#oooo#.",
+    "#oo###.",
+    "#o#....",
+    "##.....",
+];
+
 /// One of [`FRAMES`] pictures: more hold or pull, more dots. The last frames rest on the whole of it.
 fn draw(picture: Picture, frame: usize) -> Vec<u8> {
     let mut c = Canvas(vec![0; W * H * 4]);
     let step = frame.min(5) as i32;
+    if let Picture::Paint { finger, rgb } = picture {
+        let at = |i: i32| (1 + 4 * i, 14 - 2 * i);
+        let dark = rgb.map(|v| (u16::from(v) * 3 / 5) as u8);
+        for i in 0..=step {
+            let (x, y) = at(i);
+            c.block(x, y, 4, 4, dark);
+            c.block(x, y, 3, 3, rgb);
+        }
+        let (x, y) = at(step);
+        if finger {
+            c.rows(x - 1, y - 3, &FINGERTIP, CYAN, PARCHMENT);
+        } else {
+            c.rows(x + 2, y + 1, &CURSOR, INK, PARCHMENT);
+        }
+        return c.0;
+    }
     let from = match picture {
         Picture::Mouse => {
             c.rows(0, 1, &MOUSE, PARCHMENT, CYAN);
@@ -268,6 +316,15 @@ fn faded(solid: f32, pressed: bool, dt: f32) -> f32 {
     (solid + if pressed { -step } else { step }).clamp(0., 1.)
 }
 
+thread_local! {
+    static PAINT_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The card names the material and its ink, so the gauge over the head waits for the first stroke.
+pub(crate) fn shows_painting() -> bool {
+    PAINT_SHOWN.with(std::cell::Cell::get)
+}
+
 fn spawn(
     commands: &mut Commands,
     look: Look,
@@ -323,6 +380,21 @@ fn spawn(
         ChildOf(root),
     ));
     parts.push((text.id(), 1.));
+    if let Picture::Paint { .. } = look.picture {
+        // The full ink, behind the name of the material.
+        let name = look.text.lines().last().map_or(0, |l| l.chars().count());
+        let x = left + name as f32 * look.font * 0.575 + PAD;
+        let width = half.x - PAD - x;
+        if width > 4. {
+            let bar = commands.spawn((
+                Sprite::from_color(amber, Vec2::new(width, 4.)),
+                Transform::from_xyz((x + width * 0.5).round(), (-look.font * 0.62).round(), 0.03),
+                layer(),
+                ChildOf(root),
+            ));
+            parts.push((bar.id(), 1.));
+        }
+    }
     Card {
         look,
         root,
@@ -365,11 +437,12 @@ pub(super) fn show(
     mut lesson: ResMut<ThrowLesson>,
     mut shown: Local<Shown>,
     (known, time, clock): (Res<CastHint>, Res<Time<Real>>, Res<SimClock>),
-    cfg: Res<crate::config::Config>,
+    (cfg, data): (Res<crate::config::Config>, Res<crate::scene::GameData>),
     actors: Res<Actors>,
     rig: Res<CameraRig>,
     pointer: Res<Pointer>,
     (input, gate): (Res<LocalInput>, Res<InputGate>),
+    paint: Option<Res<crate::paint::PaintState>>,
     fonts: Res<crate::fonts::Fonts>,
     mut all: ResMut<Assets<Image>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -379,14 +452,22 @@ pub(super) fn show(
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     // Returning players pay nothing for any of this.
-    if !crate::first_visit::newcomer() || lesson.far {
+    if !crate::first_visit::newcomer() || (lesson.far && lesson.painted) {
+        PAINT_SHOWN.with(|p| p.set(false));
         if let Some(card) = shown.card.take() {
             commands.entity(card.root).despawn();
         }
         return;
     }
     let hand = hand(&pointer);
-    learn(&mut lesson, hand.as_ref(), &input, &actors, &clock);
+    learn(
+        &mut lesson,
+        hand.as_ref(),
+        &input,
+        paint.as_deref(),
+        &actors,
+        &clock,
+    );
     let wanted = (|| {
         if gate.feedback_captured
             || said().is_some()
@@ -395,6 +476,13 @@ pub(super) fn show(
             return None;
         }
         let finger = hand == Some(Hand::Finger);
+        if let Some(p) = paint.as_ref().filter(|p| p.paint_mode) {
+            let spec = p.spec.filter(|_| !p.drawing && !lesson.painted)?;
+            let name = data.tables.mat(spec.mat)?.name.as_str();
+            let rgb = crate::elements::material_colors(name).tip;
+            let text = format!("Drag to paint\n{}", ui::keywords::material_display(name));
+            return Some((Picture::Paint { finger, rgb }, text));
+        }
         // First how to cast at all.
         if !known.known || !lesson.thrown || lesson.far {
             return None;
@@ -414,6 +502,7 @@ pub(super) fn show(
         Some((picture, format!("{verb}\nto throw farther")))
     })();
     let me = own_index(&actors);
+    PAINT_SHOWN.with(|p| p.set(matches!(wanted, Some((Picture::Paint { .. }, _)) if me.is_some())));
     let Some(((picture, text), me)) = wanted.zip(me) else {
         if let Some(card) = &shown.card {
             commands.entity(card.root).insert(Visibility::Hidden);
@@ -523,13 +612,19 @@ fn learn(
     lesson: &mut ThrowLesson,
     hand: Option<&Hand>,
     input: &LocalInput,
+    paint: Option<&crate::paint::PaintState>,
     actors: &Actors,
     clock: &SimClock,
 ) {
     if lesson.thrown {
         lesson.slot = input.armed_slot();
     }
-    let before = lesson.far;
+    if let Some(p) = paint.filter(|p| p.drawing)
+        && let Some(plan) = &p.planned
+    {
+        lesson.stroke = Some((p.slot, plan.pixels.len()));
+    }
+    let before = (lesson.far, lesson.painted);
     for e in &clock.frame_events {
         if let sim::SimEvent::Cast {
             artificer,
@@ -543,8 +638,11 @@ fn learn(
             lesson.cast(slot, power, !matches!(hand, None | Some(Hand::Click(_))));
         }
     }
-    if lesson.far && !before {
+    if lesson.far && !before.0 {
         device_learns(FAR_KEY);
+    }
+    if lesson.painted && !before.1 {
+        device_learns(PAINTED_KEY);
     }
 }
 
@@ -589,6 +687,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stroke_ends_the_painting_hint_and_a_blob_does_not() {
+        let mut l = lesson();
+        l.stroke = Some((1, 3));
+        l.cast(1, 20, true);
+        assert!(!l.painted && l.stroke.is_none());
+        l.stroke = Some((1, 60));
+        l.cast(2, 100, true);
+        assert!(!l.painted, "another spell");
+        l.stroke = Some((1, 60));
+        l.cast(1, 100, true);
+        assert!(l.painted && l.on(), "throwing is another matter");
+    }
+
+    #[test]
     fn after_five_matches_there_is_nothing_left_to_learn() {
         device_learns(CAST_KEY);
         for _ in 0..5 {
@@ -612,10 +724,17 @@ mod tests {
 
     #[test]
     fn the_pictures_grow_and_rest_and_keep_their_rows_whole() {
-        for rows in [&MOUSE[..], &KEYCAP, &FINGERTIP] {
+        for rows in [&MOUSE[..], &KEYCAP, &FINGERTIP, &CURSOR] {
             assert!(rows.iter().all(|r| r.len() == rows[0].len()));
         }
-        for picture in [Picture::Mouse, Picture::Key, Picture::Finger] {
+        let rgb = [120; 3];
+        for picture in [
+            Picture::Mouse,
+            Picture::Key,
+            Picture::Finger,
+            Picture::Paint { finger: true, rgb },
+            Picture::Paint { finger: false, rgb },
+        ] {
             let frames: Vec<_> = (0..FRAMES).map(|f| draw(picture, f)).collect();
             assert!((0..5).all(|i| frames[i] != frames[i + 1]), "{picture:?}");
             assert_eq!(frames[5], frames[FRAMES - 1]);
@@ -627,6 +746,7 @@ mod tests {
         for text in [
             "Hold longer\nto throw farther",
             "Pull back farther\nto throw farther",
+            "Drag to paint\nObsidian",
         ] {
             let look = Look::new(Picture::Finger, text.into(), Vec2::new(568., 320.));
             let size = look.half() * 2.;

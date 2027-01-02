@@ -1089,6 +1089,12 @@ fn render_paint_overlay(
         cancel_rect_css,
     );
     let (gx, gy) = (gauge_pos.x, gauge_pos.y);
+    // The first time, a card beside the player says more than the full gauge.
+    let gauge_vis = if crate::cast_hint::cue::shows_painting() && !paint.drawing {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
 
     let rem = paint.ink_remaining_pct;
     let gauge_label = if truncated || rem == 0 {
@@ -1119,7 +1125,7 @@ fn render_paint_overlay(
         && let Ok((mut tf, mut vis)) = roots.get_mut(root)
     {
         tf.translation = Vec2::new(gx, gy).round().extend(Z_PAINT_TEXT);
-        *vis = Visibility::Inherited;
+        *vis = gauge_vis;
     }
     let bar_w = 82.0f32;
     let fill_w = (bar_w * f32::from(rem) / 100.0).max(0.0);
@@ -1127,7 +1133,7 @@ fn render_paint_overlay(
         && let Ok((_, mut tf, mut vis)) = sprites.get_mut(bg)
     {
         tf.translation = Vec2::new(gx, gy - 12.0).round().extend(Z_PAINT_TEXT - 0.2);
-        *vis = Visibility::Inherited;
+        *vis = gauge_vis;
     }
     if let Some(fill) = ov.gauge_fill
         && let Ok((mut spr, mut tf, mut vis)) = sprites.get_mut(fill)
@@ -1143,7 +1149,7 @@ fn render_paint_overlay(
             .round()
             .extend(Z_PAINT_TEXT - 0.1);
         *vis = if fill_w > 0.5 {
-            Visibility::Inherited
+            gauge_vis
         } else {
             Visibility::Hidden
         };
