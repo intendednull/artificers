@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use sim::{MatchMode, SeatId, SpellRef, Spellbook, TeamId, TombstoneMask, UtilityId};
 
+use crate::lockstep::BATCH_TICKS;
 use crate::{
     BlobHash, BotKind, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbySeat, LobbyState,
     LogEntry, MAX_SEATS, MAX_SPECTATORS, MatchStart, PROTO_VERSION, Role, RoomCode, SeatKind,
@@ -68,11 +69,14 @@ const MAX_MATCH_BLOBS: usize = 64;
 const MAX_PARTIAL_UPLOADS: usize = 4;
 /// Bytes per forwarded `ServerMsg::Blob` chunk (under [`MAX_BLOB_MSG`] with headers).
 pub const BLOB_CHUNK: usize = 60 * 1024;
-/// Inputs for the next turn held until its turn starts: everything a page may send before it waits for the room.
-/// With fewer, the rest was lost whenever another page's turn hash came seconds late, as while it catches up
+/// Inputs for the next turn held for one seat until its turn starts: everything a page may send before it waits for
+/// the room. With fewer, the rest was lost whenever another page's turn hash came seconds late, as while it catches up
 /// after a reload. The sender took the turn for finished, and everybody waited for its deadline.
-const MAX_EARLY_INPUTS: usize =
-    crate::lockstep::MAX_UNCONFIRMED_TICKS.div_ceil(crate::lockstep::BATCH_TICKS) + 20;
+const MAX_EARLY_INPUTS: usize = MAX_EARLY_TICKS.div_ceil(BATCH_TICKS) + 20;
+/// Ticks in them.
+const MAX_EARLY_TICKS: usize = crate::lockstep::MAX_UNCONFIRMED_TICKS;
+/// Late disagreements a room remembers, each of them once.
+const MAX_DESYNCS: usize = 64;
 /// Turn-hash records kept for late desync detection.
 const HASH_TURNS_KEPT: u32 = 4;
 /// Interactive ticks per turn when the action timer is unlimited (bounds the log).
@@ -326,7 +330,8 @@ pub(crate) struct Play {
     checks: Vec<(ConnId, TurnHash)>,
     /// Decided hashes of recent turns, for late dissent.
     canon: Vec<TurnHash>,
-    /// Input for `turn + 1`, held until that turn starts: `(conn, seat, frames)`.
+    /// Input for `turn + 1`, held until that turn starts: `(conn, seat, frames)`. At most
+    /// [`MAX_EARLY_INPUTS`] and [`MAX_EARLY_TICKS`] for a seat, and only while `conn` drives it.
     early: Vec<(ConnId, SeatId, crate::Frames)>,
 }
 
@@ -1503,6 +1508,7 @@ impl RoomCore {
                             out.push(Out::Close(id));
                         }
                     }
+                    self.forget_early();
                     conn.token = Some(token);
                 } else {
                     if !matches!(self.phase, Phase::Lobby) {
@@ -1667,6 +1673,7 @@ impl RoomCore {
                 s.gone_since = Some(gone_at);
             }
         }
+        self.forget_early();
         if self.cfg.kind == RoomKind::Relay {
             let before = self.admin_conn();
             self.migrate_admin(Some(now));
@@ -1737,6 +1744,7 @@ impl RoomCore {
         {
             p.deadline = Some(cur.max(fresh_deadline));
         }
+        self.forget_early();
         changed
     }
 
@@ -2550,18 +2558,38 @@ impl RoomCore {
         frames: crate::Frames,
         out: &mut Vec<Out>,
     ) {
-        if frames.0.is_empty() || frames.0.iter().any(|&(_, n)| n == 0) {
+        // A page sends [`BATCH_TICKS`] at a time, so there are never more runs than that.
+        if frames.0.is_empty()
+            || frames.0.len() > BATCH_TICKS
+            || frames.0.iter().any(|&(_, n)| n == 0)
+        {
             return err(out, from, ErrorCode::Malformed);
         }
         if !self.owns(from, seat) {
             return; // Not the owner: dropped (tech §4.3).
         }
         let cap = self.turn_tick_cap();
+        let voter = self.voter(from);
         let Phase::Playing(p) = &mut self.phase else {
             return;
         };
-        if turn == p.turn.wrapping_add(1) && p.early.len() < MAX_EARLY_INPUTS {
-            // The sender finished the previous turn before the quorum: hold it.
+        if turn == p.turn.wrapping_add(1) {
+            // The sender finished the previous turn before the quorum: hold it. Its own hash of that
+            // turn is here already, and says whose turn is next.
+            let vote = p.hashes.iter().find(|(v, _)| voter.as_ref() == Some(v));
+            let check = p.checks.iter().find(|(c, _)| *c == from);
+            let next = (vote.map(|(_, h)| h))
+                .or(check.map(|(_, h)| h))
+                .and_then(|h| h.next_seat);
+            let held = p.early.iter().filter(|(_, s, _)| *s == seat);
+            let ticks = held.clone().map(|(_, _, f)| f.ticks()).sum::<u32>() + frames.ticks();
+            if next != Some(seat)
+                || held.count() >= MAX_EARLY_INPUTS
+                || ticks as usize > MAX_EARLY_TICKS
+            {
+                // The page sends its turn again once it knows, after its hash.
+                return err(out, from, ErrorCode::RateLimited);
+            }
             p.early.push((from, seat, frames));
             return;
         }
@@ -2612,6 +2640,7 @@ impl RoomCore {
         if p.active == seat {
             self.mark_forfeited(now);
         }
+        self.forget_early();
         self.append(LogEntry::Ctl(Ctl::Concede(seat)), out);
         if self.cfg.kind == RoomKind::Relay && seat == self.admin {
             let before = self.admin_conn();
@@ -2621,6 +2650,28 @@ impl RoomCore {
             }
         }
         self.check_quorum(now, out);
+    }
+
+    /// Held input is there for as long as its sender drives the seat. Whoever follows sends their own.
+    /// Hashes that are only checked go with their connection, too.
+    fn forget_early(&mut self) {
+        if let Phase::Playing(p) = &mut self.phase {
+            let conns = &self.conns;
+            p.checks
+                .retain(|(id, _)| conns.binary_search_by_key(id, |c| c.id).is_ok());
+            p.early.retain(|(conn, seat, _)| {
+                (self.seats.get(usize::from(seat.0)))
+                    .is_some_and(|s| !s.out && s.s.owner == Some(*conn))
+            });
+        }
+    }
+
+    /// The same turn hash again: the page went back to what the room has confirmed
+    /// ([`crate::Lockstep::resync`]), and sends everything after this hash once more.
+    fn forget_early_of(&mut self, from: ConnId) {
+        if let Phase::Playing(p) = &mut self.phase {
+            p.early.retain(|(conn, _, _)| *conn != from);
+        }
     }
 
     fn turn_hash(&mut self, now: u64, from: ConnId, th: TurnHash, out: &mut Vec<Out>) {
@@ -2641,14 +2692,14 @@ impl RoomCore {
         match voter {
             Some(voter) => {
                 if p.hashes.iter().any(|(v, _)| *v == voter) {
-                    return;
+                    return self.forget_early_of(from);
                 }
                 p.hashes.push((voter, th));
             }
             // Spectators, and players whose seats are all out: checked, never counted.
             None => {
                 if p.checks.iter().any(|(c, _)| *c == from) {
-                    return;
+                    return self.forget_early_of(from);
                 }
                 p.checks.push((from, th));
             }
@@ -2669,7 +2720,9 @@ impl RoomCore {
     /// A connection's hash disagreed with the canonical one for `turn` (Fable's ruling, tech
     /// §4.3): it gets `Desync`; its seats leave the match; a spectator is dropped.
     fn eject(&mut self, now: u64, conn: ConnId, turn: Turn, out: &mut Vec<Out>) {
-        self.desyncs.push((turn, conn));
+        if self.desyncs.len() < MAX_DESYNCS && !self.desyncs.contains(&(turn, conn)) {
+            self.desyncs.push((turn, conn));
+        }
         out.push(Out::Send(conn, ServerMsg::Desync { turn }));
         let Some(ci) = self.conn_index(conn) else {
             return;
@@ -2691,6 +2744,7 @@ impl RoomCore {
                 self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), out);
             }
         }
+        self.forget_early();
     }
 
     /// Decides the current turn (tech §4.3, Fable's ruling): a strict majority of connected,
