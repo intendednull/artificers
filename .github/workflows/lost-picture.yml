@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # A finished run of this workflow whose web build still fits, or empty to build.
-  WEB_RUN: ''
+  WEB_RUN: '53220932842'
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_BUILD_JOBS: '4'
@@ -66,7 +66,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        group: [turns, live, watching]
+        group: [turns-out]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

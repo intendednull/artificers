@@ -206,14 +206,19 @@ impl Table {
         assert!(crate::play::owns_saved_relay_seat(), "{why}");
         let reached = |n: &Net| {
             let ls = n.session.lockstep().unwrap();
-            (ls.hash_trail().len(), ls.sim().tick_count())
+            (
+                ls.hash_trail().len(),
+                ls.sim().tick_count(),
+                ls.outcome().is_some(),
+            )
         };
         let before = reached(&self.others[0]);
         for _ in 0..6_000 {
             self.run(1);
             let now = reached(&self.others[0]);
             let live = self.others[0].is_live_match();
-            if (live && now.1 > before.1 + 60) || now.0 > before.0 + 3 {
+            // A whole round of everybody left, or the end: with one HP each the bots may get there first.
+            if (live && now.1 > before.1 + 60) || now.0 > before.0 + 3 || now.2 {
                 return;
             }
         }
@@ -239,19 +244,34 @@ fn a_player_who_is_out_of_a_match_in_turns_returns_to_their_seat() {
     t.theo_sits_in_his_seat("out");
 }
 
-/// Without their page the bots would stand still, and the others with them.
+/// The bots of a page that goes pass at once to somebody who is still there, and stay with them. Only if the
+/// new page is there before the room has noticed that the old one went does it take them over with the seat.
+/// Either way one connected page plays them all, and the match goes on through their turns.
 #[test]
-fn a_player_who_is_out_returns_with_the_bots_of_their_page() {
-    let mut t = Table::new(Setup {
-        people: 1,
-        bots: Some(2),
-        ..DUEL_OF_THREE
-    });
-    t.theo_is_out();
-    t.reload(2);
-    let bots = with_net(|n| n.session.owned_bots().len()).unwrap();
-    assert_eq!(bots, 2, "his page plays them again");
-    t.theo_sits_in_his_seat("out, with bots");
+fn a_player_who_is_out_returns_and_somebody_plays_the_bots() {
+    for old_connection_lingers in [false, true] {
+        let mut t = Table::new(Setup {
+            people: 1,
+            bots: Some(2),
+            ..DUEL_OF_THREE
+        });
+        t.theo_is_out();
+        let bots_here = || with_net(|n| n.session.owned_bots().len()).unwrap();
+        assert_eq!(bots_here(), 2, "his page made them");
+        let old = old_connection_lingers.then(|| NET.with(|n| n.borrow_mut().take()));
+        // Two frames are enough for the room to see a closed connection.
+        t.reload(if old_connection_lingers { 0 } else { 2 });
+        let why = format!("out, with bots, lingering: {old_connection_lingers}");
+        let mara = &t.others[0].session;
+        let (his, hers) = if old_connection_lingers {
+            (2, 0)
+        } else {
+            (0, 2)
+        };
+        assert_eq!((bots_here(), mara.owned_bots().len()), (his, hers), "{why}");
+        t.theo_sits_in_his_seat(&why);
+        drop(old);
+    }
 }
 
 #[test]
