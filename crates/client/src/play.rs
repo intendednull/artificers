@@ -5507,6 +5507,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod finale_bots;
     mod leader_replay;
     mod outdated_page;
     mod pick_delivery;

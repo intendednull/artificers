@@ -1286,6 +1286,25 @@ pub(crate) fn check_crush_seek(file: ReplayFile, tables: Arc<Tables>, at: u32, t
     assert_eq!(seek(end).indirect_damage, total);
 }
 
+/// What the viewer shows at the end: the total above the casts, and its lines.
+#[cfg(test)]
+pub(crate) fn shown_at_the_end(file: ReplayFile, tables: Arc<Tables>) -> (u32, Vec<CastLogEntry>) {
+    let end = file.summary.total_ticks;
+    let mut viewer = ActiveReplay::open(file, tables, 1, KeyframeBudget::Phone, &[]).unwrap();
+    viewer.paused = true;
+    while viewer.tick(16, false) {}
+    viewer.seek(end);
+    for _ in 0..=end {
+        if viewer.destination.is_none() {
+            break;
+        }
+        viewer.tick(16, false);
+    }
+    let facts = viewer.facts();
+    assert_eq!(facts.current_tick, end);
+    (facts.indirect_damage, facts.cast_log)
+}
+
 impl ActiveReplay {
     fn open(
         file: ReplayFile,
