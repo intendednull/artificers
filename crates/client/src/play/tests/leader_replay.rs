@@ -433,6 +433,10 @@ fn usurp_storm_replays_weather_damage_without_crediting_a_bystander() {
     });
     let room = played.ls.sim();
     assert!(room.score.storm_damage > 0 && room.score.storm_kos > 0);
+    // Nobody cast, so nobody has hurt anybody, themselves included.
+    for row in &room.score.stats {
+        assert_eq!((row.dealt, row.env, row.self_dmg, row.kos), (0, 0, 0, 0));
+    }
     assert!(
         room.casts
             .snapshot(room.world.tables())

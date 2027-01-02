@@ -1091,6 +1091,9 @@ struct Scorecard {
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     weather_fatal: u16,
+    /// The Storm strikes or the lava rises. From then on, harm without an owner counts for anybody only in a
+    /// turn with a cast: whoever walks, passes or stands still does nothing to anybody.
+    finale: bool,
     storm_damage: u32,
     storm_kos: u16,
     /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
@@ -1123,6 +1126,7 @@ impl Scorecard {
             live: live::is_live_trial(world),
             full_tide: world.full_lava_tide(),
             weather_fatal: 0,
+            finale: false,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
@@ -1141,6 +1145,8 @@ impl Scorecard {
         // A rise can occur without an event: the warning preceded it.
         let full = world.full_lava_tide();
         let began = full && !self.full_tide;
+        let strikes = |t| t >= Sim::STORM_WARNING;
+        self.finale = world.lava_tide_px() > 0 || world.storm_ticks().is_some_and(strikes);
         let mut flags = RecordedTickFlags::default();
         if !events.is_empty() {
             flags = apply_match_events(self, events, owners, active, world.tick_count());
@@ -1303,6 +1309,7 @@ fn apply_match_events(
                 if let Some(s) = seat_of(artificer) {
                     m.turn_seat = Some(s);
                     m.turn_cast = true;
+                    m.stats[s].cast_at = Some(tick);
                     m.last_cast.cast(s);
                 }
             }
@@ -1342,7 +1349,8 @@ fn apply_match_events(
                     }
                     continue;
                 }
-                if m.full_tide && cause == sim::DamageCause::Tide && by.is_none() {
+                let idle = !m.live && m.finale && !m.turn_cast && cause != sim::DamageCause::Crush;
+                if (idle || m.full_tide && cause == sim::DamageCause::Tide) && by.is_none() {
                     // The player who last landed a hit didn't cause the
                     // arena-wide heat. Neither did the victim.
                     if credited == remaining {
@@ -1447,7 +1455,10 @@ fn apply_match_events(
                         let by = &mut m.stats[usize::from(by.0)];
                         by.env += lost;
                         by.kos = by.kos.saturating_add(1);
-                    } else {
+                    } else if !m.finale
+                        || (m.stats[v].cast_at)
+                            .is_some_and(|at| tick.wrapping_sub(at) <= sim::KNOCKOUT_CREDIT_TICKS)
+                    {
                         m.stats[v].self_dmg += lost;
                     }
                 }
@@ -1501,7 +1512,7 @@ fn apply_match_events(
                         continue;
                     }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.weather_fatal & bit != 0 {
+                    if m.weather_fatal & bit != 0 || m.finale && !m.turn_cast {
                         m.weather_fatal &= !bit;
                         m.stats[v].last_by = None;
                         continue;
@@ -1544,6 +1555,8 @@ struct RowStats {
     out_at: Option<u32>,
     /// The seat that last damaged this one (`SimEvent::Damage::by`), credited with its KO.
     last_by: Option<usize>,
+    /// The last cast.
+    cast_at: Option<u32>,
 }
 
 fn entropy() -> Box<dyn FnMut() -> [u8; 16]> {
@@ -5514,6 +5527,8 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod finale_bots;
+    mod finale_score;
     mod leader_replay;
     mod outdated_page;
     mod pick_delivery;
@@ -10906,6 +10921,7 @@ pub(crate) mod tests {
             live: false,
             full_tide: false,
             weather_fatal: 0,
+            finale: false,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
