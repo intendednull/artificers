@@ -471,6 +471,7 @@ impl RoomCore {
                 s: ls,
                 token: None,
                 gone_since: Some(now),
+                row: 0,
                 out: false,
                 level_spawns: None,
             });
