@@ -210,6 +210,23 @@ async function room() {
       (await node('btn.lobby.team.1')) && /Relay/.test((await node('badge.lobby.transport')).value));
     await shot('joined-'+side);
   }
+  // Still in the host's window. A second tab of this browser must leave the seat alone, and a reload return to it.
+  const seated = async () => (await node('badge.lobby.room_code'))?.value===code;
+  const second = (await wd('/window/new',{type:'tab'})).handle;
+  await wd('/window',{handle:second});
+  await wd('/url',{url:origin+'/index.html?bot_books=fixed'});
+  await until('second tab',()=>js(`window.__artificers_ui?.view().synced && !document.getElementById('artificers-loading')`),75000);
+  for (let k=0;k<15;k++) {
+    if (await seated()) throw Error('the second tab took the seat');
+    await sleep(200);
+  }
+  await shot('second-tab');
+  console.log('second tab in the Lab, Web Locks',await js('!!navigator.locks'));
+  await wd('/window',{handle:host});
+  await until('host still seated',seated,5000);
+  await wd('/refresh',{});
+  await until('host back after a reload',seated,75000);
+  console.log('host back ms',await js('Math.round(performance.now())'));
 }
 try {
   const start = await wd('',{capabilities:{alwaysMatch:caps[BROWSER]}});

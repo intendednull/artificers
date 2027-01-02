@@ -738,7 +738,7 @@ export async function runSharedLab({
         await writeFile(join(shotDir, `shared-${tag}-${p.name}.png`), Buffer.from(data, 'base64'));
       };
       await watchingTab({ host, player, tab, send, until, hit, phase, shot: Object.assign((p, tag) => shot(p, tag), { raw }),
-        frames, chargedShot, live, mouse, log, gaveUp: lostPicture === 'gave-up' });
+        frames, chargedShot, live, mouse, log, gaveUp: lostPicture === 'gave-up', oneTab: lostPicture === 'one-tab', pageUrl });
       return 0;
     }
 
