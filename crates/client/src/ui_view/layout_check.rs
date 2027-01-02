@@ -2,6 +2,7 @@
 //! walk sees the few states it happens to meet. This sees every one we name.
 mod figures;
 mod in_place;
+mod pass;
 mod signs;
 
 use super::*;
@@ -41,7 +42,10 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .insert_resource(safe)
     .init_resource::<crate::pointer::Pointer>()
     .add_systems(Startup, (setup, joystick::setup).chain())
-    .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
+    .add_systems(
+        Update,
+        (scale_to_window, sync, view::run_out_pass, joystick::update).chain(),
+    )
     .add_systems(
         PostUpdate,
         (

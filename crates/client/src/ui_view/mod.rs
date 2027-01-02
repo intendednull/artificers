@@ -107,7 +107,13 @@ impl Plugin for UiViewPlugin {
                     .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(Last, digits::draw)
-            .add_systems(Update, wardrobe_preview::animate.after(sync));
+            .add_systems(
+                Update,
+                (
+                    wardrobe_preview::animate.after(sync),
+                    view::run_out_pass.after(sync),
+                ),
+            );
     }
 }
 
