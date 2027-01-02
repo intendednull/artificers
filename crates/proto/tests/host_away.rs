@@ -473,6 +473,35 @@ fn two_at_one_keyboard_come_back_together() {
     }
 }
 
+/// A hidden page connects for a moment, again and again, and nobody looks at it.
+#[test]
+fn a_host_who_only_shows_up_for_a_moment_holds_nobody_up() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.close(0);
+    for _ in 0..3 {
+        l.wait(39 * SECOND, &[]);
+        assert!(l.hosts().is_empty());
+        l.back(0);
+        assert_eq!(l.hosts(), ["Mara"]);
+        l.close(0);
+    }
+    l.wait(3 * SECOND, &[]);
+    assert_eq!(l.hosts(), ["Ben"]);
+    // Later too: connected, but never heard of again.
+    l.back(0);
+    assert_eq!(l.hosts(), ["Mara"]);
+    l.wait(11 * SECOND, &[0]);
+    assert_eq!(l.hosts(), ["Ben"]);
+    // Somebody who is really there for a while has the whole time again.
+    l.back(0);
+    l.wait(4 * SECOND, &[]);
+    l.close(0);
+    l.wait(119 * SECOND, &[]);
+    assert_eq!(l.host(), "Mara");
+    l.wait(SECOND, &[]);
+    assert_eq!(l.hosts(), ["Ben"]);
+}
+
 #[test]
 fn what_the_others_changed_stays_when_the_host_returns() {
     let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
@@ -725,7 +754,10 @@ fn nobody_is_stuck_whatever_happens() {
                 7 => l.op(i, LobbyOp::AddBot(BotKind::Easy)),
                 8 if roll(3) == 0 => l.op(i, LobbyOp::Kick(SeatId(roll(6) as u8))),
                 9 => l.op(i, LobbyOp::SetReady(roll(2) == 0)),
-                10 if roll(8) == 0 => l.move_to_another_server(),
+                10 if roll(8) == 0 => {
+                    l.move_to_another_server();
+                    without = 0;
+                }
                 _ => {}
             }
             let step = [0, 500, 5_000, 29_000][roll(4) as usize];

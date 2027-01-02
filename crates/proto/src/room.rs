@@ -326,6 +326,8 @@ pub(crate) struct Seat {
     pub(crate) token: Option<SeatToken>,
     /// When the owner dropped (close or silence).
     pub(crate) gone_since: Option<u64>,
+    /// Lobby: when the owner came back the last time, and since when they had been gone.
+    pub(crate) came_back: Option<(u64, u64)>,
     /// Lobby: the seat's row at that time. A page takes the seat in this row for its own until it
     /// loads again, so the seat has to be there when its player returns.
     pub(crate) row: u8,
@@ -373,6 +375,10 @@ pub(crate) enum Phase {
 /// How long after a lobby seat went away a message may still mean the rows from before: its way
 /// here, and a finger already on its way to the button.
 const SEATS_MOVED_MS: u64 = 1_500;
+
+/// A lobby waits no longer for somebody who was back for less than this. A hidden page can connect
+/// for a moment, again and again, without anybody looking at it.
+const GLIMPSE_MS: u64 = 3_000;
 
 /// A lobby seat was taken out, and every later one moved up; or it `came` back, and they moved down.
 #[derive(Clone, Copy, Debug)]
@@ -787,6 +793,7 @@ impl RoomCore {
                     s: seat.s,
                     token: seat.token,
                     gone_since: (!seat.out && counts_absence).then_some(now),
+                    came_back: None,
                     row: i as u8, // < MAX_SEATS
                     out: seat.out,
                     level_spawns: seat.level_spawns,
@@ -1571,7 +1578,9 @@ impl RoomCore {
                     for s in &mut self.seats {
                         if s.token.as_ref() == Some(&token) {
                             s.s.owner = Some(from);
-                            s.gone_since = None;
+                            if let Some(gone) = s.gone_since.take() {
+                                s.came_back = Some((now, gone));
+                            }
                             // An `artificers-cli join` client presenting the claim token names the slot.
                             if s.s.kind == SeatKind::Bot(BotKind::LlmHarness) {
                                 s.s.name = name.clone();
@@ -1602,6 +1611,7 @@ impl RoomCore {
                             s: new_seat(name.clone(), team, SeatKind::Human, Some(from)),
                             token: Some(token.clone()),
                             gone_since: None,
+                            came_back: None,
                             row: 0,
                             out: false,
                             level_spawns: None,
@@ -1748,10 +1758,13 @@ impl RoomCore {
         if matches!(self.phase, Phase::Live(_)) {
             self.on_drop_conn_live(now, id, out);
         }
+        let lobby = matches!(self.phase, Phase::Lobby);
         for (i, s) in self.seats.iter_mut().enumerate() {
             if s.s.owner == Some(id) {
                 s.s.owner = None;
-                s.gone_since = Some(gone_at);
+                let glimpse = |(back, _): &(u64, u64)| gone_at.saturating_sub(*back) < GLIMPSE_MS;
+                let gone = s.came_back.filter(|b| lobby && glimpse(b));
+                s.gone_since = Some(gone.map_or(gone_at, |(_, since)| since));
                 s.row = i as u8; // < MAX_SEATS
             }
         }
@@ -2386,6 +2399,7 @@ impl RoomCore {
                     s,
                     token,
                     gone_since: None,
+                    came_back: None,
                     row: 0,
                     out: false,
                     level_spawns: None,
@@ -2425,6 +2439,7 @@ impl RoomCore {
                     s,
                     token,
                     gone_since: None,
+                    came_back: None,
                     row: 0,
                     out: false,
                     level_spawns: None,
