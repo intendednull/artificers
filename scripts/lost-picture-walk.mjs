@@ -52,12 +52,15 @@ function readDialog() {
   if (!el || getComputedStyle(el).display === 'none') return null;
   const button = el.querySelector('[data-qa="btn.shell.context_lost.reload"]');
   const r = button.getBoundingClientRect();
+  const card = button.parentElement, c = card.getBoundingClientRect();
   const x = r.left + r.width / 2, y = r.top + r.height / 2;
   return {
     text: el.querySelector('.ar-ctx-body').textContent,
     button: button.textContent, x, y, w: r.width, h: r.height,
     inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
     onTop: document.elementFromPoint(x, y) === button,
+    whole: c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight
+      && card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth,
   };
 }
 
@@ -89,6 +92,7 @@ export function pictures({ send, log, until }) {
   function usable(d, why) {
     assert(d, `${why}: the dialog is gone`);
     assert(d.inside && d.onTop, `${why}: the button is covered or outside the page ${JSON.stringify(d)}`);
+    assert(d.whole, `${why}: part of the dialog is outside the page`);
     assert(d.h >= 44 && d.w >= 44, `${why}: the button is too small`);
   }
 
@@ -287,6 +291,9 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   if (part === 'late') {
     const [a] = await both();
     const loss = await pic.lose(A, RESTORE_AFTER_MS);
+    pic.usable(loss.seen, A.name);
+    await shot(A, 'late-dialog');
+    assert.match(loss.seen.text, /too late to rejoin/, 'promises a return that the relay refuses');
     await pic.reloaded(A, loss.doc);
     const s = await until('the page after its late return', async () => {
       const s = await A.snap().catch(() => null);
