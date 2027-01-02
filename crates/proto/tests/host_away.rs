@@ -58,6 +58,7 @@ struct Lobby {
     room: RoomCore,
     now: u64,
     next: u16,
+    drawn: u64,
     pages: Vec<Page>,
 }
 
@@ -67,6 +68,7 @@ impl Lobby {
             room: RoomCore::new(config()),
             now: 0,
             next: 1,
+            drawn: 0,
             pages: Vec::new(),
         }
     }
@@ -212,7 +214,11 @@ impl Lobby {
             return;
         };
         self.pages[i].error = None;
-        let out = self.room.handle(self.now, conn, msg, [99; 16]);
+        // Another one each time, as the server draws them, and never a player's.
+        self.drawn += 1;
+        let mut fresh = [0; 16];
+        fresh[1..9].copy_from_slice(&self.drawn.to_le_bytes());
+        let out = self.room.handle(self.now, conn, msg, fresh);
         self.take(out);
     }
 
