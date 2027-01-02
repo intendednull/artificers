@@ -8582,6 +8582,7 @@ fn desktop_summary_notices_stay_off_the_footer_buttons() {
                 cast_log: vec![long_cast(); 20],
                 has_replay: true,
                 gave_up: false,
+                knockout_without_line: false,
             })));
             c.tick(650);
             c.act(UiAction::ReplayDownloadStarted);
@@ -8705,6 +8706,7 @@ fn unsolicited_summary_open_after_keep_watching_pauses_buttons_for_600ms() {
         cast_log: vec![long_cast(); 4],
         has_replay: true,
         gave_up: false,
+        knockout_without_line: false,
     };
 
     let rect_center =
@@ -8776,6 +8778,7 @@ fn unsolicited_summary_open_after_keep_watching_pauses_buttons_for_600ms() {
             cast_log: vec![],
             has_replay: false,
             gave_up: true,
+            knockout_without_line: false,
         })));
         c.tick(650);
         core::with(|slot| *slot = c);
