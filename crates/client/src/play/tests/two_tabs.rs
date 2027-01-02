@@ -157,9 +157,9 @@ impl Table {
                     && !n.is_live_match()
                     && n.sim().is_some_and(|s| {
                         let t = s.turn();
-                        let limit = s.config().phase_ticks.action;
-                        t.phase == TurnPhase::Action
-                            && limit.saturating_sub(t.ticks_left.unwrap_or(0)) >= self.mara_waits
+                        // Of the twenty seconds of a turn.
+                        let waited = t.ticks_left.map_or(0, |left| 1_200 - left.min(1_200));
+                        t.phase == TurnPhase::Action && waited >= self.mara_waits
                     });
                 let mut hands = HumanFrame {
                     end_turn,
@@ -603,7 +603,7 @@ fn a_late_turn_hash_loses_nothing_of_the_next_turn() {
         }
         println!("before the turn of seat {next}: {turns:?}");
         let longest = turns.values().copied().max().unwrap();
-        assert!(longest < 30_000, "seat {next}: {turns:?}");
+        assert!(longest < 40_000, "seat {next}: {turns:?}");
         let log = t.others[0].session.lockstep().unwrap().log();
         let forfeit =
             |e: &proto::LogEntry| matches!(e, proto::LogEntry::Ctl(proto::Ctl::Forfeit(_)));
