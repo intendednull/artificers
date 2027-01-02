@@ -251,15 +251,7 @@ async function room() {
     await front(taker);
     await until('the line about the seat',line,15000);
     await shot(taker===second ? 'way-back' : 'way-back-again');
-    const trace = (at) => js(`(() => { const u = window.__artificers_ui, s = u.snapshot(), b = s.nodes['btn.seat.return'], l = ${lost};
-      const r = b?.bounds, x = r && r.x + r.w / 2, y = r && r.y + r.h / 2, top = r && document.elementFromPoint(x, y);
-      return JSON.stringify({ at: arguments[0], t: Math.round(performance.now()), vis: document.visibilityState, focus: document.hasFocus(), frame: u.view().frame,
-        lost: !!l && getComputedStyle(l).display, screen: s.active_screen, modals: s.open_modals, button: b && [b.enabled, r], top: top && (top.id || top.tagName + '.' + top.className),
-        code: !!s.nodes['badge.lobby.room_code'], toasts: Object.entries(s.nodes).filter(([k]) => k.startsWith('toast.')).map(([, n]) => n.label), locks: window.walkLocks }); })()`, at).catch((e) => e.message);
-    console.log('TRACE', await trace('before'));
-    await js(`(() => { for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup']) addEventListener(t, (e) => console.log('EVENT ' + t + ' ' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + ' ' + (e.target.id || e.target.tagName) + ' ' + Math.round(performance.now())), true); })()`);
     await click('btn.seat.return');
-    for (let k = 0; k < 20 && !await seated(); k++) { console.log('TRACE', await trace('after ' + k)); await sleep(500); }
     await until('the seat in this tab',seated,20000);
     await front(loser);
     await until('the other tab in the Lab',async()=>!await seated() && await line(),20000);
