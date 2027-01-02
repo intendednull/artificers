@@ -5,6 +5,14 @@ use ui::model::LabSign;
 
 const SIGNS: [ids::FixedId; 2] = [ids::BTN_HUB_PRACTICE, ids::BTN_HUB_COMBOS];
 
+/// Without a name the first page asks for one, and the signs wait behind that.
+fn named() -> core::Core {
+    use ui::shell::Storage;
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+    c
+}
+
 #[test]
 fn the_signs_of_the_lab_stand_whole_and_clear_of_each_prompt() {
     let phones = [
@@ -28,7 +36,7 @@ fn the_signs_of_the_lab_stand_whole_and_clear_of_each_prompt() {
         for nearest in [None].into_iter().chain(stations) {
             for sign in [LabSign::Words, LabSign::Icon] {
                 let at = format!("{size} cut {side}, {nearest:?}, {sign:?}");
-                let mut c = core::Core::with_mode(Mode::Real);
+                let mut c = named();
                 c.manual_clock = true;
                 c.layout_override = Some(layout);
                 c.safe_area = safe;
@@ -98,7 +106,7 @@ fn the_signs_of_the_lab_stand_whole_and_clear_of_each_prompt() {
 fn a_tap_on_a_sign_goes_where_it_says() {
     let size = Vec2::new(568., 320.);
     for id in SIGNS {
-        let mut c = core::Core::with_mode(Mode::Real);
+        let mut c = named();
         c.manual_clock = true;
         c.layout_override = Some(LayoutMode::CompactTouch);
         c.shell.model.set_lab_signs([LabSign::Words; 2]);

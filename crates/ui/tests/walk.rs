@@ -45,7 +45,13 @@ fn first_visits(layout: LayoutMode) -> Coverage {
                    {"do":"click","id":"btn.feedback.open"},
                    {"expect":{"modals":["modal.hub_menu"]}},
                    {"do":"click","id":"btn.hub.back"},
-                   {"expect":{"screen":"screen.title","modals":[]}}]"#,
+                   {"expect":{"screen":"screen.title","modals":[],"node":"btn.hub.combos","enabled":true}},
+                   {"do":"click","id":"btn.hub.combos"},
+                   {"expect":{"screen":"screen.spellcraft","node":"btn.combo.use","enabled":true}},
+                   {"do":"click","id":"btn.combo.back"},
+                   {"do":"click","id":"btn.craft.cancel"},
+                   {"do":"click","id":"btn.hub.practice"},
+                   {"expect":{"screen":"screen.match_hud"}}]"#,
         ),
         (
             true,
@@ -58,6 +64,7 @@ fn first_visits(layout: LayoutMode) -> Coverage {
         let mut shell = ui::shell::HeadlessShell::stub();
         shell.set_layout(layout);
         shell.model.begin_visit(false, invitation);
+        shell.model.set_lab_signs([ui::model::LabSign::Words; 2]);
         let suite = Suite {
             name: "First visit".into(),
             description: String::new(),
