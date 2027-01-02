@@ -14,7 +14,7 @@ async function decide(p, token) {
     const answer = p.ask(typeof token === 'function' ? token() : token);
     if (answer !== 2) return { answer, ms: performance.now() - from };
     assert(performance.now() - from < 3000, 'no answer at all');
-    await sleep(5);
+    await sleep(10);
   }
 }
 const names = async () => (await navigator.locks.query()).held.map((l) => l.name);
@@ -30,12 +30,9 @@ assert(d.ms > 400 && d.ms < 1000, `after ${d.ms} ms`);
 second.close();
 
 // A page that loads asks for nothing. One that watches or has a direct invitation is never in the way of a reload.
-// (Node lists a question that was given up as pending, so count them.)
-const pending = async () => (await navigator.locks.query()).pending.length;
-const before = await pending();
 await page();
-assert.equal((await names()).length, 1);
-assert.equal(await pending(), before);
+const all = await navigator.locks.query();
+assert.deepEqual([all.held.length, all.pending.length], [1, 0]);
 
 // The player changes rooms while another tab asks for the old seat: the answer counts for the new one.
 let stored = A;
@@ -66,6 +63,19 @@ assert.equal((await names()).length, 0);
 d = await decide(await page(), B);
 assert(d.answer === 0 && d.ms < 100, 'a browser that was closed is back at once');
 
+// The page freezes as the game starts. That must neither lose a free seat nor take one from another tab.
+const freeze = (ms) => { for (const end = performance.now() + ms; performance.now() < end;); };
+const frozen = await page();
+assert.equal(frozen.ask(A), 2);
+freeze(1500);
+assert.equal((await decide(frozen, A)).answer, 0, 'a free seat after a freeze');
+const late = await page();
+assert.equal(late.ask(A), 2);
+freeze(1500);
+assert.equal((await decide(late, A)).answer, 1, 'a taken one after a freeze');
+frozen.close();
+await sleep(20);
+
 // Without locks, or with ones that refuse, throw or never answer, every page gets to its seat.
 const real = globalThis.navigator;
 const requests = {
@@ -82,9 +92,5 @@ for (const [why, request] of Object.entries(requests)) {
   p.close();
 }
 Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
-const limit = AbortSignal.timeout;
-AbortSignal.timeout = undefined;
-assert.equal((await decide(await page(), B)).answer, 0, 'locks without a limit to the wait');
-AbortSignal.timeout = limit;
-console.log('One tab per seat: idle, changed, reloaded, reopened and lockless tabs');
+console.log('One tab per seat: idle, changed, reloaded, reopened, frozen and lockless tabs');
 process.exit(0);

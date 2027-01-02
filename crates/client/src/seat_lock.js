@@ -1,13 +1,10 @@
 // Tabs of one browser share the stored seat, and one that loads must not take it from the one that plays. The playing
 // page holds a Web Lock named after its seat. The browser lets go of it when the tab closes, reloads or crashes, and
 // nobody has to ask a tab that is hidden or hangs. Without Web Locks every page may take the seat.
-// The first browsers with locks could not limit the wait for one.
-const locks = globalThis.AbortSignal?.timeout && globalThis.navigator?.locks;
-// The page of a tab that was just closed or reloaded has had the time in which this one loaded, and this much more.
-const WAIT_MS = 500;
+const locks = globalThis.navigator?.locks;
 let wanted = '', letGo = null;
 /** 0 = this page has the seat, 1 = another tab plays in it, 2 = the browser has not said yet. */
-let answer = 0;
+let answer = 0, frames = 0;
 
 // The names of locks can be listed, so the token stays out of them.
 function nameOf(token) {
@@ -20,20 +17,26 @@ function nameOf(token) {
 }
 
 /** Whether the lock is ours, as soon as that is clear. Kept until `letGo`. */
-function grab(name, limited) {
+function grab(name, options) {
   return new Promise((done) => {
     const keep = (lock) => {
       done(!!lock);
       // Nobody may want it any more by the time it comes.
       if (lock && wanted === name) return new Promise((release) => { letGo = release; });
     };
-    // A browser that forbids locks here, or never answers, is as good as one without.
-    try {
-      const options = limited ? { signal: AbortSignal.timeout(WAIT_MS) } : {};
-      locks.request(name, options, keep).catch((e) => done(!/^(Abort|Timeout)Error$/.test(e?.name)));
-      if (limited) setTimeout(done, 2 * WAIT_MS, true);
-    } catch { done(true); }
+    // A browser that forbids locks here is as good as one without.
+    try { locks.request(name, options, keep).catch(() => done(true)); } catch { done(true); }
   });
+}
+
+// The page of a tab that was just closed or reloaded may take a moment more to go. No time limit decides here: this
+// page can freeze for seconds as the game starts, and a limit would be up before a free lock could arrive.
+async function question(name) {
+  for (let k = 0; k < 5 && wanted === name; k++) {
+    if (k) await new Promise((next) => setTimeout(next, 100));
+    if (await grab(name, { ifAvailable: true })) return 0;
+  }
+  return 1;
 }
 
 /** For the very token that is about to be used, again on every frame until there is an answer. */
@@ -44,8 +47,9 @@ export function seat_lock_ask(token) {
     seat_lock_release();
     wanted = name;
     answer = 2;
-    grab(name, true).then((ours) => { if (wanted === name) answer = ours ? 0 : 1; });
-  }
+    frames = 0;
+    question(name).then((a) => { if (wanted === name && answer === 2) answer = a; });
+  } else if (answer === 2 && ++frames > 150) answer = 0; // a browser that never says
   return answer;
 }
 
@@ -54,7 +58,7 @@ export function seat_lock_hold(token) {
   if (!locks || wanted === name) return;
   seat_lock_release();
   wanted = name;
-  grab(name, false);
+  grab(name, {});
 }
 
 export function seat_lock_release() {

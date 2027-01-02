@@ -752,6 +752,7 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context, newWindow: true }, '');
     const { sessionId: sid } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = { name, sid, targetId, eval: call(sid) };
+    opened.add(p);
     await send('Page.enable', {}, sid);
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, sid);
     await send('Page.addScriptToEvaluateOnNewDocument', { source: STOP }, sid);
@@ -759,7 +760,8 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
     await atStop(p);
     return p;
   }
-  const close = (p) => send('Target.closeTarget', { targetId: p.targetId }, '').catch(() => {});
+  const opened = new Set();
+  const close = (p) => { opened.delete(p); return send('Target.closeTarget', { targetId: p.targetId }, '').catch(() => {}); };
   const leave = () => send('Page.navigate', { url: 'about:blank' }, player.sid);
   const enter = () => send('Page.navigate', { url: new URL(pageUrl).href }, player.sid);
   async function withScript(source, f) {
@@ -794,6 +796,8 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
         log(`RACE FAIL: ${why}: ${e.message}`);
       }
       // For the next case, whatever became of this one: the player alone in the seat.
+      for (const p of [...opened]) await close(p);
+      await tab.eval('window.__free?.()');
       const g = await player.game().catch(() => null);
       if (!g?.running || failures.at(-1) === why) { await leave(); await sleep(1_500); await enter(); await seated('between two cases', 60_000); }
     }
@@ -801,7 +805,6 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
     await check('the player joined while another tab loaded', async () => {
       await alone(early, 'joined');
     });
-    await close(early);
     for (const [why, hash, before] of [
       ['a watching tab loads while the player reloads', '', "sessionStorage.setItem('artificers.watch.room', 'ABC234')"],
       ['a direct invitation loads while the player reloads', '#p2p=none', ''],
