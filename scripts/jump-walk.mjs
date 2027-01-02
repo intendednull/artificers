@@ -54,7 +54,7 @@ export async function walkJump({ui, send, evaluate, runStep, touchDispatch, sync
     await shot('yard');
     return {};
   }
-  for (const map of process.env.MAPS.split(',')) {
+  for (const map of process.env.CAVES.split(',')) {
     const slug = map.toLowerCase().replaceAll(' ', '-');
     for (const step of [
       {do: 'click', id: 'station.hub.simulator'},
