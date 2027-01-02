@@ -68,6 +68,9 @@ jobs:
       matrix:
         include:
           - {group: tabs-back, try: 1}
+          - {group: tabs-turns, try: 1}
+          - {group: tabs-races, try: 1}
+          - {group: tabs-live-phone, try: 1}
           - {group: tabs-back-phone, try: 1}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
