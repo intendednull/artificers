@@ -569,13 +569,14 @@ fn a_late_turn_hash_loses_nothing_of_the_next_turn() {
         t.think_pieces = 2;
         t.mara_waits = mara_waits;
         let turn = |t: &Table| t.others[0].sim().unwrap().turn();
-        // Mara's page is about to go on to her own turn, or to the bot's.
+        // Mara's page is about to go on to her own turn, or to the bot's. Theo's has not sent its hash yet.
         for _ in 0..12_000 {
             let now = turn(&t);
             let before = if next == 1 { 0 } else { 1 };
             if now.turn > 2
                 && now.active_seat == Some(SeatId(before))
                 && now.phase == TurnPhase::TurnResolve
+                && now.ticks_left.is_some_and(|left| left < 30)
             {
                 break;
             }
