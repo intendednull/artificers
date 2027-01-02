@@ -3,9 +3,9 @@
 
 use proto::testkit::Gen;
 use proto::{
-    BlobHash, BotKind, ClientMsg, ConnId, ErrorCode, LobbyOp, MatchConfig, MatchMode, Out,
-    PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind, SeatId, SeatKind, SeatToken,
-    ServerMsg,
+    BlobHash, BotKind, ClientMsg, ConnId, ErrorCode, LobbyOp, LobbySeat, LobbyState, MatchConfig,
+    MatchMode, Out, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind, SeatId,
+    SeatKind, SeatToken, ServerMsg,
 };
 
 const LEVEL: BlobHash = BlobHash(0xBEEF);
@@ -24,6 +24,32 @@ struct Page {
     error: Option<ErrorCode>,
     /// Messages with the lobby since the last look.
     lobbies: usize,
+    /// The lobby as it was told last, and the row it takes for its own.
+    lobby: Option<LobbyState>,
+    row: Option<usize>,
+}
+
+impl Page {
+    /// As the pages since v0.47.0 do it: they follow their seat by its owner. A seat that isn't
+    /// found stays in its row, for the connection may be a new one.
+    fn told(&mut self, now: LobbyState) {
+        let me = self.seat().and_then(|s| s.owner);
+        let mine = |s: &LobbySeat| s.owner == me && s.kind == SeatKind::Human;
+        if let Some(i) = me.and_then(|_| now.seats.iter().position(mine)) {
+            self.row = Some(i);
+        }
+        self.lobby = Some(now);
+    }
+
+    fn seat(&self) -> Option<&LobbySeat> {
+        self.lobby.as_ref()?.seats.get(self.row?)
+    }
+
+    /// Whether the page shows what only the host may do.
+    fn host_buttons(&self) -> bool {
+        let admin = self.lobby.as_ref().map(|l| usize::from(l.admin.0));
+        admin.is_some() && self.row == admin
+    }
 }
 
 struct Lobby {
@@ -69,9 +95,23 @@ impl Lobby {
             };
             match o {
                 Out::Close(_) => p.conn = None,
-                Out::Send(_, ServerMsg::Welcome { token, .. }) => p.token = token,
+                Out::Send(
+                    _,
+                    ServerMsg::Welcome {
+                        token, seat, lobby, ..
+                    },
+                ) => {
+                    if p.row.is_none() {
+                        p.row = seat.map(|s| usize::from(s.0));
+                    }
+                    p.token = token;
+                    p.told(lobby);
+                }
                 Out::Send(_, ServerMsg::Error { code }) => p.error = Some(code),
-                Out::Send(_, ServerMsg::LobbyState(_)) => p.lobbies += 1,
+                Out::Send(_, ServerMsg::LobbyState(l)) => {
+                    p.lobbies += 1;
+                    p.told(l);
+                }
                 _ => {}
             }
         }
@@ -123,6 +163,8 @@ impl Lobby {
             token: None,
             error: None,
             lobbies: 0,
+            lobby: None,
+            row: None,
         });
         self.hello(self.pages.len() - 1);
         self.pages.len() - 1
@@ -193,6 +235,16 @@ impl Lobby {
         self.pages.iter().filter(is).map(|p| p.name).collect()
     }
 
+    /// Every connected page knows its own seat, and only the host's shows what the host may do.
+    fn pages_are_right(&self) {
+        let hosts = self.hosts();
+        for p in self.pages.iter().filter(|p| p.conn.is_some()) {
+            let seat = p.seat().expect("a seat");
+            assert_eq!(seat.owner, p.conn, "{} sees another one's seat", p.name);
+            assert_eq!(p.host_buttons(), hosts.contains(&p.name), "{}", p.name);
+        }
+    }
+
     fn names(&self) -> Vec<String> {
         let seats = self.room.lobby().seats;
         seats.into_iter().map(|s| s.name).collect()
@@ -251,7 +303,8 @@ fn the_host_is_away_for_a_moment_or_for_long() {
                 assert_eq!(l.pages[0].error, None, "{case}");
                 assert_eq!(l.hosts(), ["Mara"], "{case}");
                 assert!(l.bots_of(0), "{case}");
-                assert_eq!(l.room.lobby().seats.len(), 3, "{case}");
+                l.pages_are_right();
+                assert_eq!(l.names(), ["Mara", "Ben", "Easy Bot"], "{case}");
                 l.wait(300 * SECOND, &[]);
                 assert_eq!(l.hosts(), ["Mara"], "{case}");
                 l.op(0, LobbyOp::SetReady(true));
@@ -331,6 +384,7 @@ fn a_friend_who_follows_the_link_finds_the_host_away() {
     for l in [&mut l, &mut late] {
         l.back(0);
         assert_eq!(l.hosts(), ["Mara"]);
+        l.pages_are_right();
         l.close(ben);
         l.wait(300 * SECOND, &[]);
         assert_eq!(l.hosts(), ["Mara"]);
@@ -387,6 +441,7 @@ fn guests_who_are_not_ready_hold_nobody_up_for_long() {
         l.back(2);
         assert_eq!(l.names(), ["Mara", "Ben", "Cy"]);
         assert_eq!(l.hosts(), ["Mara"]);
+        l.pages_are_right();
         l.close(2);
         // Not ready after a seat was given up, whatever they were before.
         l.wait(30 * SECOND, &[]);
@@ -412,9 +467,39 @@ fn two_at_one_keyboard_come_back_together() {
             assert_eq!(l.names().len(), if seconds < 120 { 3 } else { 1 });
             l.back(who);
             assert_eq!(seats(&l), 2, "page {who} after {seconds} s");
+            l.pages_are_right();
             assert_eq!(l.hosts(), ["Mara"]);
         }
     }
+}
+
+/// A hidden page connects for a moment, again and again, and nobody looks at it.
+#[test]
+fn a_host_who_only_shows_up_for_a_moment_holds_nobody_up() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.close(0);
+    for _ in 0..3 {
+        l.wait(39 * SECOND, &[]);
+        assert!(l.hosts().is_empty());
+        l.back(0);
+        assert_eq!(l.hosts(), ["Mara"]);
+        l.close(0);
+    }
+    l.wait(3 * SECOND, &[]);
+    assert_eq!(l.hosts(), ["Ben"]);
+    // Later too: connected, but never heard of again.
+    l.back(0);
+    assert_eq!(l.hosts(), ["Mara"]);
+    l.wait(11 * SECOND, &[0]);
+    assert_eq!(l.hosts(), ["Ben"]);
+    // Somebody who is really there for a while has the whole time again.
+    l.back(0);
+    l.wait(4 * SECOND, &[]);
+    l.close(0);
+    l.wait(119 * SECOND, &[]);
+    assert_eq!(l.host(), "Mara");
+    l.wait(SECOND, &[]);
+    assert_eq!(l.hosts(), ["Ben"]);
 }
 
 #[test]
@@ -442,7 +527,7 @@ fn what_the_others_changed_stays_when_the_host_returns() {
     let after = l.room.lobby();
     assert_eq!(l.hosts(), ["Mara"]);
     assert_eq!((&after.config, after.level), (&config, Some(BlobHash(7))));
-    assert_eq!(after.seats[..2], before.seats[..2]);
+    assert_eq!(after.seats[1..3], before.seats[..2]);
     // The bot has to wait until its new driver has the map, too.
     l.op(0, LobbyOp::SetReady(true));
     assert!(!l.starts(0));
@@ -456,7 +541,7 @@ fn a_press_that_comes_too_late_is_no_error() {
     for op in [
         LobbyOp::Start,
         LobbyOp::AddBot(BotKind::Easy),
-        LobbyOp::Kick(SeatId(2)),
+        LobbyOp::Kick(SeatId(0)),
     ] {
         let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
         l.close(0);
@@ -476,6 +561,35 @@ fn a_press_that_comes_too_late_is_no_error() {
         assert_eq!(l.names(), seats);
         assert!(!l.room.lobby().started);
     }
+}
+
+/// Rows move down as somebody returns. What the others send about their old row in that moment is
+/// still meant for their own seat, and never hits the one who came.
+#[test]
+fn a_returning_seat_does_not_get_what_was_meant_for_another() {
+    let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
+    l.close(0);
+    l.close(1);
+    l.wait(130 * SECOND, &[]);
+    assert_eq!(l.names(), ["Cy"]);
+    // Both take their old rows, whoever is first.
+    l.back(1);
+    assert_eq!(l.names(), ["Cy", "Ben"]);
+    l.back(0);
+    assert_eq!(l.names(), ["Mara", "Cy", "Ben"]);
+    let skin = LobbyOp::SetSkin {
+        seat: SeatId(0),
+        skin: Some(BlobHash(5)),
+        tombstone: sim::TombstoneMask::SOLID,
+    };
+    l.op(2, skin.clone());
+    assert_eq!(l.pages[2].error, None);
+    let skins: Vec<_> = l.room.lobby().seats.iter().map(|s| s.skin).collect();
+    assert_eq!(skins, [None, Some(BlobHash(5)), None]);
+    // Once the rows have settled, a row is a row.
+    l.wait(2 * SECOND, &[]);
+    l.op(2, skin);
+    assert_eq!(l.pages[2].error, Some(ErrorCode::NotAdmin));
 }
 
 #[test]
@@ -640,7 +754,10 @@ fn nobody_is_stuck_whatever_happens() {
                 7 => l.op(i, LobbyOp::AddBot(BotKind::Easy)),
                 8 if roll(3) == 0 => l.op(i, LobbyOp::Kick(SeatId(roll(6) as u8))),
                 9 => l.op(i, LobbyOp::SetReady(roll(2) == 0)),
-                10 if roll(8) == 0 => l.move_to_another_server(),
+                10 if roll(8) == 0 => {
+                    l.move_to_another_server();
+                    without = 0;
+                }
                 _ => {}
             }
             let step = [0, 500, 5_000, 29_000][roll(4) as usize];

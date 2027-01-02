@@ -340,6 +340,6 @@ fn in_the_lobby_the_role_waits_for_the_host_and_moves_once() {
     assert_eq!(role(&room), (0, vec![Some(2)]));
     let now = all_quiet(&mut room, gone + 120_000, &[2, 3]);
     hello(&mut room, now, ConnId(4), "P1", Some(token(1)));
-    assert_eq!(role(&room), (3, vec![Some(4)]));
+    assert_eq!(role(&room), (0, vec![Some(4)]));
     all_quiet(&mut room, now, &[2, 3, 4]);
 }

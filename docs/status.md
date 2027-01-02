@@ -20,6 +20,14 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Checks:** the full release checks passed on `c297ace0` (run 53284068709), all eleven browser suites included; an earlier state (`39b5c5e1`) was green as well. Played on `39b5c5e1` in turns with the Storm and with lava, in Live Trials, with parties, frozen pages and lost pictures; the rest for windows that open by themselves was replayed on `499cf53d` and `a8df030c` (the same game as `c297ace0`). Built by Claude Opus 5.6 and Gemini 4 Neon, each reviewed by the other or by the lead.
   Not tested: real phones and other browsers than Chromium; the sentence about Swift spells in play.
 
+**The next server update** (2027-01-02, same `sim_id` and protocol, so no tag; pages already open get it too):
+
+- **Whoever makes a room stays its host while they are away.** Until now any lost connection passed the role on for good: a page hidden for ten seconds to send the link, or a reload. Now the lobby waits two minutes. Then somebody else becomes host and can start, and the maker gets the role and the bots back when they return before the match. What the other one changed stays.
+- **An absent guest who isn't ready holds nobody up for more than 30 s;** one who is ready keeps the seat for two minutes, as before. Both get a seat back when they return in time.
+- **A link leads to the lobby for ten minutes,** even if nobody is there. It used to be two and a half. Three such lobbies for each address, and only while 50 places for rooms are free.
+- **Too late for a Live Trial** now says so, as in turns, when somebody was away from the lobby and it began without them.
+- Not in it: the lobby doesn't say yet who is away. Old pages say "A player disconnected".
+
 **The server update on top of v0.48.0** (2027-01-01, same `sim_id` and protocol, so no tag; tabs open on v0.47.0 and v0.48.0 go on playing):
 
 - **A turn no longer stalls when another page is late.** The server keeps everything a player has done ahead, for up to 6.7 s, and plays it in order. When a player comes back on a new connection, or somebody else takes over a bot, that turn starts afresh.
