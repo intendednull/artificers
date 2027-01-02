@@ -164,7 +164,7 @@ fn point(app: &mut App, at: Vec2) -> Entity {
     entity
 }
 
-fn press(app: &mut App, at: Vec2) {
+pub(super) fn press(app: &mut App, at: Vec2) {
     let window = point(app, at);
     for state in [ButtonState::Pressed, ButtonState::Released] {
         app.world_mut().write_message(MouseButtonInput {

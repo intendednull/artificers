@@ -329,6 +329,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `btn.lobby.copy_link` | Button | Relay: invokes `navigator.share` on `CompactTouch` or copies `?room=XXXXXX` (`toast.lobby.copied`); P2P Host: opens `modal.p2p_host` | Fallback selects text for manual copy |
 | `badge.lobby.transport` | Status Pill | `Fly Relay (WebSocket)` (cyan), `P2P Fallback (WebRTC)` (amber), `Local Simulation` (slate), or `Reconnecting...` (vermilion) | Native also shows `badge.lobby.native_online_note` |
 | `badge.lobby.guidance` | Info Banner | Non-blocking guidance for player count vs map suggestion (`S 2–4 / M 4–8 / L 7–14`), Turn-Based `≥ 7` seats, P2P `> 6` seats, `CompactTouch ≥ 10` seats, or P2P Simultaneous host-trust caveat (`seats-and-keys-spec.md` §1.4) | Never blocks `Start Match` |
+| `badge.lobby.peer_dropped` | Notice | Who is away: `Mara is away`, `Ben and Cy are away`, `3 players are away`. The player's `badge.lobby.ready.<idx>` says `Away` | Guests whose host is away read in its tooltip what happens next. Not for a host who reads it beside Start Match |
 | `list.lobby.players` | Scrollable List | Uncapped seats (up to 32-seat relay ceiling; local player pinned): Artificer miniature, Name, Team Color (`btn.lobby.team.<idx>`), Spellbook (`select.lobby.spellbook.<idx>`), Ready (`badge.lobby.ready.<idx>`), Kick (`btn.lobby.kick.<idx>`), LLM claim token (`readout.lobby.llm_token.<idx>`, `btn.lobby.copy_llm_token.<idx>`) | Disconnected peer shows `badge.lobby.peer_dropped` / Away during `120 s` grace |
 | `btn.lobby.add_bot` | Button (Host) | Adds `Easy Bot` / `Tactical Bot` / `LLM Harness Slot` (LLM slots refused in Live Trial) | Disabled at relay ceiling |
 | `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach, or Gas, Mist and Bolt for Zephyr. Custom books show all seven shortcuts. For a known duel arena with its expected gravity and wind, the attack suggests an elevation and power. “Step in” means a short move toward the centre first. | Folds away as the roster grows. Custom terrain, changed physics and other modes show general advice. |
@@ -345,7 +346,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `btn.lobby.open_craft` | Button | Opens the equipped book in `screen.spellcraft`. Back leaves the previous seat choice intact. | Unreadies player while editing |
 | `btn.lobby.open_wardrobe` | Button | Opens `screen.pixel_wardrobe` (return-to-lobby breadcrumb) | Unreadies player while editing |
 | `btn.lobby.toggle_ready` | Toggle | Marks local seat Ready / Not Ready | Disabled on invalid book (`err.lobby.invalid_spellbook`) |
-| `btn.lobby.start_match` | Button (Host) | Launches `screen.match_hud` | Disabled with `err.lobby.cannot_start` if `< 2` Artificers, unready seats, or map syncing |
+| `btn.lobby.start_match` | Button (Host) | Launches `screen.match_hud` | Disabled with `err.lobby.cannot_start` if `< 2` Artificers, unready seats, or map syncing. If a player is away, it names them: `Waiting for Ben, who is away` |
 | `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | Frees the seat at once. Relay migrates admin and tells the new host; P2P host leave shows `toast.lobby.host_left` |
 
 ---

@@ -1649,6 +1649,8 @@ fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
 /// Who is away, and whom Start Match waits for, with the longest names there are.
 #[test]
 fn the_lobby_shows_in_full_who_is_away() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::CalculatedClip;
     let mut wrong = Vec::new();
     for (size, side, layout) in [
         (Vec2::new(568., 320.), 0., LayoutMode::CompactTouch),
@@ -1656,7 +1658,14 @@ fn the_lobby_shows_in_full_who_is_away() {
         (Vec2::new(800., 360.), 44., LayoutMode::CompactTouch),
         (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
     ] {
-        for (seat, away) in [(1, &[0][..]), (0, &[1]), (0, &[1, 2]), (0, &[1, 2, 3])] {
+        for (seat, away) in [
+            (1, &[0][..]),
+            (1, &[0, 2]),
+            (1, &[0, 2, 3]),
+            (0, &[1]),
+            (0, &[1, 2]),
+            (0, &[1, 2, 3]),
+        ] {
             let mut c = core::Core::with_mode(Mode::Real);
             crate::play::tests::quick_duel(&mut c, 0);
             c.manual_clock = true;
@@ -1696,11 +1705,14 @@ fn the_lobby_shows_in_full_who_is_away() {
             let snap = core::with(|c| c.shell.snapshot());
             let badge = ids::BADGE_LOBBY_PEER_DROPPED.id();
             let error = ids::ERR_LOBBY_CANNOT_START.id();
-            let mut said = vec![(badge.clone(), snap.nodes[&badge].label.clone())];
-            if seat == 0 {
-                let why = snap.nodes[&error].error_text.clone().expect("a reason");
-                said.push((error, why));
-            }
+            // Guests have the notice, and the host has the reason.
+            let said = if seat == 0 {
+                assert!(!snap.nodes.contains_key(&badge));
+                let why = snap.nodes[&error].error_text.clone();
+                [(error, why.expect("a reason"))]
+            } else {
+                [(badge.clone(), snap.nodes[&badge].label.clone())]
+            };
             let bounds = core::with(|c| c.bounds.clone());
             let mut texts = (app.world_mut()).query::<(
                 &Text,
@@ -1748,6 +1760,66 @@ fn the_lobby_shows_in_full_who_is_away() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// "You are the host now" lies over buttons on a small phone, just when the new host wants to press one.
+#[test]
+fn a_press_through_a_notice_reaches_the_button_below() {
+    let size = Vec2::new(568., 320.);
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    let m = &mut c.shell.model;
+    let mut lobby = m.room().unwrap().lobby.clone();
+    lobby.started = false;
+    for (i, name) in ["Mara", "Ben"].into_iter().enumerate() {
+        lobby.seats[i].name = name.into();
+        lobby.seats[i].kind = proto::SeatKind::Human;
+        lobby.seats[i].owner = (i == 1).then_some(proto::ConnId(2));
+    }
+    m.update(UiAction::RoomJoined {
+        lobby: Box::new(lobby.clone()),
+        seat: Some(sim::SeatId(1)),
+    });
+    lobby.admin = sim::SeatId(1);
+    m.update(UiAction::LobbyChanged(Box::new(lobby)));
+    core::with(|slot| *slot = c);
+    let mut app = phone(size, default());
+    app.init_resource::<super::tooltip::TooltipState>()
+        .init_resource::<crate::input::InputGate>()
+        .add_systems(
+            PreUpdate,
+            super::input::pointer_and_keys.after(bevy::input::InputSystems),
+        );
+    // Buttons whose meaning has just changed rest for a moment.
+    core::with(|c| c.tick(700));
+    for _ in 0..4 {
+        app.update();
+    }
+    let at = |id: ids::FixedId| core::with(|c| c.bounds[&id.id()]);
+    let notice = at(ids::TOAST_LOBBY_HOST_LEFT);
+    let under = |id: ids::FixedId| {
+        let b = at(id);
+        let (x0, y0) = (b.x.max(notice.x), b.y.max(notice.y));
+        let (x1, y1) = (
+            (b.x + b.w).min(notice.x + notice.w),
+            (b.y + b.h).min(notice.y + notice.h),
+        );
+        assert!(
+            x1 > x0 + 2 && y1 > y0 + 2,
+            "{notice:?} isn't over {id:?} {b:?}"
+        );
+        Vec2::new((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.)
+    };
+    for id in [ids::BTN_LOBBY_TOGGLE_READY, ids::BTN_LOBBY_OPEN_WARDROBE] {
+        let hits = app.world().resource::<HitList>();
+        let hit = hits.at(under(id)).map(|(_, h)| h.clone());
+        assert_eq!(hit, Some(Hit::Node(id.id())), "{id:?}");
+    }
+    newcomer::press(&mut app, under(ids::BTN_LOBBY_OPEN_WARDROBE));
+    let screen = core::with(|c| c.shell.snapshot().active_screen);
+    assert_eq!(screen.as_str(), "screen.wardrobe");
 }
 
 #[test]
