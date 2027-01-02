@@ -4055,6 +4055,7 @@ pub(super) mod tests {
 
     #[test]
     fn another_tab_that_plays_on_leaves_an_open_draft_alone() {
+        use crate::model::Screen;
         let toast = ids::TOAST_LOBBY_HOST_LEFT.id();
         for (open, screen) in [
             (ids::BTN_LOBBY_OPEN_CRAFT, Screen::Spellcraft),
