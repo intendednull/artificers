@@ -913,6 +913,17 @@ fn sync(
                     .filter(|id| id.as_str().starts_with("slot.craft.rune."))
                     .count()
                     > 6,
+            forge_adjusting: snap.nodes.contains_key(&ui::ids::BTN_CRAFT_TUNE_DOWN.id())
+                || snap.nodes.contains_key(&ui::ids::BTN_CRAFT_TUNE_UP.id())
+                || snap
+                    .nodes
+                    .contains_key(&ui::ids::SELECT_CRAFT_MAT_PARAM.id())
+                || snap.nodes.contains_key(&ui::ids::BTN_CRAFT_SHAPE.id()),
+            forge_split_row: snap
+                .nodes
+                .contains_key(&ui::ids::SELECT_CRAFT_MAT_PARAM.id())
+                && (snap.nodes.contains_key(&ui::ids::BTN_CRAFT_TUNE_DOWN.id())
+                    || snap.nodes.contains_key(&ui::ids::BTN_CRAFT_TUNE_UP.id())),
             focus: c.focus.as_ref(),
             open_select: c.open_select.as_ref(),
             menu_cursor: c.open_select_idx,

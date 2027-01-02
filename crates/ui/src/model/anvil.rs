@@ -967,20 +967,25 @@ impl UiModel {
         let look = &looks.items[usize::from(slot)];
         let kind_name = look.item_kind().map_or("Item", ItemKind::display_name);
         let painted = look.pixels.is_some();
+        let icon_label = if self.newer_icon(self.forge.sel, slot) {
+            "Newer art hidden".to_string()
+        } else if painted {
+            format!("{kind_name} (Custom)")
+        } else {
+            kind_name.to_owned()
+        };
         v.put(
             ids::BTN_CRAFT_PAINT_ITEM,
             UiNode::new(Role::Button, "Paint Icon")
-                .val(if self.newer_icon(self.forge.sel,slot) {
-                    "Newer art hidden".to_string()
-                } else if painted {
-                    format!("{kind_name} (Custom)")
-                } else {
-                    kind_name.to_owned()
-                })
+                .val(icon_label.clone())
                 .tip_full(
                     "Item Anvil (16×16 Painter)",
                     "Paint a custom 16×16 pixel icon for this spell slot, pick a Runic Artifice template or starter preset, and share via ari1. codes.",
-                    ["16×16 pixels", "24 curated + 7 custom colors"],
+                    [
+                        icon_label,
+                        "16×16 pixels".to_owned(),
+                        "24 curated + 7 custom colors".to_owned(),
+                    ],
                     ["Anvil", "Cosmetic"],
                 ),
         );
