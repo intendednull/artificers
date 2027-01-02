@@ -177,6 +177,8 @@ struct PerfFeed {
 struct LifecycleState {
     last_wake_lock: Option<bool>,
     last_overlay_mode: Option<u8>,
+    /// When the way back closes, in milliseconds since the page began.
+    last_rejoin_end: Option<i64>,
 }
 
 pub struct LifecyclePlugin;
@@ -219,6 +221,7 @@ fn handle_visibility(_main: bevy::ecs::system::NonSendMarker) {
 
 fn sync_lifecycle(
     cfg: Res<Config>,
+    time: Res<Time<Real>>,
     mut state: ResMut<LifecycleState>,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -247,11 +250,21 @@ fn sync_lifecycle(
     } else {
         0
     };
-    if state.last_wake_lock != Some(want_wake_lock) || state.last_overlay_mode != Some(overlay_mode)
+    // The page keeps the moment, not the time left: no frame may run any more when it is needed.
+    let rejoin_ms = info.rejoin_ms.map(i64::from);
+    let rejoin_end = rejoin_ms.map(|ms| time.elapsed().as_millis() as i64 + ms);
+    let moved = match (state.last_rejoin_end, rejoin_end) {
+        (Some(a), Some(b)) => a.abs_diff(b) > 1_000,
+        (a, b) => a != b,
+    };
+    if state.last_wake_lock != Some(want_wake_lock)
+        || state.last_overlay_mode != Some(overlay_mode)
+        || moved
     {
         state.last_wake_lock = Some(want_wake_lock);
         state.last_overlay_mode = Some(overlay_mode);
-        web::set_state(want_wake_lock, overlay_mode);
+        state.last_rejoin_end = rejoin_end;
+        web::set_state(want_wake_lock, overlay_mode, info.rejoin_ms);
     }
 }
 
@@ -463,7 +476,7 @@ mod web {
             on_copy: &Closure<dyn FnMut(String)>,
             owns_seat: &Closure<dyn Fn() -> bool>,
         );
-        fn lifecycle_set_state(wake_lock: bool, overlay_mode: u8);
+        fn lifecycle_set_state(wake_lock: bool, overlay_mode: u8, rejoin_ms: f64);
         #[allow(clippy::too_many_arguments)]
         fn lifecycle_update_perf(
             show_overlay: bool,
@@ -574,8 +587,8 @@ mod web {
         );
     }
 
-    pub fn set_state(wake_lock: bool, overlay_mode: u8) {
-        lifecycle_set_state(wake_lock, overlay_mode);
+    pub fn set_state(wake_lock: bool, overlay_mode: u8, rejoin_ms: Option<u32>) {
+        lifecycle_set_state(wake_lock, overlay_mode, rejoin_ms.map_or(-1., f64::from));
     }
 
     pub fn quality_load() -> Option<bool> {
@@ -691,7 +704,7 @@ mod web {
     pub fn take_became_visible() -> bool {
         false
     }
-    pub fn set_state(_wake_lock: bool, _overlay_mode: u8) {}
+    pub fn set_state(_wake_lock: bool, _overlay_mode: u8, _rejoin_ms: Option<u32>) {}
     pub fn perf_event(_kind: &str, _detail: &str) {}
     pub fn perf_context(
         _entities: u32,

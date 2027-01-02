@@ -2,7 +2,9 @@
 //! modes. It is the rule by which the simulation takes a leader's life. In turns this decides only
 //! about falling pieces.
 
-use sim::{ArtificerId, KNOCKOUT_CREDIT_TICKS, SeatId, SimEvent};
+use std::collections::BTreeMap;
+
+use sim::{ArtificerId, DamageCause, KNOCKOUT_CREDIT_TICKS, SeatId, SimEvent};
 
 /// The last rival who hurt each Artificer in its current life, and when. The simulation forgets it
 /// within the tick of the knockout and reports only a life that moves, so the page keeps its own.
@@ -95,5 +97,48 @@ impl<T: Copy> LastCast<T> {
     pub fn take(&mut self, victim: ArtificerId) -> Option<Option<T>> {
         let i = self.crushed.iter().position(|c| c.0 == victim)?;
         Some(self.crushed.swap_remove(i).1)
+    }
+}
+
+/// Turns, once the finale is at work: whose cast a status comes from. The simulation gives its damage no owner,
+/// and the Storm or the lava leaves the same burns as a spell.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StatusSource {
+    /// When the finale last touched each Artificer.
+    touched: BTreeMap<u8, u32>,
+    /// By Artificer and status. `None`: nobody's.
+    from: BTreeMap<(u8, u8), Option<usize>>,
+}
+
+impl StatusSource {
+    /// Takes in a whole tick first: a status is reported before the hit that came with it.
+    pub fn note(&mut self, events: &[SimEvent], tick: u32) {
+        for e in events {
+            if let SimEvent::Damage {
+                artificer,
+                cause: DamageCause::Storm | DamageCause::Tide,
+                by: None,
+                ..
+            } = *e
+            {
+                self.touched.insert(artificer.0, tick);
+            }
+        }
+    }
+
+    /// The finale hurt `victim` within the current damage tick.
+    pub fn touched(&self, victim: ArtificerId, tick: u32) -> bool {
+        (self.touched.get(&victim.0)).is_some_and(|&at| tick.wrapping_sub(at) <= sim::DAMAGE_TICK)
+    }
+
+    /// `victim` has a status now. `caster` is whose cast moves the world, if anybody's.
+    pub fn applied(&mut self, victim: ArtificerId, status: u8, caster: Option<usize>, tick: u32) {
+        let by = caster.filter(|_| !self.touched(victim, tick));
+        self.from.insert((victim.0, status), by);
+    }
+
+    /// `None` if the status is older than what this page has seen.
+    pub fn of(&self, victim: ArtificerId, status: u8) -> Option<Option<usize>> {
+        self.from.get(&(victim.0, status)).copied()
     }
 }

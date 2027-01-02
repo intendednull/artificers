@@ -1059,6 +1059,8 @@ fn build_tooltip_contents(
                             column_gap: Val::Px(4.),
                             padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                             border: UiRect::all(Val::Px(1.0)),
+                            // A long one takes a second line instead of leaving the card.
+                            max_width: Val::Percent(100.0),
                             flex_shrink: 0.0,
                             ..default()
                         },

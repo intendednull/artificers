@@ -6552,6 +6552,183 @@ fn desktop_anvil_three_notices_never_flash_over_header_on_first_frames() {
     core::with(|c| *c = core::Core::new());
 }
 
+/// The spells with the longest lines on their card: every emitter after every other one, as they are and as
+/// strong as they get, and a chain long enough for two-digit places.
+fn spells_with_the_longest_lines(t: &sim::Tables) -> Vec<sim::SpellRef> {
+    let mut parts: Vec<String> = ["ball", "line"].map(String::from).to_vec();
+    for brush in ["liquid", "gas element"] {
+        let id = brush.split(' ').next_back().unwrap();
+        let module = t.modules.iter().find(|m| m.id == id).unwrap();
+        let names = module.materials.iter().filter_map(|&m| t.mat(m));
+        parts.extend(names.map(|m| format!("{brush}:{}", m.name)));
+    }
+    let chain = |n: usize| vec!["ball explosive"; n].join(" on_impact ");
+    let mut specs = vec![
+        chain(12),
+        format!(
+            "{} power_up on_impact ball split explosive power_up",
+            chain(11)
+        ),
+    ];
+    for first in &parts {
+        for second in &parts {
+            for more in ["", " split", " split explosive power_up"] {
+                specs.push(format!("{first}{more} on_impact {second}{more}"));
+            }
+        }
+    }
+    let mut wide: Vec<_> = specs
+        .iter()
+        .filter_map(|spec| content::starter::recipe(t, 0, spec).ok())
+        .map(|spell| {
+            let chips = ui::model::spell_card_lines(t, &spell.0);
+            let longest = chips.iter().map(|c| c.chars().count()).max();
+            (longest.unwrap_or(0), spell)
+        })
+        .collect();
+    assert!(wide.len() > 300, "only {} spells", wide.len());
+    wide.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    wide.truncate(21);
+    wide.into_iter().map(|(_, spell)| spell).collect()
+}
+
+/// "All rays: Ball hits 42 · ..." of Crater Fan ran 75 px over the right edge of its card.
+#[test]
+fn every_line_of_a_spells_card_stays_inside_the_card() {
+    use super::tooltip::{TooltipRoot, TooltipState, setup as setup_tip, update as update_tip};
+    use std::time::Duration;
+
+    let tables = crate::play::real_catalog().tables.clone();
+    let mut books: Vec<(String, Vec<sim::SpellRef>)> = (crate::play::real_catalog().presets.iter())
+        .map(|b| {
+            (
+                b.name.clone(),
+                b.spells.iter().chain(&b.ultimates).cloned().collect(),
+            )
+        })
+        .collect();
+    let long = spells_with_the_longest_lines(&tables);
+    books.extend(
+        long.chunks(7)
+            .map(|c| ("the longest lines".into(), c.to_vec())),
+    );
+
+    for size in [Vec2::new(1280., 720.), Vec2::new(1024., 600.)] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::Desktop);
+        c.shell.model.set_layout(LayoutMode::Desktop);
+        core::with(|slot| *slot = c);
+        let mut app = phone(size, SafeAreaInsets::default());
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(50),
+        ))
+        .init_resource::<TooltipState>()
+        .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        let point = |app: &mut App, at: Option<Vec2>| {
+            let world = app.world_mut();
+            let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+            let mut window = windows.single_mut(world).unwrap();
+            window.set_cursor_position(at);
+        };
+        let (mut cards, mut wrapped) = (0, 0);
+        for (name, spells) in &books {
+            core::with(|c| {
+                let mut lobby = Box::new(c.shell.model.room().unwrap().lobby.clone());
+                let mut book = c.shell.model.hud_book_ref().clone();
+                let slots = book.spells.len();
+                for (i, spell) in spells.iter().enumerate() {
+                    match i.checked_sub(slots) {
+                        None => book.spells[i] = spell.clone(),
+                        Some(i) => book.ultimates[i] = spell.clone(),
+                    }
+                }
+                lobby.seats[0].spellbook = Some(book);
+                c.act(UiAction::RoomJoined {
+                    lobby,
+                    seat: Some(sim::SeatId(0)),
+                });
+                let mut f = c.shell.model.hud_facts().clone();
+                f.phase = Some(sim::TurnPhase::Action);
+                f.active_seat = Some(sim::SeatId(0));
+                f.round = 2;
+                c.act(UiAction::HudFacts(Box::new(f)));
+            });
+            for (slot, spell) in spells.iter().enumerate() {
+                let at = format!("{size} {name}, spell {}", slot + 1);
+                point(&mut app, None);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let id = ids::BTN_HUD_SPELL.at(slot as u16).unwrap();
+                let button = core::with(|c| c.bounds[&id]);
+                let middle = Vec2::new(
+                    button.x as f32 + button.w as f32 * 0.5,
+                    button.y as f32 + button.h as f32 * 0.5,
+                );
+                point(&mut app, Some(middle));
+                let world = app.world_mut();
+                let mut roots = world.query_filtered::<(Entity, &Visibility), With<TooltipRoot>>();
+                let mut open = None;
+                for _ in 0..12 {
+                    app.update();
+                    let (e, shown) = roots.single(app.world()).unwrap();
+                    if *shown == Visibility::Visible {
+                        open = Some(e);
+                        break;
+                    }
+                }
+                let root = open.unwrap_or_else(|| panic!("{at}: no card"));
+                app.update();
+                let world = app.world();
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let card = rect(root);
+                assert!(
+                    card.min.cmpge(Vec2::ZERO).all()
+                        && card.max.x <= size.x
+                        && card.max.y < button.y as f32,
+                    "{at}: the card {card:?}"
+                );
+                let wanted = ui::model::spell_card_lines(&tables, &spell.0);
+                let mut lines = 0;
+                let mut stack = vec![root];
+                while let Some(e) = stack.pop() {
+                    stack.extend(world.get::<Children>(e).into_iter().flat_map(|c| c.iter()));
+                    let Some(text) = world.get::<Text>(e) else {
+                        continue;
+                    };
+                    let (r, ink) = (rect(e), world.get::<bevy::text::TextLayoutInfo>(e).unwrap());
+                    assert!(
+                        r.min.x >= card.min.x + 8. && r.min.x + ink.size.x <= card.max.x - 8.,
+                        "{at}: {:?} {r:?} needs {:?} inside {card:?}",
+                        text.0,
+                        ink.size
+                    );
+                    assert!(ink.size.y <= r.height() + 1., "{at}: {:?} is cut", text.0);
+                    if wanted
+                        .iter()
+                        .any(|w| super::tooltip::mono_ascii(w) == text.0)
+                    {
+                        lines += 1;
+                        wrapped += u32::from(ink.size.y > 20.);
+                    }
+                }
+                assert!(lines >= wanted.len(), "{at}: {lines} of {wanted:?}");
+                cards += 1;
+            }
+        }
+        println!("{size}: {cards} cards, {wrapped} lines on more than one row");
+        assert!(wrapped > 0, "no line was long enough to show the fault");
+    }
+}
+
 #[test]
 fn desktop_match_tooltip_never_drops_over_dock_on_next_frame_status_change() {
     use super::tooltip::{TooltipRoot, TooltipState, setup as setup_tip, update as update_tip};

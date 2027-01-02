@@ -48,7 +48,7 @@ globalThis.setTimeout = (callback, delay) => { timer = {callback, delay}; };
 Date.now = () => time;
 const values = new Map();
 const storage = {getItem: key => values.get(key) ?? null, setItem: (key, v) => values.set(key, v)};
-async function lose(screen, mode, {hidden=false, modal=false, feedback=false, loading=false, seat=null, owns=()=>mode===1, store=storage}={}) {
+async function lose(screen, mode, {hidden=false, modal=false, feedback=false, loading=false, seat=null, owns=()=>mode===1, store=storage, rejoin}={}) {
   const canvas = new Element();
   const body = new Element();
   let reloads = 0;
@@ -65,7 +65,7 @@ async function lose(screen, mode, {hidden=false, modal=false, feedback=false, lo
   });
   const api = await import('../crates/client/src/lifecycle.js?page='+ ++page);
   api.lifecycle_init(false,false,null,null,null,owns);
-  api.lifecycle_set_state(false,mode);
+  api.lifecycle_set_state(false,mode,rejoin);
   const loss = new Event('webglcontextlost',{cancelable:true});
   canvas.dispatchEvent(loss);
   assert(loss.defaultPrevented);
@@ -73,7 +73,9 @@ async function lose(screen, mode, {hidden=false, modal=false, feedback=false, lo
   const button = body.querySelector('.ar-ctx-btn');
   assert(button && !button.disabled);
   return {
-    body, button, count:()=>reloads,
+    body, button, api, count:()=>reloads,
+    text:()=>['title','badge','body','warn','btn'].map(k=>body.querySelector('.ar-ctx-'+k))
+      .filter(e=>e.style.display!=='none').map(e=>e.textContent).join(' | '),
     restore:()=>canvas.dispatchEvent(new Event('webglcontextrestored')),
     foreground() {
       document.visibilityState='visible';
@@ -144,4 +146,25 @@ expired.restore();
 assert.equal(expired.count(),0,'no surprise navigation after the message changes');
 expired.foreground();
 assert.equal(expired.count(),1);
+// What the dialog promises is what will happen, in words of the game.
+const plain = (d) => { assert.doesNotMatch(d.text(),/context|relay|p2p|webgl|graphics/i); return d.text(); };
+const MATCH = ['screen.match_hud',1];
+values.clear();
+assert.match(plain(await lose(...MATCH)),/SEAT IS SAVED.*rejoin by yourself/);
+assert.match(plain(await lose(...MATCH,{modal:true,owns:()=>false})),/SEAT IS SAVED.*straight back in.*Reload & Rejoin/);
+assert.match(plain(await lose('screen.match_hud',2)),/no way back into this match/);
+assert.match(plain(await lose('screen.title',0,{modal:true})),/Reload to carry on/);
+for (const owns of [()=>true,()=>false]) {
+  // A reload in the last seconds of the three minutes could still arrive too late.
+  const late = await lose(...MATCH,{rejoin:60_000,owns});
+  assert.match(plain(late),/SEAT IS SAVED/);
+  time += 45_000;
+  timer.callback();
+  assert.match(plain(late),/This will be close/);
+  assert.doesNotMatch(plain(late),/SEAT IS SAVED|by yourself|straight back/);
+  time += 15_000;
+  timer.callback();
+  assert.match(plain(late),/too late to rejoin.*return to the Lab.*Back to the Lab/);
+  assert.doesNotMatch(plain(late),/SEAT IS SAVED|by yourself|straight back|Rejoin/);
+}
 console.log('Context recovery, foreground, manual fallback and cooldown checks passed');
