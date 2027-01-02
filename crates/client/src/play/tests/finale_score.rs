@@ -212,6 +212,17 @@ fn what_follows_from_a_spell_is_its_casters_in_the_finale() {
     assert_eq!((m.stats[0].self_dmg, m.stats[1].env), (0, 0));
 }
 
+/// The knockout is told when the world has come to rest. By then the lava can have begun to rise.
+#[test]
+fn a_fatal_hit_just_before_the_finale_keeps_its_knockout() {
+    let mut m = test_match(&["Player", "Easy Bot"], 120);
+    let fatal = [begins(1), casts(1), hit(1, 120)];
+    apply_match_events(&mut m, &fatal, &OWNERS, None, 100);
+    m.claims.finale = true;
+    apply_match_events(&mut m, &[down()], &OWNERS, None, 200);
+    assert_eq!((m.stats[1].dealt, m.stats[1].kos), (120, 1));
+}
+
 /// The Storm's oil and then its fire took 24, "Own Worst Enemy" after any cast of one's own.
 #[test]
 fn a_flash_is_whoevers_oil_or_fire_it_was() {

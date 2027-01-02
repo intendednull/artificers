@@ -215,14 +215,14 @@ impl Claims {
         self.fatal.insert(victim.0, claim);
     }
 
-    /// Settles a knockout, or a fall out of the arena: whose it is, if anybody's. `None` outside this rule.
+    /// Settles a knockout, or a fall out of the arena: whose it is, if anybody's. `None` outside this rule, also if
+    /// the fatal harm came just before the finale.
     /// The next life starts without a claim.
     pub fn take(&mut self, victim: ArtificerId, fell: bool, tick: u32) -> Option<Option<Claim>> {
         let pushed = self.hit(victim, tick, KNOCKOUT_CREDIT_TICKS);
         self.hits.remove(&victim.0);
         self.statuses.retain(|k, _| k.0 != victim.0);
         let fatal = self.fatal.remove(&victim.0);
-        let fall = (self.finale && fell).then_some(pushed);
-        fatal.or(fall).or(self.finale.then_some(None))
+        fatal.or((self.finale && fell).then_some(pushed))
     }
 }

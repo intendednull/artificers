@@ -175,7 +175,7 @@ fn census(finale: Option<Calamity>, live: bool, part: u64) {
             if works && before.is_none() {
                 before = Some(last.clone());
             }
-            if works && now != last {
+            if works {
                 let told: Vec<_> = (events.iter())
                     .filter_map(|e| match e {
                         SimEvent::Damage {
@@ -191,7 +191,7 @@ fn census(finale: Option<Calamity>, live: bool, part: u64) {
                         _ => None,
                     })
                     .collect();
-                if told.iter().any(|t| t.contains("None") || !t.contains("-")) {
+                if !told.is_empty() {
                     println!("TICK|{name}|{}|{told:?}|{now}", room.world.tick_count());
                 }
             }
