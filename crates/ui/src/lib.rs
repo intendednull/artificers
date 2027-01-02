@@ -388,6 +388,8 @@ pub enum UiAction {
         seat: Option<sim::SeatId>,
     },
     LobbyChanged(Box<proto::LobbyState>),
+    /// The page is connected again, and its player sits here in the lobby that comes next.
+    BackInSeat(sim::SeatId),
     JoinFailed(proto::ErrorCode),
     /// The room started but this client could not build the match (a map that does not fit
     /// every player, a file that failed to load): back to the title, saying why.

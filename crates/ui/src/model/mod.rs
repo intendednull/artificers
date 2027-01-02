@@ -421,6 +421,7 @@ fn may_change_button_meaning(action: &UiAction) -> bool {
         | UiAction::ReplayFacts(_) => false,
         UiAction::RoomJoined { .. }
         | UiAction::LobbyChanged(_)
+        | UiAction::BackInSeat(_)
         | UiAction::ResumeWatch
         | UiAction::JoinFailed(_)
         | UiAction::MatchBuildFailed(_)
@@ -872,18 +873,19 @@ impl UiModel {
                 out.extend(self.party_on_room_joined());
                 out
             }
+            UiAction::BackInSeat(seat) => {
+                if let Some(room) = &mut self.room {
+                    room.back_in = Some(seat);
+                }
+                Vec::new()
+            }
             UiAction::LobbyChanged(lobby) => {
-                let guest = self.room.as_ref().is_some_and(|r| !r.is_admin());
+                let before = (self.room.as_ref()).map(|r| (r.is_admin(), r.lobby.clone()));
                 let out = self.lobby_changed(*lobby);
-                let host = self
-                    .room
-                    .as_ref()
-                    .is_some_and(|r| r.is_admin() && !r.lobby.started);
-                if guest && host {
-                    self.toast(
-                        ids::TOAST_LOBBY_HOST_LEFT,
-                        "The host left · You are the host now",
-                    );
+                if let (Some((was_host, old)), Some(room)) = (before, &self.room)
+                    && let Some(news) = room.host_news(was_host, &old)
+                {
+                    self.toast(ids::TOAST_LOBBY_HOST_LEFT, &news);
                 }
                 out
             }

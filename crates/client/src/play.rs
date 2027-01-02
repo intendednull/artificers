@@ -2364,6 +2364,14 @@ impl Net {
         self.session.conn()
     }
 
+    /// The first seat of this page's own players.
+    fn my_seat(&self) -> Option<SeatId> {
+        let (me, lobby) = (self.me()?, self.session.lobby()?);
+        let mine = |s: &proto::LobbySeat| s.owner == Some(me) && s.kind == SeatKind::Human;
+        let i = lobby.seats.iter().position(mine)?;
+        Some(SeatId(i as u8)) // < MAX_SEATS
+    }
+
     /// Gives every seat this client owns a spellbook (a room starts with none: the empty book).
     ///
     /// A remote room answers later, so each seat is asked once until the lobby shows its book
@@ -4431,6 +4439,10 @@ impl ClientRooms {
                     let ts = transport_state(r.kind, rtt);
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
+                    // The lobby may have moved our seat while we were away.
+                    if let Some(seat) = with_net(|n| n.my_seat()).flatten() {
+                        out.push(UiAction::BackInSeat(seat));
+                    }
                 }
                 // Duplicate tab with the same seat token: stop ping-ponging and keep `localStorage`
                 // intact for the surviving tab while showing `"Room is open in another tab"`.

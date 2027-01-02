@@ -394,6 +394,8 @@ pub struct RoomState {
     /// per-row controls notice when a different person or bot slides into the same index.
     seat_keys: Vec<u64>,
     next_seat_key: u64,
+    /// Where we sit after a return, until the lobby that goes with it is here.
+    pub(super) back_in: Option<SeatId>,
 }
 
 fn same_seat_identity(a: &LobbySeat, b: &LobbySeat) -> bool {
@@ -456,6 +458,20 @@ fn reconcile_seat_keys(
     out
 }
 
+/// "Mara is away", for the players whose page is gone for the moment.
+fn away_names(lobby: &LobbyState) -> Option<String> {
+    let away = |s: &&LobbySeat| s.kind == SeatKind::Human && s.owner.is_none();
+    let names: Vec<&str> = (lobby.seats.iter().filter(away))
+        .map(|s| s.name.as_str())
+        .collect();
+    Some(match names[..] {
+        [] => return None,
+        [one] => format!("{one} is away"),
+        [one, two] => format!("{one} and {two} are away"),
+        _ => format!("{} players are away", names.len()),
+    })
+}
+
 /// The host's page sends the map right after the room has opened, so it arrives a round trip later.
 const MAP_DUE_MS: u32 = 5_000;
 
@@ -498,6 +514,29 @@ impl RoomState {
             .iter()
             .find(|(x, _)| *x == seat)
             .map(|(_, t)| t.as_str())
+    }
+
+    /// What to say when the host's role has come to this player, or has gone back from them.
+    pub(super) fn host_news(&self, was_host: bool, old: &LobbyState) -> Option<String> {
+        if self.lobby.started || was_host == self.is_admin() {
+            return None;
+        }
+        let host = |l: &LobbyState| l.seats.get(usize::from(l.admin.0)).cloned();
+        if self.is_admin() {
+            return Some(match host(old) {
+                Some(s) if s.owner.is_none() => {
+                    format!("{} is away · You are the host now", s.name)
+                }
+                _ => "The host left · You are the host now".into(),
+            });
+        }
+        // Somebody who was there all along, such as the other player at this keyboard, isn't back.
+        let now = host(&self.lobby).filter(|s| s.owner.is_some())?;
+        let here = old
+            .seats
+            .iter()
+            .any(|s| s.owner.is_some() && s.owner == now.owner);
+        (!here).then(|| format!("{} is back, and the host again", now.name))
     }
 
     pub(super) fn my_seat(&self) -> Option<&proto::LobbySeat> {
@@ -1208,6 +1247,7 @@ impl UiModel {
             claim_tokens: Vec::new(),
             seat_keys,
             next_seat_key,
+            back_in: None,
         });
         self.modals.clear();
         self.clear_errs("err.");
@@ -1248,8 +1288,12 @@ impl UiModel {
             None
         };
         // Follow our seat by its owner: a kick or a leave earlier in the list shifts indices
-        // (relay rooms). A seat with no owner (we are reconnecting) keeps its index.
-        let me = room.my_seat().and_then(|s| s.owner);
+        // (relay rooms). On a new connection we are told where it is.
+        let back_in = room.back_in.take();
+        let me = back_in
+            .and_then(|s| lobby.seats.get(usize::from(s.0)))
+            .or(room.my_seat())
+            .and_then(|s| s.owner);
         if let Some(i) = me.and_then(|me| {
             lobby
                 .seats
@@ -1359,7 +1403,8 @@ impl UiModel {
         Vec::new()
     }
 
-    /// Ordinary preparation is shown on the seats and Ready toggle, outside the error channel.
+    /// Why the room would refuse to start. Ordinary preparation is shown on the seats and the Ready
+    /// toggle, outside the error channel; but nobody sees from a seat that its player is away.
     fn start_error(&self, r: &RoomState) -> Option<String> {
         let seats = &r.lobby.seats;
         if let Some(msg) = self.capacity_error(r) {
@@ -1377,7 +1422,18 @@ impl UiModel {
         if r.lobby.level.is_none() && r.map_due_ms == 0 {
             return Some("Choose a map".into());
         }
-        None
+        // A claimed harness slot can lose its player as well.
+        let missing = |s: &&LobbySeat| s.owner.is_none() && (s.kind == SeatKind::Human || s.ready);
+        let mut away = seats.iter().filter(missing);
+        let first = away.next()?;
+        Some(match away.count() {
+            0 => format!("Waiting for {}, who is away", first.name),
+            1 => format!(
+                "Waiting for {} and another player, who are away",
+                first.name
+            ),
+            n => format!("Waiting for {} and {n} others, who are away", first.name),
+        })
     }
 
     /// "This map fits up to N players", with a starter map that fits them all, when the lobby
@@ -1680,14 +1736,17 @@ impl UiModel {
                 );
             }
         }
-        if seats
-            .iter()
-            .any(|s| s.kind == SeatKind::Human && s.owner.is_none())
-        {
-            v.put(
-                ids::BADGE_LOBBY_PEER_DROPPED,
-                UiNode::new(Role::Badge, "A player disconnected"),
-            );
+        if let Some(who) = away_names(&r.lobby) {
+            let host_away = seats
+                .get(usize::from(r.lobby.admin.0))
+                .is_some_and(|s| s.kind == SeatKind::Human && s.owner.is_none());
+            let mut badge = UiNode::new(Role::Badge, who);
+            if host_away && !admin {
+                badge = badge.tip(
+                    "Only the host can start. If they stay away for two minutes, somebody else becomes host until they return.",
+                );
+            }
+            v.put(ids::BADGE_LOBBY_PEER_DROPPED, badge);
         }
         if admin {
             let label = match add_seat_op(
@@ -1905,7 +1964,9 @@ impl UiModel {
             // A map on its way gives no reason, and a rejoined room can be all ready without it.
             let prepared = r.lobby.level.is_some()
                 && seats.len() >= 2
-                && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
+                && seats
+                    .iter()
+                    .all(|s| s.ready && s.owner.is_some() && s.level_ack == LevelAck::Ok);
             v.put(
                 ids::BTN_LOBBY_START_MATCH,
                 UiNode::new(Role::Button, "Start Match")
@@ -3500,6 +3561,129 @@ mod tests {
             let asked = opened(&mut m).map(|c| (c.hp, c.sudden_death.calamity));
             assert_eq!(asked, Some((77, Some(finale))), "{offered}");
         }
+    }
+
+    /// A lobby on a loaded map, everybody ready, in the seats of connections 1 and up. `away` are gone.
+    fn lobby_with(names: &[&str], admin: u8, away: &[usize]) -> Box<LobbyState> {
+        let seat = |(i, name): (usize, &&str)| LobbySeat {
+            name: (*name).into(),
+            kind: SeatKind::Human,
+            team: sim::TeamId(i as u8),
+            ready: true,
+            spellbook: None,
+            skin: None,
+            tombstone: sim::TombstoneMask::SOLID,
+            owner: (!away.contains(&i)).then_some(ConnId(i as u16 + 1)),
+            level_ack: LevelAck::Ok,
+        };
+        Box::new(LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(admin),
+            config: MatchConfig::duel(),
+            level: Some(sim::BlobHash(1)),
+            llm_think_s: 120,
+            seats: names.iter().enumerate().map(seat).collect(),
+            started: false,
+        })
+    }
+
+    #[test]
+    fn the_lobby_names_who_is_away_and_start_waits_for_them() {
+        let all = ["Mara", "Ben", "Cy", "Dee"];
+        let see = |admin: u8, away: &[usize]| {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.update(UiAction::RoomJoined {
+                lobby: lobby_with(&all, admin, away),
+                seat: Some(SeatId(1)),
+            });
+            m.view()
+        };
+        let badge = ids::BADGE_LOBBY_PEER_DROPPED.id();
+        let start = ids::BTN_LOBBY_START_MATCH.id();
+        let why = |v: &crate::UiSnapshot| {
+            let error = v.nodes.get(&ids::ERR_LOBBY_CANNOT_START.id())?;
+            error.error_text.clone()
+        };
+        // The host is away, and a guest looks.
+        let v = see(0, &[0]);
+        assert_eq!(v.nodes[&badge].label, "Mara is away");
+        let tip = v.nodes[&badge].tooltip.as_ref().unwrap();
+        assert!(tip.summary.contains("Only the host can start"));
+        assert!(!v.nodes.contains_key(&start));
+        // Guests are away, and the host looks. Everybody is ready.
+        let v = see(1, &[]);
+        assert!(v.nodes[&start].enabled && !v.nodes.contains_key(&badge));
+        for (away, label, reason) in [
+            (&[2][..], "Cy is away", "Waiting for Cy, who is away"),
+            (
+                &[2, 3],
+                "Cy and Dee are away",
+                "Waiting for Cy and another player, who are away",
+            ),
+            (
+                &[0, 2, 3],
+                "3 players are away",
+                "Waiting for Mara and 2 others, who are away",
+            ),
+        ] {
+            let v = see(1, away);
+            assert_eq!(v.nodes[&badge].label, label);
+            assert!(v.nodes[&badge].tooltip.is_none());
+            assert!(!v.nodes[&start].enabled, "{label}");
+            assert_eq!(why(&v).as_deref(), Some(reason));
+        }
+    }
+
+    #[test]
+    fn a_player_is_told_when_the_hosts_role_comes_and_goes() {
+        let toast = ids::TOAST_LOBBY_HOST_LEFT.id();
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: lobby_with(&["Mara", "Ben"], 0, &[]),
+            seat: Some(SeatId(1)),
+        });
+        let mut next = |lobby: Box<LobbyState>| {
+            m.update(UiAction::LobbyChanged(lobby));
+            let said = m.view().nodes.get(&toast).map(|n| n.label.clone());
+            (m.room.as_ref().unwrap().is_admin(), said)
+        };
+        assert_eq!(next(lobby_with(&["Mara", "Ben"], 0, &[0])), (false, None));
+        let (host, said) = next(lobby_with(&["Mara", "Ben"], 1, &[0]));
+        assert!(host);
+        assert_eq!(said.unwrap(), "Mara is away · You are the host now");
+        // Back on another connection.
+        let mut back = lobby_with(&["Mara", "Ben"], 0, &[]);
+        back.seats[0].owner = Some(ConnId(9));
+        let (host, said) = next(back);
+        assert!(!host);
+        assert_eq!(said.unwrap(), "Mara is back, and the host again");
+        // And gone for good.
+        let mut left = lobby_with(&["Ben"], 0, &[]);
+        left.seats[0].owner = Some(ConnId(2));
+        let (host, said) = next(left);
+        assert!(host);
+        assert_eq!(said.unwrap(), "The host left · You are the host now");
+    }
+
+    /// The row is somebody else's by now, and the connection a new one.
+    #[test]
+    fn a_page_that_returns_knows_its_seat_in_another_row() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: lobby_with(&["Mara", "Ben"], 0, &[]),
+            seat: Some(SeatId(0)),
+        });
+        let mut back = lobby_with(&["Ben", "Mara"], 1, &[]);
+        (back.seats[0].owner, back.seats[1].owner) = (Some(ConnId(2)), Some(ConnId(9)));
+        m.update(UiAction::BackInSeat(SeatId(1)));
+        m.update(UiAction::LobbyChanged(back.clone()));
+        let room = m.room.as_ref().unwrap();
+        assert!(room.seat == Some(SeatId(1)) && room.is_admin());
+        // From now on by the owner, as ever.
+        back.seats.remove(0);
+        back.admin = SeatId(0);
+        m.update(UiAction::LobbyChanged(back));
+        assert_eq!(m.room.as_ref().unwrap().seat, Some(SeatId(0)));
     }
 
     #[test]
