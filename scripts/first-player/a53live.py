@@ -1,0 +1,14 @@
+"""The same on a phone in a Live Trial, which lets nobody back after three minutes; and a second tab that opens a room of its own meanwhile."""
+from a53 import *
+mara,nina,two=Player('host'),Player('nina',touch=True),Player('ada',touch=True); ALL=(mara,nina,two); ready52(*ALL); do=step(mara); mara.send(op='reload',timeout_ms=60000); code=party(mara,((nina,'Nina',(800,360)),)); two.H=360
+def begin():
+    for p in (mara,nina): p.send(op='front'); lab(p)
+    time.sleep(3); [lab(p) for p in (mara,nina)]; lobby(mara,(mara,nina)); choose(mara,'select.lobby.play_style','Live Trial'); choose(mara,'select.lobby.sudden_death','Off'); choose(mara,'select.lobby.map','Gallows Bridges'); start(mara,nina); time.sleep(3)
+def opens(path,tag,s=4): two.send(op='viewport',w=800,h=360) if two.__dict__.get('made') else None; r=tab(two,path,tag,s); two.made=True; two.send(op='viewport',w=800,h=360); two.send(op='wait',ms=500); two.shot(tag+'-wide'); return r
+def first_match():
+    begin(); T=time.time(); opens('/','second'); must(two,False,'second tab'); front(nina,'first-after'); must(nina,True,'the first'); nina.send(op='shut'); time.sleep(1); front(two,'first-closed'); two.send(op='reload',timeout_ms=60000); must(two,True,'the second after a reload'); two.shot('second-in-the-seat'); tell('story','so far',seconds=round(time.time()-T)); two.send(op='shut'); time.sleep(4); tab(nina,'/','browser-again',3); must(nina,True,'the browser opened again'); tell('story','back again after',seconds=round(time.time()-T)); same(nina,mara,'live')
+    time.sleep(max(0,T+195-time.time())); opens('/','second-late'); front(nina,'first-late'); must(nina,True,'the first, after three minutes, beside a second tab'); nina.send(op='shut'); time.sleep(1); front(two,'first-closed-late'); two.send(op='reload',timeout_ms=60000); time.sleep(4); front(two,'second-too-late'); two.send(op='shut'); nina.send(op='open',path='/',timeout_ms=90000)
+def own_room():
+    """The second tab plays something else, online, while the first is in a match."""
+    begin(); opens('/','second-own'); two.click('station.hub.simulator'); two.send(op='wait',ms=600); u=two.nodes(); tell('ada','the portal offers',offers={k:d['label'] for k,d in u.items() if k.startswith('btn.')}); b='btn.title.create_room' if 'btn.title.create_room' in u else 'btn.title.quick_duel'; two.click(b); two.send(op='wait',ms=700); 'btn.create.confirm' in two.nodes() and two.click('btn.create.confirm'); two.until(lambda h,u:'lobby_room' in h['screen'],30); two.shot('own-room'); tell('ada','OWN ROOM',**sees(two)); front(nina,'first-beside-an-own-room'); must(nina,True,'the first while the second has a room'); nina.send(op='reload',timeout_ms=60000); time.sleep(5); s=front(nina,'first-reloaded-beside-an-own-room'); tell('nina','WHERE DOES A RELOAD LEAD NOW?',**s); front(two,'own-room-after-that')
+do(first_match); do(own_room); done(*ALL)

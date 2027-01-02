@@ -442,23 +442,13 @@ class QaSeat {
     await writeFile(this.commandsPath, '');
     await writeFile(this.acksPath, '');
 
-    const { browserContextId } = await this.send('Target.createBrowserContext', {}, '');
-    this.browserContextId = browserContextId;
-    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
-    this.targetId = targetId;
-    const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true }, '');
-    this.sid = sessionId;
-
-    await this.send('Runtime.enable', {}, this.sid);
-    await this.send('Page.enable', {}, this.sid);
-    await this.send(
-      'Emulation.setDeviceMetricsOverride',
-      { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch },
-      this.sid,
-    );
-    if (this.touch) {
-      await this.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, this.sid);
-    }
+    // SHARE="theo=host ada=nina": Theo's page is another tab of the host's browser, with the same storage.
+    const of = Object.fromEntries((process.env.SHARE ?? '').split(' ').filter(Boolean).map((x) => x.split('=')))[this.name];
+    const contexts = globalThis.__contexts ??= {};
+    this.browserContextId = of ? contexts[of] : (await this.send('Target.createBrowserContext', {}, '')).browserContextId;
+    if (!this.browserContextId) throw new Error(`${this.name}: no browser of ${of} yet`);
+    contexts[this.name] = this.browserContextId; this.onload = [];
+    if (!of) await this.newTab();
 
     if (this.cold) {
       // A visitor who has not opened the game yet. The first command is `open`.
@@ -481,6 +471,19 @@ class QaSeat {
     this.ready = true;
     await this.refreshEyes();
     this.log(`ready (${this.w}x${this.h}, touch=${this.touch}) at ${this.pageUrl}`);
+  }
+
+  /** A tab of this seat's browser, opened in front of the others. */
+  async newTab() {
+    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank', browserContextId: this.browserContextId }, '');
+    this.targetId = targetId;
+    const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true }, '');
+    this.sid = sessionId; globalThis.__seats?.set(sessionId, this);
+    await this.send('Runtime.enable', {}, this.sid);
+    await this.send('Page.enable', {}, this.sid);
+    await this.send('Emulation.setDeviceMetricsOverride', { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch }, this.sid);
+    if (this.touch) await this.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, this.sid);
+    for (const source of this.onload) await this.send('Page.addScriptToEvaluateOnNewDocument', { source }, this.sid);
   }
 
   async waitBridgeReady(timeoutMs = 180_000) {
@@ -1265,8 +1268,19 @@ class QaSeat {
         await this.doWait(cmd);
         return;
 
+      case 'front':
+        // The person clicks on this tab. The others are hidden then.
+        await this.send('Page.bringToFront', {}, this.sid); await sleep(Number(cmd.ms ?? 600)); this.cold = false;
+        return;
+
+      case 'shut':
+        // The tab is closed. What it kept for itself is gone, what the browser keeps stays.
+        await this.send('Target.closeTarget', { targetId: this.targetId }, ''); this.sid = null; this.cold = true;
+        return;
+
       case 'open': {
         // A link, as another person would tap it: nothing is accepted or typed for them.
+        if (!this.sid) await this.newTab();
         if (typeof cmd.path !== 'string') throw new Error('open requires "path", such as "/#p=CODE"');
         await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
         await this.send('Page.navigate', { url: new URL(cmd.path, this.pageUrl).href }, this.sid);
@@ -1444,7 +1458,7 @@ class QaSeat {
 
       case 'eval':
         // For a cable that is pulled, and nothing a player couldn't suffer. `onload` stays for the pages after this one.
-        if (cmd.onload) await this.send('Page.addScriptToEvaluateOnNewDocument', {source: cmd.js}, this.sid);
+        if (cmd.onload) { this.onload.push(cmd.js); if (this.sid) await this.send('Page.addScriptToEvaluateOnNewDocument', {source: cmd.js}, this.sid); }
         else await writeFile(join(this.dir, 'eval.json'), JSON.stringify(await this.evaluate(cmd.js, this.sid) ?? null));
         return;
 
@@ -1761,7 +1775,7 @@ async function runMain() {
     stop: async () => { const done = new Promise((r) => { traceDone = r; }); await send('Tracing.end'); await Promise.race([done, sleep(60000)]); return traced; },
   };
   const pending = new Map();
-  const seatsBySid = new Map();
+  const seatsBySid = globalThis.__seats = new Map();
 
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(ev.data);
