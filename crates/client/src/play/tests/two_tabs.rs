@@ -557,7 +557,7 @@ fn a_bot_keeps_its_turn_when_its_page_goes_away() {
 /// for the deadline: 94 s in a walk.
 #[test]
 fn a_late_turn_hash_loses_nothing_of_the_next_turn() {
-    for (mara_waits, next) in [(0, 2), (330, 1)] {
+    for (mara_waits, next) in [(330, 1), (0, 2)] {
         let mut t = Table::new(Setup {
             hp: 120,
             people: 1,
