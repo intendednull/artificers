@@ -217,7 +217,7 @@ fn a_rune_row_cut_by_the_edge_of_the_library_still_takes_a_double_click() {
         if size.x != 1280. {
             continue;
         }
-        let seek = QaId::parse("card.craft.rune.seek").unwrap();
+        let seek = QaId::parse("card.craft.rune.homing_drift").unwrap();
         let world = app.world_mut();
         let at = (world.query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>())
             .iter(world)
@@ -348,6 +348,14 @@ fn duel_on_a_phone(size: Vec2, side: f32) -> App {
     c.safe_area = safe;
     let mut facts = c.shell.model.hud_facts().clone();
     facts.phase = Some(sim::TurnPhase::Action);
+    // Chance decides who begins.
+    facts.active_seat = Some(sim::SeatId(0));
+    for a in &mut facts.artificers {
+        a.is_active = a.seat == facts.active_seat;
+        if a.is_active {
+            facts.active_artificer = Some(a.id);
+        }
+    }
     (c.shell.model).update(UiAction::HudFacts(Box::new(facts)));
     core::with(|slot| *slot = c);
     let mut app = phone(size, safe);

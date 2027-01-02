@@ -666,12 +666,12 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
             let room = core::with(|c| crate::camera::phone_room(c, size));
             for (id, b) in bounds.iter().filter(|(id, _)| {
                 let id = id.as_str();
-                id.starts_with("btn.replay.") || id.starts_with("slider.")
+                let in_log = id == "btn.replay.log_filter";
+                !in_log && (id.starts_with("btn.replay.") || id.starts_with("slider."))
             }) {
                 let above = (b.y + b.h) as f32 <= room.top;
                 let below = b.y as f32 >= size.y - room.bottom;
-                let in_log = overlap(*b, bounds[&ids::PANEL_REPLAY_CAST_LOG.id()]);
-                assert!(above || below || in_log, "{at}: {id:?} {b:?}, {room:?}");
+                assert!(above || below, "{at}: {id:?} {b:?}, {room:?}");
             }
         }
         println!("{at}");
