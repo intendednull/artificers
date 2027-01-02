@@ -34,7 +34,9 @@ fn the_suggestion_of_a_new_book_is_whole_and_clear_of_its_neighbours() {
         });
         let r = bounds[&suggest];
         let compact = layout == LayoutMode::CompactTouch;
-        if r.h < 44 || r.w < 44 {
+        // A mouse needs less, and a small desktop window scales everything down.
+        let least = if compact { 44 } else { 32 };
+        if r.h < least || r.w < least {
             faults.push(format!("{at}: too small, {r:?}"));
         }
         let card = target.and_then(|t| QaId::parse(&t)).unwrap();
