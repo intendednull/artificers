@@ -472,6 +472,19 @@ fn away_names(lobby: &LobbyState) -> Option<String> {
     })
 }
 
+/// What the host reads instead of a start: whose page is gone for the moment.
+fn waiting_for(lobby: &LobbyState) -> Option<String> {
+    // A claimed harness slot can lose its player as well.
+    let missing = |s: &&LobbySeat| s.owner.is_none() && (s.kind == SeatKind::Human || s.ready);
+    let mut away = lobby.seats.iter().filter(missing);
+    let first = &away.next()?.name;
+    Some(match away.count() {
+        0 => format!("Waiting for {first}, who is away"),
+        1 => format!("Waiting for {first} and another player, who are away"),
+        n => format!("Waiting for {first} and {n} others, who are away"),
+    })
+}
+
 /// The host's page sends the map right after the room has opened, so it arrives a round trip later.
 const MAP_DUE_MS: u32 = 5_000;
 
@@ -1425,18 +1438,7 @@ impl UiModel {
         if r.lobby.level.is_none() && r.map_due_ms == 0 {
             return Some("Choose a map".into());
         }
-        // A claimed harness slot can lose its player as well.
-        let missing = |s: &&LobbySeat| s.owner.is_none() && (s.kind == SeatKind::Human || s.ready);
-        let mut away = seats.iter().filter(missing);
-        let first = away.next()?;
-        Some(match away.count() {
-            0 => format!("Waiting for {}, who is away", first.name),
-            1 => format!(
-                "Waiting for {} and another player, who are away",
-                first.name
-            ),
-            n => format!("Waiting for {} and {n} others, who are away", first.name),
-        })
+        waiting_for(&r.lobby)
     }
 
     /// "This map fits up to N players", with a starter map that fits them all, when the lobby
@@ -1746,7 +1748,11 @@ impl UiModel {
                 );
             }
         }
-        if let Some(who) = away_names(&r.lobby) {
+        // The host reads it beside Start Match, unless something else stands there.
+        let told = admin
+            && !self.errs.contains_key(&ids::ERR_LOBBY_CANNOT_START.id())
+            && self.start_error(r) == waiting_for(&r.lobby);
+        if let Some(who) = away_names(&r.lobby).filter(|_| !told) {
             let host_away = seats
                 .get(usize::from(r.lobby.admin.0))
                 .is_some_and(|s| s.kind == SeatKind::Human && s.owner.is_none());
@@ -3665,28 +3671,40 @@ mod tests {
         assert_eq!((row(0).label.as_str(), row(0).selected), ("Away", false));
         assert_eq!((row(1).label.as_str(), row(1).selected), ("Ready", true));
         assert!(!v.nodes.contains_key(&start));
-        // Guests are away, and the host looks. Everybody is ready.
+        // Guests are away, and another guest looks.
+        for (away, label) in [
+            (&[2][..], "Cy is away"),
+            (&[2, 3], "Cy and Dee are away"),
+            (&[0, 2, 3], "3 players are away"),
+        ] {
+            assert_eq!(see(0, away).nodes[&badge].label, label);
+        }
+        assert!(see(0, &[2]).nodes[&badge].tooltip.is_none());
+        // The host looks, and everybody is ready.
         let v = see(1, &[]);
         assert!(v.nodes[&start].enabled && !v.nodes.contains_key(&badge));
-        for (away, label, reason) in [
-            (&[2][..], "Cy is away", "Waiting for Cy, who is away"),
-            (
-                &[2, 3],
-                "Cy and Dee are away",
-                "Waiting for Cy and another player, who are away",
-            ),
-            (
-                &[0, 2, 3],
-                "3 players are away",
-                "Waiting for Mara and 2 others, who are away",
-            ),
+        for (away, reason) in [
+            (&[2][..], "Waiting for Cy, who is away"),
+            (&[2, 3], "Waiting for Cy and another player, who are away"),
+            (&[0, 2, 3], "Waiting for Mara and 2 others, who are away"),
         ] {
             let v = see(1, away);
-            assert_eq!(v.nodes[&badge].label, label);
-            assert!(v.nodes[&badge].tooltip.is_none());
-            assert!(!v.nodes[&start].enabled, "{label}");
+            assert!(!v.nodes[&start].enabled, "{reason}");
             assert_eq!(why(&v).as_deref(), Some(reason));
+            // Said once is enough.
+            assert!(!v.nodes.contains_key(&badge), "{reason}");
         }
+        // Something else keeps the match from starting: then the notice is the only word about it.
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        let mut lobby = lobby_with(&all, 1, &[2]);
+        lobby.seats[3].level_ack = LevelAck::Bad;
+        m.update(UiAction::RoomJoined {
+            lobby,
+            seat: Some(SeatId(1)),
+        });
+        let v = m.view();
+        assert_eq!(why(&v).as_deref(), Some("Dee cannot load this map"));
+        assert_eq!(v.nodes[&badge].label, "Cy is away");
     }
 
     #[test]
