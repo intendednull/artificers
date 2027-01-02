@@ -62,7 +62,7 @@ pub const DEFAULT_MAX_ROOMS: usize = 300;
 /// Codes drawn before giving up on creation (collisions are ~1e-9 per draw at 300 rooms).
 const CODE_DRAWS: usize = 8;
 /// Largest accepted `/internal/adopt` payload (covers `MAX_ROOM_BLOB_BYTES` 8 MiB + log + overhead).
-const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
+pub(crate) const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
 /// Time limit for reading an incoming `/internal/adopt` body.
 const ADOPT_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -514,7 +514,7 @@ async fn create_room(
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     let slot = Arc::new(slot);
-    if app.rooms.draining() || app.rooms.count() >= app.max_rooms {
+    if app.rooms.draining() || app.rooms.at_capacity(app.max_rooms) {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
         }

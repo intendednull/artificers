@@ -1002,8 +1002,28 @@ mod usage_tests {
         let rss_history = resident_kib();
         eprintln!("plus 48 live rooms (32 KiB maps + 12 MiB history pool) KiB {rss_history}");
 
-        // Remaining 248 rooms at their 32 KiB map floor (300 rooms total).
-        for i in 52..300u32 {
+        // Matches in turns whose logs fill the space that all of them share.
+        let used = resident_kib();
+        let long = crate::rooms::tests::long_match(
+            rooms.room_config("ABC123".into()),
+            proto::room::MAX_TURN_LOG_BYTES - proto::room::HELD_INPUT_BYTES,
+        )
+        .export(0);
+        let matches = (crate::shares::TURN_LOG_BYTES / proto::room::MAX_TURN_LOG_BYTES) as u32;
+        for i in 52..52 + matches {
+            let cfg = rooms.room_config("ABC123".into());
+            let room = proto::RoomCore::import(cfg, &long, 0).unwrap();
+            rooms.adopt(&format!("R{i:05}"), room, 300).unwrap();
+        }
+        drop(long);
+        let rss_turns = resident_kib();
+        eprintln!(
+            "plus {matches} long matches in turns KiB {rss_turns} ({} more)",
+            rss_turns - used
+        );
+
+        // The remaining rooms at their 32 KiB map floor (300 rooms total).
+        for i in 52 + matches..300u32 {
             let code = format!("R{i:05}");
             let mut r = proto::RoomCore::new(proto::RoomConfig::new(
                 proto::RoomCode(code.clone()),
@@ -1077,7 +1097,20 @@ mod usage_tests {
         assert_eq!(rooms.count(), 300);
         let rss = resident_kib();
         eprintln!("combined resident KiB (everything full once) {rss}");
-        assert!(rss <= 168 * 1024, "combined resident KiB too high: {rss}");
+        assert!(rss <= 188 * 1024, "combined resident KiB too high: {rss}");
+        // Rooms on their way to another server are there twice, up to this many bytes, and one of them as it
+        // is unpacked.
+        let moving: Vec<Vec<u8>> =
+            (0..(crate::rooms::HANDOFF_BUDGET_BYTES + crate::MAX_ADOPT_BODY) >> 20)
+                .map(|i| vec![i as u8 + 1; 1 << 20])
+                .collect();
+        let rss = resident_kib();
+        eprintln!("with rooms on the move KiB {rss}");
+        assert!(
+            rss <= 215 * 1024,
+            "resident KiB too high in a deploy: {rss}"
+        );
+        drop(moving);
         drop((snapshots, party, sockets, rooms));
     }
 }

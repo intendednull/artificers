@@ -176,6 +176,8 @@ pub struct Mind {
     shared: Rc<Shared>,
     /// Ticks of the turn spent thinking.
     waited: u32,
+    /// It began in the bot's own turn: the page that had thought ahead for it has gone.
+    late: bool,
 }
 
 impl std::fmt::Debug for Mind {
@@ -200,7 +202,10 @@ impl Mind {
             _ => false,
         };
         ready.then(|| {
+            let turn = sim.turn();
             let mut mind = Mind {
+                late: matches!(turn.phase, TurnPhase::TurnIntro | TurnPhase::Action)
+                    && bots.iter().any(|b| Some(b.seat) == turn.active_seat),
                 bots,
                 info: Rc::new(info.clone()),
                 stage: Stage::Idle,
@@ -288,8 +293,10 @@ impl Mind {
         let left = sim.turn().ticks_left.unwrap_or(u32::MAX);
         let hurry = left < HURRY_TICKS;
         let content = self.waited >= CONTENT_TICKS && !self.shared.notes.good.borrow().is_empty();
-        let out_of_patience = hurry || content || self.waited >= PATIENCE_TICKS;
-        let last_call = hurry || self.waited >= LAST_CALL_TICKS;
+        // Without the turn before to think in, a slow page would only pass: it may use the clock.
+        let empty_handed = self.late && self.shared.notes.plans().is_empty();
+        let out_of_patience = hurry || content || self.waited >= PATIENCE_TICKS && !empty_handed;
+        let last_call = hurry || self.waited >= LAST_CALL_TICKS && !self.late;
         self.waited += 1;
         let due = self.shared.due.get();
         if due.is_some_and(|d| d.tick == now && d.hash != sim.state_hash()) {

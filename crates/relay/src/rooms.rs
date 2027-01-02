@@ -30,7 +30,12 @@ pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
 /// Total byte budget for concurrent room handoffs exported or adopted per Machine.
-pub(crate) const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
+pub(crate) const HANDOFF_BUDGET_BYTES: usize = 16 << 20;
+// A page of the log has more in memory than on the way: 1 KiB, and two bytes for every entry.
+const _: () = assert!(
+    proto::room::MAX_ROOM_BLOB_BYTES + proto::room::MAX_TURN_LOG_BYTES / 16 * 15 + (64 << 10)
+        <= crate::MAX_ADOPT_BODY
+);
 /// Minimum byte weight reserved for one room handoff.
 pub(crate) const MIN_HANDOFF_BYTES: usize = 64 << 10;
 /// Pause before retrying a room handoff after a sibling answered `429 Too Many Requests`.
@@ -169,6 +174,7 @@ struct Spawn {
     registration: mpsc::Receiver<Registration>,
     files: Files,
     snapshots: Files,
+    turn_logs: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
@@ -354,6 +360,14 @@ impl Rooms {
         true
     }
 
+    /// No space for one more room beside `count`.
+    fn full(&self, count: usize, max_rooms: usize) -> bool {
+        count >= max_rooms || self.accounts.turn_logs_low()
+    }
+    pub(crate) fn at_capacity(&self, max_rooms: usize) -> bool {
+        self.full(self.count(), max_rooms)
+    }
+
     /// Creates a room with `code` unless it exists here or this Machine is draining.
     pub fn create(&self, code: &str) -> bool {
         self.create_with_slot(code, None, None, usize::MAX)
@@ -366,7 +380,7 @@ impl Rooms {
         max_rooms: usize,
     ) -> bool {
         let mut map = self.lock();
-        if self.draining() || map.len() >= max_rooms || map.contains_key(code) {
+        if self.draining() || self.full(map.len(), max_rooms) || map.contains_key(code) {
             return false;
         }
         let (joins_tx, joins_rx) = mpsc::channel(32);
@@ -381,6 +395,7 @@ impl Rooms {
             origin: ip.map(history_origin),
             files: self.accounts.files(ip),
             snapshots: self.accounts.snapshots(ip),
+            turn_logs: self.accounts.turn_logs(ip),
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -428,6 +443,10 @@ impl Rooms {
         if files.reserve(room.file_bytes()) < room.file_bytes() {
             return Err(AdoptRefuse::AtCapacity);
         }
+        let mut turn_logs = self.accounts.turn_logs(None);
+        if turn_logs.reserve(room.turn_reserve()) < room.turn_reserve() {
+            return Err(AdoptRefuse::AtCapacity);
+        }
         room.account_history(self.history.clone(), None);
         let is_playing = matches!(
             room.phase(),
@@ -445,6 +464,7 @@ impl Rooms {
             origin: None,
             files,
             snapshots: self.accounts.snapshots(None),
+            turn_logs,
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -564,11 +584,7 @@ async fn try_handoff(
     joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
 ) -> HandoffResult {
-    let weight = host
-        .room()
-        .file_bytes()
-        .saturating_add(host.room().history_bytes())
-        .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32;
+    let weight = handoff_weight(host.room());
     let Ok(_permit) = rooms.handoff_out.try_acquire_many(weight) else {
         return HandoffResult::Deferred;
     };
@@ -614,6 +630,14 @@ async fn try_handoff(
     }
 }
 
+/// What a move to another server is charged: everything large that a room stores.
+fn handoff_weight(room: &RoomCore) -> u32 {
+    (room.file_bytes())
+        .saturating_add(room.history_bytes())
+        .saturating_add(room.turn_log_bytes())
+        .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32
+}
+
 fn history_origin(ip: std::net::IpAddr) -> proto::history::Origin {
     use crate::parties::{IpKey, ip_key};
     match ip_key(ip) {
@@ -650,6 +674,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
         mut snapshots,
+        mut turn_logs,
         mut registration,
         code,
         adopted,
@@ -728,7 +753,9 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         }
         // No await between taking the available allowance and returning the unused part.
         let (file_limit, snapshot_limit) = reserve(&host, &mut files, &mut snapshots);
+        host.set_turn_space(turn_logs.reserve(host.room().max_turn_space()));
         host.pump_with_limits(now, file_limit, snapshot_limit);
+        turn_logs.release_to(host.room().turn_reserve());
         files.release_to(host.room().file_bytes());
         snapshots.release_to(host.room().snapshot_bytes());
         if let Some(trial) = host.take_finished_trial() {
@@ -843,7 +870,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -908,6 +935,7 @@ mod tests {
             origin: None,
             files: rooms.accounts.files(None),
             snapshots: rooms.accounts.snapshots(None),
+            turn_logs: rooms.accounts.turn_logs(None),
             joins,
             registration,
             wake: Arc::clone(&wake),
@@ -941,6 +969,208 @@ mod tests {
             }
             assert!(portions > 5, "{portions} portions");
         });
+    }
+
+    fn hello(
+        code: &str,
+        token: Option<proto::SeatToken>,
+        resume_seq: Option<u32>,
+    ) -> proto::ClientMsg {
+        proto::ClientMsg::Hello {
+            proto: proto::PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode(code.into()),
+            token,
+            name: "Ada".into(),
+            role: proto::Role::Player,
+            resume_seq,
+        }
+    }
+
+    fn input(turn: u32, seat: proto::SeatId) -> proto::ClientMsg {
+        let aim = |aim| proto::TickInput {
+            aim,
+            ..Default::default()
+        };
+        proto::ClientMsg::Input {
+            seat,
+            turn,
+            frames: proto::Frames::encode(&[50_001, 50_002, 50_003, 50_004].map(aim)),
+        }
+    }
+
+    /// A match of two whose log has filled `bytes` in pages, but for the last twenty entries or so.
+    pub(crate) fn long_match(cfg: RoomConfig, bytes: usize) -> RoomCore {
+        use proto::{ClientMsg, ConnId, LobbyOp};
+        let code = cfg.room.0.clone();
+        let mut room = RoomCore::new(cfg);
+        let mut now = 0;
+        let mut say = |room: &mut RoomCore, conn: u16, msg| {
+            now += 20;
+            room.handle(now, ConnId(conn), msg, [conn as u8; 16]);
+        };
+        let level = proto::BlobHash(7);
+        for conn in [1, 2] {
+            say(&mut room, conn, hello(&code, None, None));
+        }
+        say(&mut room, 1, ClientMsg::Lobby(LobbyOp::SetLevel(level)));
+        for conn in [1, 2] {
+            say(&mut room, conn, ClientMsg::Lobby(LobbyOp::BlobOk(level)));
+            say(&mut room, conn, ClientMsg::Lobby(LobbyOp::SetReady(true)));
+        }
+        say(&mut room, 1, ClientMsg::Lobby(LobbyOp::Start));
+        let (mut sent, mut more) = (0, None);
+        while more != Some(0) {
+            let RoomPhase::Playing { turn, active } = room.phase() else {
+                panic!()
+            };
+            say(&mut room, u16::from(active.0) + 1, input(turn, active));
+            sent += 1;
+            if sent % 200 == 0 {
+                for conn in [1, 2] {
+                    let hash = proto::TurnHash {
+                        turn,
+                        tick: turn,
+                        hash: 7,
+                        next_seat: Some(proto::SeatId(1 - active.0)),
+                    };
+                    say(&mut room, conn, ClientMsg::TurnHash(hash));
+                }
+            }
+            more = match more {
+                Some(n) => Some(n - 1),
+                None if room.turn_log_bytes() < bytes => None,
+                None => {
+                    // An entry of a page has two bytes beside its own, and a page some for itself.
+                    let entry = proto::encode(&proto::LogEntry::Input {
+                        seat: active,
+                        turn,
+                        frames: match input(turn, active) {
+                            ClientMsg::Input { frames, .. } => frames,
+                            _ => panic!(),
+                        },
+                    });
+                    Some((proto::history::PAGE_BYTES - 1024) / (entry.len() + 2) - 20)
+                }
+            };
+        }
+        assert_eq!(room.turn_log_bytes(), bytes);
+        room
+    }
+
+    #[test]
+    fn a_long_match_weighs_as_much_as_it_carries_to_another_server() {
+        let cfg = RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay);
+        let room = long_match(cfg.clone(), proto::room::MAX_TURN_LOG_BYTES);
+        let bytes = room.export(0);
+        let weight = handoff_weight(&room) as usize;
+        assert!(
+            weight >= bytes.len() && weight < 2 * bytes.len(),
+            "{weight} for {}",
+            bytes.len()
+        );
+        let there = RoomCore::import(cfg, &bytes, 0).unwrap();
+        assert!(there.export(0) == bytes);
+    }
+
+    /// A match that is on keeps its own part of the space for logs when others have the rest. Only one that
+    /// outgrows that part ends, and everybody in it hears so. Until there is space again, no room opens.
+    #[test]
+    fn a_match_goes_on_in_its_own_space_when_the_rest_is_taken() {
+        use proto::room::{HELD_INPUT_BYTES, MAX_TURN_LOG_BYTES, TURN_LOG_RESERVE};
+        use proto::{ClientMsg, ServerMsg};
+        let code = "ABC123";
+        for full in [true, false] {
+            let rooms = Rooms::start(
+                Entropy::open().unwrap(),
+                Clock::new(),
+                Siblings::None,
+                "m-test".into(),
+            )
+            .unwrap();
+            let own = TURN_LOG_RESERVE - HELD_INPUT_BYTES;
+            let room = long_match(rooms.room_config(code.into()), own);
+            let last = room.log().len() as u32 - 1;
+            let RoomPhase::Playing { turn, active } = room.phase() else {
+                panic!()
+            };
+            let room = RoomCore::import(rooms.room_config(code.into()), &room.export(0), 0);
+            let (wake, written) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+            let (joins_tx, joins) = mpsc::channel(1);
+            let (_register, registration) = mpsc::channel(1);
+            let mut turn_logs = rooms.accounts.turn_logs(None);
+            assert_eq!(turn_logs.reserve(TURN_LOG_RESERVE), TURN_LOG_RESERVE);
+            let spawn = Spawn {
+                code: code.into(),
+                adopted: Some(room.unwrap()),
+                origin: None,
+                files: rooms.accounts.files(None),
+                snapshots: rooms.accounts.snapshots(None),
+                turn_logs,
+                joins,
+                registration,
+                wake: Arc::clone(&wake),
+                written: Arc::clone(&written),
+                playing: Arc::default(),
+                handoff_pending: Arc::default(),
+            };
+            let mut others = Vec::new();
+            while full && !others.last().is_some_and(|(_, got)| *got == 0) {
+                let mut other = rooms.accounts.turn_logs(None);
+                let got = other.reserve(MAX_TURN_LOG_BYTES);
+                others.push((other, got));
+            }
+            assert_eq!(rooms.at_capacity(300), full);
+            assert_eq!(rooms.create("DEF456"), !full);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            tokio::task::LocalSet::new().block_on(&rt, async {
+                tokio::task::spawn_local(room_task(Arc::clone(&rooms), spawn));
+                let (t, socket) = crate::chan::channel_for(wake, written, Default::default());
+                assert!(joins_tx.send(t).await.is_ok());
+                let say = async |msg: &ClientMsg| {
+                    let msg = net::TransportEvent::Message(proto::encode(msg));
+                    assert!(socket.deliver(msg).await);
+                };
+                let token = proto::SeatToken([active.0 + 1; 16]);
+                say(&hello(code, Some(token), Some(last))).await;
+                let (mut logged, mut over) = (0, false);
+                for _ in 0..80 {
+                    say(&input(turn, active)).await;
+                    for _ in 0..20 {
+                        tokio::task::yield_now().await;
+                    }
+                    for f in socket.write_all() {
+                        match proto::decode_server(&f) {
+                            Ok(ServerMsg::Log { seq, .. }) if seq > last => logged += 1,
+                            Ok(ServerMsg::Desync { .. }) => over = true,
+                            _ => {}
+                        }
+                    }
+                }
+                // What the room doesn't use is there for others while it plays. The empty one beside it
+                // asks for a moment, too.
+                let all = crate::shares::TURN_LOG_BYTES;
+                let used = TURN_LOG_RESERVE + proto::history::PAGE_BYTES;
+                let free = || rooms.accounts.turn_logs(None).reserve(all) >= all - used;
+                assert!(
+                    full || (0..500).any(|_| {
+                        std::thread::sleep(Duration::from_millis(2));
+                        free()
+                    })
+                );
+                assert_eq!(over, full, "{logged} logged");
+                assert!(if full {
+                    logged > 10 && logged < 60
+                } else {
+                    logged > 60
+                });
+            });
+            others.clear();
+            assert!(!rooms.at_capacity(300));
+        }
     }
 
     /// A room or party asked for in the very moment the relay closes: either it exists and the

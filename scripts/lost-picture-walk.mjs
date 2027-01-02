@@ -6,7 +6,7 @@
 //       within two minutes: no reload, the dialog and its button. In turns also a loss in the player's own turn.
 //   ui-walk.mjs --e2e --lost-picture forever [--live] ...   it never comes back: the dialog stays usable
 //   ui-walk.mjs --e2e --lost-picture host [--live]          the page that made the room (and drives its bot) loses it
-//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that made its bot: still the own seat
+//   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that made the bots: still the own seat
 //   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
 //   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
@@ -181,13 +181,15 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   }, 120_000);
 
   /** A new common checkpoint after `after`, with the same hash on both pages. */
-  const agree = (after) => until('equal worlds on both pages', async () => {
+  const agree = (after, ms = 90_000) => until('equal worlds on both pages', async () => {
     if (!live) for (const p of [A, B]) await pass(p);
     const pair = await both();
+    // The bots may end it first. Then the result has to be the same.
+    if (part === 'out' && pair.every((g) => g.outcome)) { assert.deepEqual(pair[0].outcome, pair[1].outcome); return at(pair[0]); }
     if (!pair.every((g) => at(g) > after) || at(pair[0]) !== at(pair[1])) return false;
     assert.equal(last(pair[0]), last(pair[1]), 'the two pages show different worlds');
     return at(pair[0]);
-  }, 90_000);
+  }, ms);
 
   async function pointer(p, type, x, y) {
     if (p.touch) {
@@ -306,22 +308,43 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     assert.equal(over.lives[human(a)[0]], 0);
   } else if (part === 'out') {
     const seat = human(await A.game('state'))[0];
-    const hp = async () => Number((await A.snap()).nodes[`hud.artificer.${seat}.hp`]?.value);
-    let turn = -1, slot = 0;
-    await until('the player out of the match', async () => {
-      if (await hp() === 0) return true;
+    const health = async () => {
+      const { nodes } = await A.snap();
+      return [0, 1, 2, 3].map((k) => Number(nodes[`hud.artificer.${k}.hp`]?.value));
+    };
+    const hp = async () => (await health())[seat];
+    let last = '', turn = -1, n = 0;
+    // The player casts at their own feet, in turn the three spells that hurt most there. A plan with one that still
+    // cools down is accepted and nothing comes of it. The other player passes: their shots wore the bot down first.
+    const castAtFeet = async () => {
       const g = await A.game('state');
-      assert(!g.outcome, 'the match ended before the player was out');
-      await pass(B);
-      if (!myTurn(g) || g.turn === turn) return false;
-      // At the own feet, with whatever is ready.
-      for (let k = 0; k < 7 && turn !== g.turn; k++) {
-        const r = await A.game('act', { steps: [{ cast: { slot: slot++ % 7, aim_deg: -90, power: 0.3, retreat: 'stay' } }] });
-        if (!r.error) turn = g.turn;
+      if (!myTurn(g) || turn === g.turn) return;
+      for (let k = 0; k < 3; k++) {
+        const slot = [5, 4, 2][n++ % 3];
+        const r = await A.game('act', { steps: [{ cast: { slot, aim_deg: -90, power: 0.9, retreat: 'stay' } }] });
+        if (r.error) continue;
+        turn = g.turn;
+        last = `slot ${slot}`;
+        return;
       }
+      await pass(A);
+    };
+    let shown = '';
+    await until('the player out of the match', async () => {
+      const g = await A.game('state');
+      const now = await health();
+      if (String(now) !== shown) { shown = String(now); log(`turn ${g.turn}: health ${shown}, own ${last}`); }
+      assert(!g.outcome, `PLAY AGAIN: the match ended too early, in turn ${g.turn}, health ${shown}`);
+      if (now[seat] === 0) return true;
+      await castAtFeet();
+      await pass(B);
       return false;
     }, 420_000);
-    await until('a turn of somebody else', async () => { const g = await A.game('state'); return g.running && !g.outcome && g.phase === 'Action'; });
+    await until('a turn of somebody else', async () => {
+      const g = await A.game('state');
+      assert(!g.outcome, 'PLAY AGAIN: the match ended together with the player');
+      return g.running && g.phase === 'Action';
+    });
     await frames(A, 5);
     await shot(A, 'out');
     const before = await both();
@@ -329,11 +352,32 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     report.out = { turn: before[0].turn, ...line(out) };
     // The relay hands the bot to the other page as soon as this one's connection closes, and leaves it there.
     const drivers = (await both()).map((g) => g.bot_seats);
-    assert.deepEqual(drivers.flat(), before[0].bot_seats, 'one of the two pages drives the bot');
-    report.out.bot_with = drivers[0].length ? 'the player who returned' : 'the other player';
+    assert.deepEqual(drivers.flat().sort(), before[0].bot_seats, 'one of the two pages drives each bot');
+    report.out.bots_with = drivers[0].length ? 'the player who returned' : 'the other player';
     assert.equal(await hp(), 0);
-    // Through at least one turn of the bot.
-    await agree(Math.max(...before.map(at)) + 2);
+    // Through the turns of the two who are left. A turn can take 25 seconds on a slow runner.
+    const since = Date.now();
+    let tracing = true;
+    // Whose turn it is on each page and how fast each page plays, so that a long turn explains itself.
+    const trace = (async () => {
+      const was = new Map();
+      while (tracing) {
+        for (const [p, g] of [[A, await A.game('state')], [B, await B.game('state')]]) {
+          const now = `turn ${g.turn} seat ${g.active_seat} ${g.phase} ${g.driver}`;
+          const before = was.get(p.name);
+          if (before?.now === now) continue;
+          const t = Date.now();
+          const speed = before ? `, before that ${g.tick - before.tick} ticks in ${secs(t - before.t)} s` : '';
+          log(`${p.name}: ${now}, tick ${g.tick}, left ${g.ticks_left}, hashes ${g.hashes}${speed}`);
+          was.set(p.name, { now, t, tick: g.tick });
+        }
+        await sleep(150);
+      }
+    })();
+    trace.catch(() => {});
+    await agree(Math.max(...before.map(at)) + 2, 150_000);
+    tracing = false;
+    report.out.two_turns_s = secs(Date.now() - since);
     await shot(A, 'out-goes-on');
   } else if (part === 'forever') {
     const [a] = await both();

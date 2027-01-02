@@ -6,6 +6,28 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+/// The logs of all turn-based matches on a Machine, and of those from one address.
+///
+/// Everything a Machine of 256 MiB can hold at once, measured by `room_share_combined_resident_size`:
+///
+/// | MiB | |
+/// | ---: | :--- |
+/// | 32 | files |
+/// | 9 | a small map for every other room |
+/// | 12 | history of real-time rooms |
+/// | 8 | snapshots |
+/// | 24 | logs of matches in turns |
+/// | 40 | waiting for 1,500 room sockets |
+/// | 40 | their control messages, and 1,000 party sockets |
+/// | 20 | the process itself |
+/// | **185** | |
+/// | 16 | rooms on the move ([`crate::rooms::HANDOFF_BUDGET_BYTES`]) |
+/// | 12 | one of them being unpacked |
+/// | **213** | |
+pub(crate) const TURN_LOG_BYTES: usize = 24 << 20;
+const TURN_LOG_MIB_PER_ADDRESS: usize = 8;
+/// With less than this left there are no new rooms: it is for the matches that are on.
+const TURN_LOG_LOW: usize = 4 << 20;
 /// Per-room baseline allowance for a map, independent of the shared file pool.
 pub(crate) const ROOM_MAP_FLOOR: usize = 32 << 10;
 
@@ -19,6 +41,7 @@ struct Share {
     outbound: Arc<Semaphore>,
     files: Arc<Semaphore>,
     snapshots: Arc<Semaphore>,
+    turn_logs: Arc<Semaphore>,
 }
 impl Share {
     fn new() -> Self {
@@ -28,6 +51,7 @@ impl Share {
             outbound: pool(8),
             files: pool(12),
             snapshots: pool(2),
+            turn_logs: pool(TURN_LOG_MIB_PER_ADDRESS),
         }
     }
 }
@@ -35,6 +59,7 @@ impl Share {
 pub(crate) struct Accounts {
     files: Arc<Semaphore>,
     snapshots: Arc<Semaphore>,
+    turn_logs: Arc<Semaphore>,
     peers: Mutex<BTreeMap<Key, Weak<Share>>>,
 }
 impl Default for Accounts {
@@ -42,6 +67,7 @@ impl Default for Accounts {
         Self {
             files: Arc::new(Semaphore::new(32 << 20)),
             snapshots: Arc::new(Semaphore::new(8 << 20)),
+            turn_logs: Arc::new(Semaphore::new(TURN_LOG_BYTES)),
             peers: Mutex::default(),
         }
     }
@@ -94,6 +120,22 @@ impl Accounts {
             held: 0,
             floor: 0,
         }
+    }
+    pub fn turn_logs(&self, ip: Option<IpAddr>) -> Files {
+        let shares = self.shares(ip);
+        let pools = std::iter::once(self.turn_logs.clone())
+            .chain(shares.0.iter().map(|s| s.turn_logs.clone()))
+            .map(|s| (s, None))
+            .collect();
+        Files {
+            _shares: shares,
+            pools,
+            held: 0,
+            floor: 0,
+        }
+    }
+    pub fn turn_logs_low(&self) -> bool {
+        self.turn_logs.available_permits() < TURN_LOG_LOW
     }
 }
 
@@ -194,6 +236,38 @@ mod tests {
         let _full = shares.incoming(2 << 20).unwrap();
         assert!(a.shares(ip).incoming(1).is_none());
         assert!(a.shares(peer).incoming(1).is_some());
+    }
+
+    #[test]
+    fn a_match_keeps_its_share_while_others_fill_the_rest() {
+        use proto::room::{MAX_TURN_LOG_BYTES, TURN_LOG_RESERVE};
+        let a = Accounts::default();
+        let from = |n: u8| Some(std::net::IpAddr::from([192, 0, 2, n]));
+        let mut ours = a.turn_logs(from(1));
+        ours.reserve(MAX_TURN_LOG_BYTES);
+        ours.release_to(TURN_LOG_RESERVE);
+        // One address gets its eight, and nobody else notices.
+        let mut theirs: Vec<Files> = (0..3).map(|_| a.turn_logs(from(2))).collect();
+        let got = theirs.iter_mut().map(|f| f.reserve(MAX_TURN_LOG_BYTES));
+        assert_eq!(got.sum::<usize>(), TURN_LOG_MIB_PER_ADDRESS << 20);
+        assert_eq!(a.turn_logs(from(2)).reserve(TURN_LOG_RESERVE), 0);
+        assert!(!a.turn_logs_low());
+        // Several fill the Machine. No new rooms then, and ours still has what it had.
+        for n in 3..9 {
+            for _ in 0..2 {
+                let mut f = a.turn_logs(from(n));
+                f.reserve(MAX_TURN_LOG_BYTES);
+                theirs.push(f);
+            }
+        }
+        assert!(a.turn_logs_low());
+        assert_eq!(a.turn_logs(from(9)).reserve(1), 0);
+        assert_eq!(ours.reserve(MAX_TURN_LOG_BYTES), TURN_LOG_RESERVE);
+        theirs.clear();
+        assert!(!a.turn_logs_low());
+        assert_eq!(ours.reserve(MAX_TURN_LOG_BYTES), MAX_TURN_LOG_BYTES);
+        ours.release_to(0);
+        assert_eq!(a.turn_logs.available_permits(), TURN_LOG_BYTES);
     }
 
     #[test]

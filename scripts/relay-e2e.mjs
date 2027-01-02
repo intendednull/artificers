@@ -83,7 +83,7 @@ function diag(s) {
 export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false, newcomer = false, stallProxy = null, lostPicture, phone = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
-  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full || lostPicture ? 600 : 240));
+  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (lostPicture === 'out' ? 840 : full || lostPicture ? 600 : 240));
   const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
   // Opt-in live backlog measurement. Keep the normal single-drop walk
   // unchanged. A guest in the log window can replay missed bundles.
@@ -284,15 +284,17 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     log('guest: relay seat token persisted in localStorage (artificers.seat.v1)');
 
     if (arena) await selectSharedArena({host, guest, until, arena});
+    // The finale would end the match under a walk that takes its time.
+    const noSuddenDeath = async () => {
+      for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
+      await host.act({ Select: { id: 'select.lobby.sudden_death', option: 'Off' } });
+      await until(guest, 'Sudden Death off', 10, (s) => val(s, 'select.lobby.sudden_death') === 'Off');
+      for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
+    };
     if (live) {
       await host.act({ Select: { id: 'select.lobby.play_style', option: 'Live Trial' } });
       await until(guest, 'synced play style', 10, (s) => val(s, 'select.lobby.play_style') === 'Live Trial');
-      if (lostPicture) {
-        for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
-        await host.act({ Select: { id: 'select.lobby.sudden_death', option: 'Off' } });
-        await until(guest, 'Sudden Death off', 10, (s) => val(s, 'select.lobby.sudden_death') === 'Off');
-        for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
-      }
+      if (lostPicture) await noSuddenDeath();
       // Only the part about the page that drives a bot has one: nobody else disturbs the measurements.
       if (!finalTide && !ownBody && (!lostPicture || lostPicture === 'host')) {
         await host.click('btn.lobby.add_bot');
@@ -300,8 +302,12 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       }
     }
     if (lostPicture === 'out') {
-      await host.click('btn.lobby.add_bot');
-      await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+      await noSuddenDeath();
+      // Two, as the first knocks itself out now and then, and the match has to outlive the player.
+      for (const seat of [2, 3]) {
+        await host.click('btn.lobby.add_bot');
+        await until(guest, `bot seat ${seat}`, 10, (s) => !!s.nodes[`btn.lobby.team.${seat}`]);
+      }
     }
     if (process.env.STORM_WALK === '1') {
       for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
