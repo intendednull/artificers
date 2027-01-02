@@ -1,0 +1,36 @@
+name: Build web page and relay
+description: Build the shipped web page, check its wasm size, build the relay and upload the web artifact
+
+inputs:
+  save-cache:
+    description: Whether to save the Rust build cache (main release checks only)
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: release-web
+        cmd-format: nix develop --command {0}
+        cache-on-failure: true
+        save-if: ${{ inputs.save-cache == 'true' }}
+    - name: Build the page as it ships
+      shell: bash
+      run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+    - name: Size of the game file
+      shell: bash
+      run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+    - name: Build the relay for the party suites
+      shell: bash
+      run: |
+        nix develop --command cargo build -p relay
+        cp target/debug/relay out/
+        git rev-parse HEAD > out/commit.txt
+    - name: Hand both to the suites
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: web
+        path: out
+        retention-days: 1
+        if-no-files-found: error

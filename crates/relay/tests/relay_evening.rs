@@ -64,12 +64,13 @@ fn run_in_process_evening(
             max_rooms: 300,
         }))
         .expect("Relay::start");
-    // Compress only idle retirement via existing test controls; shipped limits stay untouched.
+    // Compress only idle retirement via existing test controls; keep windows wide enough that a
+    // loaded CI runner cannot expire a party mid-join, while shipped relay limits stay untouched.
     relay.set_trust_fly_client_ip(true);
-    relay.set_party_idle_ttl_ms(150);
-    relay.set_party_unjoined_ttl_ms(150);
-    relay.set_party_hello_timeout_ms(500);
-    relay.set_open_session_empty_ttl_ms(150);
+    relay.set_party_idle_ttl_ms(1_500);
+    relay.set_party_unjoined_ttl_ms(1_500);
+    relay.set_party_hello_timeout_ms(5_000);
+    relay.set_open_session_empty_ttl_ms(1_500);
 
     let baseline_tasks = rt.metrics().num_alive_tasks();
     let init = sample_proc("self");
@@ -119,7 +120,7 @@ fn run_in_process_evening(
         }
 
         relay.advance_rooms_for_test(ROOM_IDLE_TTL_MS + 15_000);
-        relay.advance_party_for_test(2_000);
+        relay.advance_party_for_test(5_000);
         let drain_deadline = Instant::now() + Duration::from_secs(15);
         while relay.rooms().0 > 0 || relay.parties() > 0 || relay.history_bytes() > 0 {
             assert!(

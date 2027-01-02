@@ -1,0 +1,212 @@
+name: Browser suites
+
+# Selected parts of the browser release suites on one branch, started by hand on GitHub's free
+# standard runners. Read-only token, no secrets, no deployment. docs/github-checks.md says how to
+# start it and how to reuse a finished run's web artifact when only scripts or tests changed.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch or commit to test
+        required: true
+      parts:
+        description: "Space-separated part names from release-checks.yml (e.g. 'craft phone'), or 'all'"
+        required: true
+      web_run:
+        description: Optional finished run id whose 'web' artifact to reuse (scripts/tests-only changes)
+        default: ''
+
+run-name: Browser suites ${{ inputs.parts }} (${{ inputs.branch }})${{ inputs.web_run != '' && format(' [web {0}]', inputs.web_run) || '' }}
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  plan:
+    name: Plan suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+      target_sha: ${{ steps.plan.outputs.target_sha }}
+      web_run: ${{ steps.plan.outputs.web_run }}
+      need_build: ${{ steps.plan.outputs.need_build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate parts and optional web_run
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
+          PARTS_RAW: ${{ inputs.parts }}
+          WEB_RUN: ${{ inputs.web_run }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys, tempfile
+
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write(f"**Refused:** {msg}\n")
+              sys.exit(1)
+
+          def run(cmd):
+              r = subprocess.run(cmd, text=True, capture_output=True)
+              if r.returncode != 0:
+                  fail(f"command failed ({' '.join(cmd)}): {(r.stderr or r.stdout).strip()}")
+              return r.stdout.strip()
+
+          # 1. Validate parts as data against release-checks.yml's matrix.
+          rc = pathlib.Path(".github/workflows/release-checks.yml").read_text()
+          m = re.search(r"^ +part: \[([^\]]+)\]$", rc, re.M)
+          if not m:
+              fail("could not find part matrix in .github/workflows/release-checks.yml")
+          allowed = [p.strip() for p in m.group(1).split(",") if p.strip()]
+
+          words = os.environ.get("PARTS_RAW", "").split()
+          if not words:
+              fail(f"parts is empty; choose 'all' or words from: {' '.join(allowed)}")
+          if words == ["all"]:
+              selected = allowed
+          else:
+              if "all" in words:
+                  fail("use 'all' alone, not combined with individual part names")
+              bad = [w for w in words if w not in allowed]
+              if bad:
+                  fail(f"unknown part(s): {' '.join(bad)} (valid: {' '.join(allowed)}, or all)")
+              selected = list(dict.fromkeys(words))
+
+          # 2. Resolve target branch or commit SHA.
+          branch = os.environ.get("BRANCH", "").strip()
+          if not branch or branch.startswith("-"):
+              fail(f"invalid branch: {branch!r}")
+          run(["git", "fetch", "--no-tags", "--depth=1", "--", "origin", branch])
+          target_sha = run(["git", "rev-parse", "FETCH_HEAD"])
+
+          # 3. Validate optional web_run and verify all build inputs are identical.
+          web_run = os.environ.get("WEB_RUN", "").strip()
+          summary = f"Parts: `{' '.join(selected)}` on `{branch}` (`{target_sha[:8]}`)"
+          if web_run:
+              if not re.fullmatch(r"[0-9]+", web_run):
+                  fail(f"web_run must be a numeric run id, got {web_run!r}")
+              repo = os.environ["GITHUB_REPOSITORY"]
+              info = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{web_run}"]))
+              if info.get("status") != "completed":
+                  fail(f"web_run {web_run} is not finished (status={info.get('status')})")
+              arts = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{web_run}/artifacts?per_page=100"])).get("artifacts", [])
+              if not any(a.get("name") == "web" and not a.get("expired") for a in arts):
+                  fail(f"web_run {web_run} has no unexpired 'web' artifact")
+
+              wf_path = info.get("path", "")
+              if wf_path == ".github/workflows/release-checks.yml":
+                  web_sha = info.get("head_sha", "")
+              elif wf_path == ".github/workflows/suites.yml":
+                  with tempfile.TemporaryDirectory() as td:
+                      run(["gh", "run", "download", web_run, "-R", repo, "-n", "web", "-D", td])
+                      p = pathlib.Path(td, "commit.txt")
+                      if not p.is_file():
+                          fail(f"web_run {web_run} artifact is missing commit.txt")
+                      web_sha = p.read_text().strip()
+              else:
+                  fail(f"web_run {web_run} is from {wf_path!r}; only release-checks.yml or suites.yml artifacts are accepted")
+
+              if not re.fullmatch(r"[0-9a-f]{40}", web_sha):
+                  fail(f"web_run {web_run} did not report a valid commit SHA: {web_sha!r}")
+
+              run(["git", "fetch", "--no-tags", "--depth=1", "origin", web_sha])
+              build_paths = [
+                  "crates", "content", "web",
+                  "Cargo.lock", "Cargo.toml", ".cargo",
+                  ":(glob)Trunk*.toml",
+                  "flake.nix", "flake.lock", "rust-toolchain.toml",
+              ]
+              changed = [
+                  line for line in run(["git", "diff", "--name-only", web_sha, target_sha, "--", *build_paths]).splitlines()
+                  if line
+              ]
+              if changed:
+                  sample = ", ".join(changed[:12]) + (f" (+{len(changed) - 12} more)" if len(changed) > 12 else "")
+                  fail(
+                      f"web_run {web_run} ({web_sha[:8]}) does not match build inputs of {branch} ({target_sha[:8]}): "
+                      f"changed: {sample}"
+                  )
+              summary += f"; reusing `web` artifact from run `{web_run}` (`{web_sha[:8]}`, build inputs identical)."
+              need_build = "false"
+          else:
+              summary += "; building `web` and `relay`."
+              need_build = "true"
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(summary + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"parts={json.dumps(selected)}\n")
+              f.write(f"target_sha={target_sha}\n")
+              f.write(f"web_run={web_run}\n")
+              f.write(f"need_build={need_build}\n")
+          PY
+
+  web:
+    name: Web build and size
+    needs: plan
+    if: needs.plan.outputs.need_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.target_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.ci-actions/.github/actions/shell
+        with:
+          shell: default
+      - uses: ./.ci-actions/.github/actions/build-web
+        with:
+          save-cache: 'false'
+
+  suites:
+    name: Suite ${{ matrix.part }}
+    needs: [plan, web]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.target_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.ci-actions/.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: ./.ci-actions/.github/actions/run-suite
+        with:
+          part: ${{ matrix.part }}
+          web-run: ${{ needs.plan.outputs.web_run }}
