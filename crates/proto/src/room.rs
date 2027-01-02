@@ -2494,14 +2494,14 @@ impl RoomCore {
                     .conn_index(from)
                     .and_then(|i| self.conns[i].token.clone());
                 let n = self.seats.len();
-                let base = self
-                    .owned(from)
-                    .next()
+                // The host's bots can stand above their own seat.
+                let first = self.welcome_seat(from);
+                let base = first
                     .map(|s| self.seats[usize::from(s.0)].s.name.clone())
                     .unwrap_or_default();
                 let mut name: String = base.chars().take(13).collect();
                 name.push_str(&format!(" {}", n + 1));
-                let ack = self.owned(from).next().map_or(LevelAck::Pending, |o| {
+                let ack = first.map_or(LevelAck::Pending, |o| {
                     self.seats[usize::from(o.0)].s.level_ack
                 });
                 let mut s = new_seat(name, self.free_team(), SeatKind::Human, Some(from));

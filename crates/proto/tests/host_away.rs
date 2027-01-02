@@ -934,6 +934,22 @@ fn a_figure_is_never_lost_between_a_player_and_their_bot() {
     assert_eq!(worn, [None, Some(BlobHash(5)), None]);
 }
 
+/// A bot can stand above its host, once the host has come back to a lower row.
+#[test]
+fn a_second_player_is_called_after_the_first_and_not_after_a_bot() {
+    let mut l = Lobby::with(&["Mara", "Ben"]);
+    l.op(0, LobbyOp::AddBot(BotKind::Easy));
+    l.close(1);
+    l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+    assert_eq!(l.names(), ["Ben", "Easy Bot"]);
+    l.join("Cy");
+    l.wait(130 * SECOND, &[]);
+    assert_eq!(l.names(), ["Easy Bot", "Cy"]);
+    assert_eq!(l.hosts(), ["Cy"]);
+    l.op(2, LobbyOp::AddLocalSeat);
+    assert_eq!(l.names(), ["Easy Bot", "Cy", "Cy 3"]);
+}
+
 /// One page with six seats is one absent player, not six.
 #[test]
 fn an_absent_page_counts_once() {
