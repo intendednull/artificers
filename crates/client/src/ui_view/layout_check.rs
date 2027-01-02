@@ -6,6 +6,7 @@ mod new_book;
 mod newcomer;
 mod pass;
 mod signs;
+mod swift;
 
 use super::*;
 use crate::play::Mode;
