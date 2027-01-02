@@ -546,7 +546,7 @@ mod tests {
     fn a_recorded_match_reads_the_same_from_pages() {
         let file: &[u8] =
             include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay");
-        let file = crate::decode_replay_file(file, &mut |_, _| Ok(())).unwrap();
+        let file = crate::replay_file::decode_replay_file(file, &mut |_, _| Ok(())).unwrap();
         let mut entries = vec![LogEntry::Start(file.replay.start)];
         // Many times over, for many pages.
         for _ in 0..20 {

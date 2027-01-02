@@ -82,7 +82,7 @@ fn main() {
                     if seats > 2 {
                         spec.config.mode = MatchMode::FreeForAll;
                     }
-                    match run(&spec) {
+                    match run(&spec, |_, _, _| true) {
                         Ok(r) => done.push(r),
                         // Not every map has room for six.
                         Err(e) => println!("  {map} {seed}: {e}"),

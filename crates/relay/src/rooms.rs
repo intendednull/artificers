@@ -962,6 +962,158 @@ mod tests {
         });
     }
 
+    /// A match that is on keeps its own part of the space for logs when others have the rest. Only one that
+    /// outgrows that part ends, and everybody in it hears so. Until there is space again, no room opens.
+    #[test]
+    fn a_match_goes_on_in_its_own_space_when_the_rest_is_taken() {
+        use proto::room::{MAX_TURN_LOG_BYTES, TURN_LOG_RESERVE};
+        use proto::{ClientMsg, ConnId, LobbyOp, ServerMsg};
+        let code = "ABC123";
+        for full in [true, false] {
+            let rooms = Rooms::start(
+                Entropy::open().unwrap(),
+                Clock::new(),
+                Siblings::None,
+                "m-test".into(),
+            )
+            .unwrap();
+            let hello = |token, resume_seq| ClientMsg::Hello {
+                proto: proto::PROTO_VERSION,
+                sim_id: 1,
+                room: RoomCode(code.into()),
+                token,
+                name: "Ada".into(),
+                role: proto::Role::Player,
+                resume_seq,
+            };
+            let mut room = RoomCore::new(rooms.room_config(code.into()));
+            let mut now = 0;
+            let mut say = |room: &mut RoomCore, conn: u16, msg| {
+                now += 20;
+                room.handle(now, ConnId(conn), msg, [conn as u8; 16]);
+                now
+            };
+            let level = proto::BlobHash(7);
+            for conn in [1, 2] {
+                say(&mut room, conn, hello(None, None));
+            }
+            say(&mut room, 1, ClientMsg::Lobby(LobbyOp::SetLevel(level)));
+            for conn in [1, 2] {
+                say(&mut room, conn, ClientMsg::Lobby(LobbyOp::BlobOk(level)));
+                say(&mut room, conn, ClientMsg::Lobby(LobbyOp::SetReady(true)));
+            }
+            say(&mut room, 1, ClientMsg::Lobby(LobbyOp::Start));
+            let aim = |aim| proto::TickInput {
+                aim,
+                ..Default::default()
+            };
+            let input = |turn, seat| ClientMsg::Input {
+                seat,
+                turn,
+                frames: proto::Frames::encode(&[50_001, 50_002, 50_003, 50_004].map(aim)),
+            };
+            // All of its own pages but for some twenty entries.
+            let (mut sent, mut more) = (0, None);
+            while more != Some(0) {
+                let RoomPhase::Playing { turn, active } = room.phase() else {
+                    panic!()
+                };
+                say(&mut room, u16::from(active.0) + 1, input(turn, active));
+                sent += 1;
+                if sent % 200 == 0 {
+                    for conn in [1, 2] {
+                        let hash = proto::TurnHash {
+                            turn,
+                            tick: turn,
+                            hash: 7,
+                            next_seat: Some(proto::SeatId(1 - active.0)),
+                        };
+                        say(&mut room, conn, ClientMsg::TurnHash(hash));
+                    }
+                }
+                more = match more {
+                    Some(n) => Some(n - 1),
+                    None if room.turn_bytes() < TURN_LOG_RESERVE => None,
+                    None => {
+                        // An entry of a page has two bytes beside its own, and a page some for itself.
+                        let entry = proto::encode(room.log().last().unwrap()).len() + 2;
+                        Some((proto::history::PAGE_BYTES - 1024) / entry - 20)
+                    }
+                };
+            }
+            assert_eq!(room.turn_bytes(), TURN_LOG_RESERVE);
+            let last = room.log().len() as u32 - 1;
+            let RoomPhase::Playing { turn, active } = room.phase() else {
+                panic!()
+            };
+            let room = RoomCore::import(rooms.room_config(code.into()), &room.export(0), 0);
+            let (wake, written) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+            let (joins_tx, joins) = mpsc::channel(1);
+            let (_register, registration) = mpsc::channel(1);
+            let mut turn_logs = rooms.accounts.turn_logs(None);
+            assert_eq!(turn_logs.reserve(TURN_LOG_RESERVE), TURN_LOG_RESERVE);
+            let spawn = Spawn {
+                code: code.into(),
+                adopted: Some(room.unwrap()),
+                origin: None,
+                files: rooms.accounts.files(None),
+                snapshots: rooms.accounts.snapshots(None),
+                turn_logs,
+                joins,
+                registration,
+                wake: Arc::clone(&wake),
+                written: Arc::clone(&written),
+                playing: Arc::default(),
+                handoff_pending: Arc::default(),
+            };
+            let mut others = Vec::new();
+            while full && !others.last().is_some_and(|(_, got)| *got == 0) {
+                let mut other = rooms.accounts.turn_logs(None);
+                let got = other.reserve(MAX_TURN_LOG_BYTES);
+                others.push((other, got));
+            }
+            assert_eq!(rooms.at_capacity(300), full);
+            assert_eq!(rooms.create("DEF456"), !full);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            tokio::task::LocalSet::new().block_on(&rt, async {
+                tokio::task::spawn_local(room_task(Arc::clone(&rooms), spawn));
+                let (t, socket) = crate::chan::channel_for(wake, written, Default::default());
+                assert!(joins_tx.send(t).await.is_ok());
+                let say = async |msg: &ClientMsg| {
+                    let msg = net::TransportEvent::Message(proto::encode(msg));
+                    assert!(socket.deliver(msg).await);
+                };
+                let token = proto::SeatToken([active.0 + 1; 16]);
+                say(&hello(Some(token), Some(last))).await;
+                let (mut logged, mut over) = (0, false);
+                for _ in 0..80 {
+                    say(&input(turn, active)).await;
+                    for _ in 0..20 {
+                        tokio::task::yield_now().await;
+                    }
+                    for f in socket.write_all() {
+                        match proto::decode_server(&f) {
+                            Ok(ServerMsg::Log { seq, .. }) if seq > last => logged += 1,
+                            Ok(ServerMsg::Desync { .. }) => over = true,
+                            _ => {}
+                        }
+                    }
+                }
+                assert_eq!(over, full, "{logged} logged");
+                assert!(if full {
+                    logged > 10 && logged < 60
+                } else {
+                    logged > 60
+                });
+            });
+            others.clear();
+            assert!(!rooms.at_capacity(300));
+        }
+    }
+
     /// A room or party asked for in the very moment the relay closes: either it exists and the
     /// relay stays, or the relay closes and it was refused.
     #[test]
