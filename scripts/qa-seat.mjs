@@ -1376,6 +1376,19 @@ class QaSeat {
 
       case 'rapid': {
         // The same place again and again at a fixed pace, as an impatient hand does. Nothing waits for the page.
+        if (cmd.watch) {   // Goes to where the button stands now, as soon as somebody else is in the row (`watch`).
+          const see = () => this.evaluate(`(() => { const n = window.__artificers_ui.snapshot().nodes, b = n[${JSON.stringify(cmd.id)}]; return {b: b?.bounds ?? null, on: b?.enabled ?? null, w: n[${JSON.stringify(cmd.watch)}]?.label ?? null}; })()`, this.sid);
+          const line = [], t = Date.now(); let g = await see();
+          for (let k = 0; k < Number(cmd.times) && g.b; k++) {
+            const q = centerOf(g.b), pt = {id: this.nextTouchId++, x: q.x, y: q.y}, was = g.w, t1 = Date.now();
+            if (!this.touch) await this.mouseEvent('mouseMoved', q);
+            await (this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', q, {button: 'left'})); await sleep(Number(cmd.held ?? 90));
+            await (this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', q, {button: 'left'}));
+            line.push({at: t1 - t, on: g.on, who: was}); do { await sleep(10); g = await see(); } while (g.w === was && Date.now() - t1 < 2500);
+            line.at(-1).gone_after = g.w === was ? null : Date.now() - t1;
+          }
+          await sleep(1200); await writeFile(join(this.dir, 'eval.json'), JSON.stringify(line)); return;
+        }
         const n = await this.requireNode(cmd.id, {requireEnabled: false}), p = centerOf(n.bounds), t0 = Date.now(), at = [];
         if (!this.touch) await this.mouseEvent('mouseMoved', p);
         for (let k = 0; k < Number(cmd.times); k++) {
