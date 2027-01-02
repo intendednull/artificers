@@ -1712,11 +1712,18 @@ impl UiModel {
                     .val(book_label)
                     .target(row_target.as_str()),
             );
-            let status = if s.ready { "Ready" } else { "Preparing" };
+            let away = s.kind == SeatKind::Human && s.owner.is_none();
+            let status = match s.ready {
+                _ if away => "Away",
+                true => "Ready",
+                false => "Preparing",
+            };
             v.fam(
                 ids::BADGE_LOBBY_READY,
                 i,
-                UiNode::new(Role::Badge, status).sel(s.ready).val(status),
+                UiNode::new(Role::Badge, status)
+                    .sel(s.ready && !away)
+                    .val(status),
             );
             if admin && !mine {
                 v.fam(
@@ -3654,6 +3661,9 @@ mod tests {
         assert_eq!(v.nodes[&badge].label, "Mara is away");
         let tip = v.nodes[&badge].tooltip.as_ref().unwrap();
         assert!(tip.summary.contains("Only the host can start"));
+        let row = |i| &v.nodes[&ids::BADGE_LOBBY_READY.at(i).unwrap()];
+        assert_eq!((row(0).label.as_str(), row(0).selected), ("Away", false));
+        assert_eq!((row(1).label.as_str(), row(1).selected), ("Ready", true));
         assert!(!v.nodes.contains_key(&start));
         // Guests are away, and the host looks. Everybody is ready.
         let v = see(1, &[]);

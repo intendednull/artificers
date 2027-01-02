@@ -1646,6 +1646,110 @@ fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
 
 /// Play Style and the map share a row of the lobby's narrow column. With the longest map names beside them the map's box
 /// stood 6 px past the column at 640x360 with cutouts.
+/// Who is away, and whom Start Match waits for, with the longest names there are.
+#[test]
+fn the_lobby_shows_in_full_who_is_away() {
+    let mut wrong = Vec::new();
+    for (size, side, layout) in [
+        (Vec2::new(568., 320.), 0., LayoutMode::CompactTouch),
+        (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(800., 360.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+    ] {
+        for (seat, away) in [(1, &[0][..]), (0, &[1]), (0, &[1, 2]), (0, &[1, 2, 3])] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                bottom: if side > 0. { 16. } else { 0. },
+                ..default()
+            };
+            c.safe_area = safe;
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            lobby.started = false;
+            let one = lobby.seats[0].clone();
+            lobby.seats = (0..4)
+                .map(|i| proto::LobbySeat {
+                    name: "W".repeat(16),
+                    kind: proto::SeatKind::Human,
+                    team: sim::TeamId(i as u8),
+                    ready: true,
+                    owner: (!away.contains(&i)).then_some(proto::ConnId(i as u16 + 1)),
+                    level_ack: proto::LevelAck::Ok,
+                    ..one.clone()
+                })
+                .collect();
+            m.update(UiAction::RoomJoined {
+                lobby,
+                seat: Some(sim::SeatId(seat)),
+            });
+            m.update(UiAction::Transport(TransportState::Relay { rtt_ms: 268 }));
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            let snap = core::with(|c| c.shell.snapshot());
+            let badge = ids::BADGE_LOBBY_PEER_DROPPED.id();
+            let error = ids::ERR_LOBBY_CANNOT_START.id();
+            let mut said = vec![(badge.clone(), snap.nodes[&badge].label.clone())];
+            if seat == 0 {
+                let why = snap.nodes[&error].error_text.clone().expect("a reason");
+                said.push((error, why));
+            }
+            let bounds = core::with(|c| c.bounds.clone());
+            let mut texts = (app.world_mut()).query::<(
+                &Text,
+                &ComputedNode,
+                &UiGlobalTransform,
+                &TextLayoutInfo,
+                Option<&CalculatedClip>,
+            )>();
+            for (id, words) in said {
+                let mut say = |what: String| {
+                    wrong.push(format!(
+                        "{size} seat {seat} away {away:?} {words:?}: {what}"
+                    ));
+                };
+                let found = texts.iter(app.world()).find(|(t, ..)| t.0.contains(&words));
+                let Some((_, node, at, info, clip)) = found else {
+                    say("not to be read".into());
+                    continue;
+                };
+                let field = Rect::from_center_size(at.translation, node.size());
+                if info.size.y > field.height() + 1. || info.size.x > field.width() + 8. {
+                    say(format!("{:?} in a field of {:?}", info.size, field.size()));
+                }
+                let screen = Rect::new(side, 0., size.x - side, size.y);
+                for p in [field.min + 1., field.max - 1.] {
+                    if !screen.contains(p) || clip.is_some_and(|c| !c.contains_point(p)) {
+                        say(format!("{field:?} is cut off"));
+                    }
+                }
+                let line = ui::Rect {
+                    x: field.min.x as i32,
+                    y: field.min.y as i32,
+                    w: field.width() as i32,
+                    h: field.height() as i32,
+                };
+                for (other, b) in &bounds {
+                    let button = ["btn.", "select."]
+                        .iter()
+                        .any(|p| other.as_str().starts_with(p));
+                    if *other != id && button && b.w > 0 && overlap(line, *b) {
+                        say(format!("over {}", other.as_str()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn the_lobbys_map_box_ends_with_its_column() {
     let maps = (core::Core::with_mode(Mode::Real).shell.model).options(&ids::SELECT_LOBBY_MAP.id());
