@@ -6720,7 +6720,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         }),
                         flex_wrap: if settings_footer
                             || name == "alert"
-                            || (scrolls && !wrap_row_body)
+                            || (name == "body" && !wrap_row_body)
                         {
                             FlexWrap::NoWrap
                         } else {
