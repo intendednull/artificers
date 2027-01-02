@@ -1345,6 +1345,26 @@ class QaSeat {
         return;
       }
 
+      case 'press_as_it_changes': {
+        // A finger on a button while it turns into another one. `held`: down before, up `after` ms later. Otherwise taps at
+        // the times in `taps` after the change. `watch`: the node whose label tells of the change, if not the button itself.
+        const see = () => this.evaluate(`(() => { const s = window.__artificers_ui.snapshot(), n = s.nodes[${JSON.stringify(cmd.id)}], w = s.nodes[${JSON.stringify(cmd.watch ?? cmd.id)}];
+          return {label: n?.label ?? null, on: n?.enabled ?? null, b: n?.bounds ?? null, w: w?.label ?? null, screen: s.active_screen, modals: (s.open_modals ?? []).join()}; })()`, this.sid);
+        const line = [], t0 = Date.now(); let last = '', g = await see(); const was = g.w, p = centerOf(g.b), pt = { id: this.nextTouchId++, x: p.x, y: p.y };
+        const note = (what) => { const k = JSON.stringify(g); if (what || k !== last) line.push({ms: Date.now() - t0, ...(what ? {what} : {}), ...g}); last = k; };
+        const down = () => this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', p, {button: 'left'});
+        const up = () => this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', p, {button: 'left'});
+        if (!this.touch) await this.mouseEvent('mouseMoved', p);
+        note('begins'); if (cmd.held) { await down(); note('down'); }
+        while (g.w === was && Date.now() - t0 < Number(cmd.limit ?? 40000)) { await sleep(8); g = await see(); }
+        const t1 = Date.now(); note(g.w === was ? 'never changed' : 'changed');
+        if (cmd.held) { await sleep(Number(cmd.after ?? 120)); await up(); g = await see(); note('up'); }
+        for (const at of cmd.taps ?? []) { while (Date.now() - t1 < at) { g = await see(); note(); await sleep(8); } pt.id = this.nextTouchId++; await down(); await sleep(45); await up(); g = await see(); note('tap at ' + (Date.now() - t1)); }
+        for (const t2 = Date.now(); Date.now() - t2 < Number(cmd.look ?? 2500);) { g = await see(); note(); await sleep(15); }
+        await writeFile(join(this.dir, 'eval.json'), JSON.stringify({changed_ms: t1 - t0, line}));
+        return;
+      }
+
       case 'pictures': {
         // Only looks: pictures of the page and words from it, whatever state it is in. `js` runs after the first picture.
         const dir = join(this.dir, 'film', String(cmd.name)); await mkdir(dir, {recursive: true}); const log = [], t0 = Date.now();
