@@ -843,6 +843,9 @@ pub struct PostMatchFacts {
     /// Whether a recorded deterministic replay is available to watch or export.
     #[serde(default)]
     pub has_replay: bool,
+    /// A knockout was by a Swift spell, which has no line in the log.
+    #[serde(default)]
+    pub knockout_without_line: bool,
 }
 
 /// The part of a cast-log reading that came from indirect effects.

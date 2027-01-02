@@ -391,6 +391,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
                 highlight: None,
                 cast_log: vec![cast.clone()],
                 has_replay: false,
+                knockout_without_line: false,
                 gave_up: false,
                 why: None,
             })));
@@ -520,6 +521,7 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
                 highlight: None,
                 cast_log: vec![cast],
                 has_replay: false,
+                knockout_without_line: false,
                 gave_up: false,
                 why: None,
             })));
@@ -579,6 +581,7 @@ fn six_scores_and_a_long_log_keep_the_buttons_inside_the_summary() {
             why: Some("2:10 · P4 Tactical Bot knocked out P3 Tactical Bot, the last rival, with Thunder Shock".into()),
             cast_log: vec![long_cast(); 138],
             has_replay: true,
+            knockout_without_line: false,
             gave_up: false,
         })));
         core::with(|core| *core = c);
@@ -1478,6 +1481,7 @@ fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
             highlight: None,
             cast_log: vec![],
             has_replay: false,
+            knockout_without_line: false,
             gave_up: false,
             why: None,
         })));
@@ -7638,6 +7642,7 @@ fn summary_buttons_resist_mid_press_change_pause_and_keep_desktop_footer_still()
         why: None,
         cast_log: vec![],
         has_replay: false,
+        knockout_without_line: false,
         gave_up: true,
     };
 
@@ -7648,6 +7653,7 @@ fn summary_buttons_resist_mid_press_change_pause_and_keep_desktop_footer_still()
         why: Some("0:40 · Hecate knocked out Morgana with Thunder Shock".into()),
         cast_log: vec![long_cast(); 12],
         has_replay: true,
+        knockout_without_line: false,
         gave_up: false,
     };
 

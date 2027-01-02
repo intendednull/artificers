@@ -648,8 +648,8 @@ loose, so a rope that one player lit and that burns through after the next one�
 limit.
 
 In turns the summary alone decides whose knockout it is, and tells the cast log (`Scorecard::knockouts`,
-`CastLogRecorder::knocked_out`). It stands on the line of the piece that did it, else of the cast with which that player last hit
-the victim, else of their latest cast. A Swift spell in a turn without a cast has no line. Only if a knockout is missing for
+`CastLogRecorder::knocked_out`). It stands on the line of the piece that did it, else of that player's cast in the running
+turn, else of the one with which they last hit the victim, else of their latest cast. A Swift spell in a turn without a cast has no line. Only if a knockout is missing for
 that reason, the explanation of the log says so.
 
 The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts

@@ -973,6 +973,7 @@ impl UiModel {
                     highlight: Some("The trial ended while you were reconnecting.".into()),
                     cast_log: Vec::new(),
                     has_replay: false,
+                    knockout_without_line: false,
                 };
                 self.replay_on_match_over(&facts);
                 out.extend(self.match_over(facts));
@@ -2543,6 +2544,7 @@ impl UiModel {
                             why: Some(text.to_owned()).filter(|t| !t.is_empty()),
                             cast_log: Vec::new(),
                             has_replay: true,
+                            knockout_without_line: false,
                         });
                         self.open(modal);
                     }

@@ -2441,6 +2441,7 @@ pub(super) mod tests {
             highlight: None,
             cast_log: vec![],
             has_replay: false,
+            knockout_without_line: false,
         })));
         assert_eq!(
             m.view().nodes[&ids::BTN_POST_REMATCH.id()].label,
@@ -2496,6 +2497,7 @@ pub(super) mod tests {
                     highlight: None,
                     cast_log: vec![],
                     has_replay: false,
+                    knockout_without_line: false,
                 }))
             };
             let list = ids::LIST_POST_STATS.id();
@@ -2707,6 +2709,7 @@ pub(super) mod tests {
                 rows: vec![],
                 gave_up: false,
                 has_replay: true,
+                knockout_without_line: false,
                 highlight: None,
                 why: None,
                 cast_log: vec![],
@@ -3629,6 +3632,7 @@ pub(super) mod tests {
             highlight: None,
             cast_log: Vec::new(),
             has_replay: false,
+            knockout_without_line: false,
         })));
         let snap = m.view();
         let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
@@ -3651,6 +3655,7 @@ pub(super) mod tests {
             gave_up: false,
             why: None,
             has_replay: false,
+            knockout_without_line: false,
             outcome,
             rows: Vec::new(),
             highlight: highlight.map(str::to_owned),
@@ -4034,6 +4039,7 @@ pub(super) mod tests {
                 gave_up: false,
                 why: None,
                 has_replay: false,
+                knockout_without_line: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
                     name: "Morgana".into(),
@@ -4196,6 +4202,7 @@ pub(super) mod tests {
             gave_up: false,
             why: None,
             has_replay: false,
+            knockout_without_line: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),
             highlight: Some("Heaviest Hand: Morgana · 120 damage".into()),
@@ -4512,6 +4519,7 @@ pub(super) mod tests {
             why: Some("0:10 · Hecate won the match".into()),
             cast_log: vec![],
             has_replay: true,
+            knockout_without_line: false,
             gave_up: false,
         };
 
@@ -4531,6 +4539,7 @@ pub(super) mod tests {
                 highlight: None,
                 cast_log: vec![],
                 has_replay: false,
+                knockout_without_line: false,
             })));
             let before = m.view();
             assert_eq!(before.nodes[&rematch].label, "Keep watching");

@@ -3404,6 +3404,7 @@ impl Net {
             highlight,
             cast_log,
             has_replay,
+            knockout_without_line: ls.sim().casts.misses_a_knockout(u32::MAX),
         })
     }
 
@@ -4532,6 +4533,7 @@ fn still_catching_up() -> PostMatchFacts {
         highlight: Some("Catching up...".into()),
         cast_log: Vec::new(),
         has_replay: false,
+        knockout_without_line: false,
     }
 }
 

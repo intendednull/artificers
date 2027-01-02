@@ -2197,6 +2197,7 @@ mod tests {
             highlight: None,
             cast_log: vec![],
             has_replay: false,
+            knockout_without_line: false,
             gave_up: false,
             why: None,
         })));
@@ -2756,6 +2757,7 @@ mod tests {
                 gave_up: false,
                 why: None,
                 has_replay: false,
+                knockout_without_line: false,
                 outcome: decided.then_some(sim::Outcome::Draw),
                 rows: Vec::new(),
                 highlight: None,

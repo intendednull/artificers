@@ -535,6 +535,9 @@ pub struct CastLogRecorder {
     /// Swift spell without a line.
     acts: BTreeMap<u8, Option<u32>>,
     hits: BTreeMap<(u8, u8), Option<u32>>,
+    /// Turns: whom this tick knocked out, and the cast of the running turn. A knockout is told just before the turn
+    /// or the match ends in the same tick.
+    fallen: Vec<(ArtificerId, SeatId, u32)>,
     /// Turns: when a knockout had no line to stand on.
     pub(crate) without_line: Vec<u32>,
     /// Turns: health after the last tick, by [`ArtificerId`]. A piece counts for what it took.
@@ -562,6 +565,7 @@ impl CastLogRecorder {
             last_cast: crate::play::credit::LastCast::default(),
             acts: BTreeMap::new(),
             hits: BTreeMap::new(),
+            fallen: Vec::new(),
             without_line: Vec::new(),
             hp: Vec::new(),
             entries: Arc::new(Vec::new()),
@@ -628,6 +632,7 @@ impl CastLogRecorder {
     pub fn observe(&mut self, tables: &Tables, sim: &Sim, events: &[SimEvent]) {
         let tick = sim.tick_count();
         let live = crate::play::live::is_live_trial(sim);
+        self.fallen.clear();
         if live {
             self.credit
                 .note(events, tick, |by, victim| is_opponent_ko(sim, by, victim));
@@ -771,6 +776,10 @@ impl CastLogRecorder {
                         story.fell(sim, ev, claim.map(|c| c.0), cast, events);
                     }
                 }
+                SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
+                    let cast = self.pending.as_ref().map(|p| (artificer, p.seat, p.tick));
+                    self.fallen.extend(cast);
+                }
                 SimEvent::MatchEnded { outcome } => {
                     self.flush(tables);
                     if let Some(story) = &mut self.story {
@@ -816,13 +825,16 @@ impl CastLogRecorder {
     }
 
     /// Turns: the match summary has decided whose knockouts these are. Each goes to the piece's line if one did it,
-    /// else to the cast with which that player last hit the victim, else to their latest.
+    /// else to that player's cast in the running turn, else to the one with which they last hit the victim, else to
+    /// their latest.
     pub(crate) fn knocked_out(&mut self, knockouts: &[(ArtificerId, SeatId)], tick: u32) {
         for &(victim, by) in knockouts {
             let piece = self.last_cast.take(victim).flatten();
-            let line = match piece.filter(|p| p.0 == by) {
-                Some((_, line)) => line,
-                None => (self.hits.get(&(victim.0, by.0)).or(self.acts.get(&by.0)))
+            let now = self.fallen.iter().find(|f| (f.0, f.1) == (victim, by));
+            let line = match (piece.filter(|p| p.0 == by), now) {
+                (Some((_, line)), _) => line,
+                (_, Some(&(.., line))) => Some(line),
+                _ => (self.hits.get(&(victim.0, by.0)).or(self.acts.get(&by.0)))
                     .copied()
                     .flatten(),
             };
@@ -834,7 +846,7 @@ impl CastLogRecorder {
     }
 
     /// Whether a knockout up to `tick` stands in the scores and on no line.
-    fn misses_a_knockout(&self, tick: u32) -> bool {
+    pub(crate) fn misses_a_knockout(&self, tick: u32) -> bool {
         self.without_line.first().is_some_and(|&at| at <= tick)
     }
 
@@ -3120,6 +3132,87 @@ mod tests {
         );
         assert_eq!(lines(&log, 6), end);
         assert!(log.misses_a_knockout(6) && !log.misses_a_knockout(5));
+    }
+
+    /// A spell digs the floor away, and nothing says that it did: the fall has no owner. An older hit, with a line or
+    /// by a Swift spell without one, must not take the knockout from the cast of the running turn.
+    #[test]
+    fn a_fall_in_the_casters_own_turn_goes_to_the_cast_of_that_turn() {
+        let t = crate::play::real_catalog().tables.clone();
+        let init = sim::MatchInit::duel(42, &t);
+        let (at, me, victim) = (sim::Px { x: 1, y: 2 }, ArtificerId(0), ArtificerId(1));
+        let intro = |turn| SimEvent::PhaseChanged {
+            phase: TurnPhase::TurnIntro,
+            turn,
+            round: 1,
+        };
+        let cast = || SimEvent::Cast {
+            artificer: me,
+            slot: 0,
+            aim: 0,
+            power: 80,
+        };
+        let swift = || SimEvent::SwiftCast {
+            artificer: me,
+            utility: 0,
+        };
+        let harm = |by, cause| SimEvent::Damage {
+            artificer: victim,
+            amount: 5,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause,
+            by,
+            ticked: false,
+        };
+        let hit = || harm(Some(SeatId(0)), sim::DamageCause::Hit);
+        let out = || SimEvent::RingOut {
+            artificer: victim,
+            at,
+        };
+        let landed = || {
+            let down = SimEvent::Knockout {
+                artificer: victim,
+                at,
+            };
+            vec![harm(None, sim::DamageCause::Fall), down]
+        };
+        let won = || SimEvent::MatchEnded {
+            outcome: Outcome::Win(TeamId(0)),
+        };
+        // The knockout itself, and what ends in the same tick after it.
+        let ends = [
+            vec![out()],
+            vec![out(), won()],
+            landed(),
+            [landed(), vec![intro(3)]].concat(),
+            [landed(), vec![won()]].concat(),
+        ];
+        for (what, first, lines) in [
+            ("a Swift hit", vec![swift(), hit()], vec![(3, 1)]),
+            ("a hit", vec![cast(), hit()], vec![(1, 0), (3, 1)]),
+        ] {
+            for end in &ends {
+                let mut sim = Sim::new(t.clone(), &init).unwrap();
+                let mut log = CastLogRecorder::new(vec![], vec![], vec![]);
+                let turns = [
+                    ([vec![intro(0)], first.clone()].concat(), false),
+                    (vec![intro(1)], false),
+                    (vec![intro(2), cast()], false),
+                    (end.clone(), true),
+                ];
+                for (events, told) in turns {
+                    sim.tick(TickInput::default(), &mut Vec::new());
+                    log.observe(&t, &sim, &events);
+                    let kos: Vec<_> = told.then_some((victim, SeatId(0))).into_iter().collect();
+                    log.knocked_out(&kos, sim.tick_count());
+                }
+                let rows = log.snapshot(&t);
+                let got: Vec<_> = rows.iter().map(|e| (e.tick, e.knockouts)).collect();
+                assert_eq!(got, lines, "{what} in turn 1, then {end:?}");
+                assert!(!log.misses_a_knockout(u32::MAX), "{what}, then {end:?}");
+            }
+        }
     }
 
     #[test]

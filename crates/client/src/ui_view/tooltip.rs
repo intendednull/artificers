@@ -1332,6 +1332,7 @@ mod tests {
                 highlight: None,
                 cast_log: vec![],
                 has_replay: false,
+                knockout_without_line: false,
                 gave_up: false,
                 why: None,
             };
