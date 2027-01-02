@@ -3806,6 +3806,9 @@ fn spawn_forge_right_compact(
                     e.insert(Hit::Blocker);
                 }
             }
+            if ctx.suggested.as_deref() == Some(id.as_str()) {
+                e.with_children(|card| craft::corners(card, t.amber));
+            }
             e.with_children(|b| {
                 b.spawn(Node {
                     flex_direction: FlexDirection::Row,
