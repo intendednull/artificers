@@ -26,6 +26,9 @@
 //   --verbose                 Log executed commands and page console output
 //   --smoke                   Run scripts/qa-seat-smoke.mjs
 //
+// With UI_WALK_MESA=1, LIBGL_ALWAYS_SOFTWARE=1 and an Xvfb display it draws with Mesa instead of SwiftShader.
+// RELAY_STATIC_DIR names another web build than dist/.
+//
 // Seat directory files:
 //   commands.jsonl   Agent appends one JSON command per line (terminated by \n)
 //   acks.jsonl       Seat appends {seq, ok, error?, took_ms} after eyes are refreshed
@@ -48,7 +51,12 @@ import { rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { tapTouch } from './walk-input.mjs';
 import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
+
+// The state of the match, and who stands where with how much health. `observe` fails outside a match.
+const GAME = `(() => { const g = window.__artificers_game; if (!g) return null; const s = g.state(); let o = null;
+  try { o = g.observe('brief'); } catch {} return s && {...s, observed: typeof o === 'string' ? JSON.parse(o) : o}; })()`;
 
 // Keep the bridge global name in one constant (renamed to __artificers_ui in Pass B).
 const UI_BRIDGE_GLOBAL = '__artificers_ui';
@@ -89,9 +97,11 @@ Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"look"}
   {"op":"click","id":"station.hub.simulator"}
   {"op":"click","id":"btn.title.create_room"}
+  {"op":"double","id":"card.craft.rune.bounce"}
   {"op":"click_at","x":760,"y":280,"hold_ms":600}
   {"op":"hover","id":"card.craft.rune.0"}
   {"op":"drag","from":[480,170],"to":[400,200],"steps":8}
+  {"op":"drag","from":[480,170],"to":[400,200],"shot":true}  (also held.png: the screen before letting go)
   {"op":"select","id":"select.lobby.turn_timer","option":"Unlimited"}
   {"op":"key","key":"KeyD","hold_ms":400}
   {"op":"type","id":"input.create.player_name","text":"Morgana"}
@@ -99,6 +109,13 @@ Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"wait","ms":500}
   {"op":"wait","until":{"phase":"action","my_turn":true},"timeout_ms":30000}
   {"op":"reload"}
+  {"op":"open","path":"/#p=CODE"}    (with --cold NAME the seat has not opened the game yet)
+  {"op":"game"}                      (the match state of the page, into game.json)
+  {"op":"film","name":"cast-1","ms":4000,"every":250}  (pictures and match state, into film/cast-1)
+  {"op":"file","id":"btn.profile.import","path":"tests/profiles/three-slots.artificers"}
+  {"op":"scroll","at":"tab.codex.book.1","dy":300}
+  {"op":"close"}                     (the page is closed; "open" brings the person back)
+  {"op":"viewport","w":800,"h":360}  (a phone turned round)
   {"op":"quit"}`);
 }
 
@@ -114,7 +131,7 @@ function parseViewport(raw) {
 }
 
 function isPhoneViewport(w, h) {
-  return w <= 960 && h <= 480;
+  return (w <= 960 && h <= 480) || (w <= 480 && h <= 960);
 }
 
 function normalizeTurnTimer(raw) {
@@ -165,6 +182,8 @@ function parseArgs(argv) {
       opts.viewport = argv[++i];
     } else if (a === '--relay-origin') {
       opts.relayOrigin = argv[++i];
+    } else if (a === '--cold') {
+      opts.cold = [...(opts.cold ?? []), argv[++i]];
     } else if (a === '--turn-timer') {
       opts.turnTimer = argv[++i];
     } else if (a === '--events') {
@@ -325,6 +344,7 @@ class QaSeat {
     this.w = cfg.w;
     this.h = cfg.h;
     this.touch = cfg.touch;
+    this.cold = !!cfg.cold;
     this.send = send;
     this.evaluate = evaluate;
     this.pageUrl = pageUrl;
@@ -422,24 +442,20 @@ class QaSeat {
     await writeFile(this.commandsPath, '');
     await writeFile(this.acksPath, '');
 
-    const { browserContextId } = await this.send('Target.createBrowserContext', {}, '');
-    this.browserContextId = browserContextId;
-    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
-    this.targetId = targetId;
-    const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true }, '');
-    this.sid = sessionId;
+    // SHARE="theo=host ada=nina": Theo's page is another tab of the host's browser, with the same storage.
+    const of = Object.fromEntries((process.env.SHARE ?? '').split(' ').filter(Boolean).map((x) => x.split('=')))[this.name];
+    const contexts = globalThis.__contexts ??= {};
+    this.browserContextId = of ? contexts[of] : (await this.send('Target.createBrowserContext', {}, '')).browserContextId;
+    if (!this.browserContextId) throw new Error(`${this.name}: no browser of ${of} yet`);
+    contexts[this.name] = this.browserContextId; this.onload = [];
+    if (!of) await this.newTab();
 
-    await this.send('Runtime.enable', {}, this.sid);
-    await this.send('Page.enable', {}, this.sid);
-    await this.send(
-      'Emulation.setDeviceMetricsOverride',
-      { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch },
-      this.sid,
-    );
-    if (this.touch) {
-      await this.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, this.sid);
+    if (this.cold) {
+      // A visitor who has not opened the game yet. The first command is `open`.
+      this.ready = true;
+      await writeFile(this.metaPath, JSON.stringify({ name: this.name, ready: true, cold: true }, null, 2));
+      return;
     }
-
     await this.send('Page.navigate', { url: this.pageUrl }, this.sid);
     await this.waitBridgeReady();
     await acceptWelcome({send:this.send, evaluate:this.evaluate, sid:this.sid, mobile:this.touch});
@@ -455,6 +471,19 @@ class QaSeat {
     this.ready = true;
     await this.refreshEyes();
     this.log(`ready (${this.w}x${this.h}, touch=${this.touch}) at ${this.pageUrl}`);
+  }
+
+  /** A tab of this seat's browser, opened in front of the others. */
+  async newTab() {
+    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank', browserContextId: this.browserContextId }, '');
+    this.targetId = targetId;
+    const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true }, '');
+    this.sid = sessionId; globalThis.__seats?.set(sessionId, this);
+    await this.send('Runtime.enable', {}, this.sid);
+    await this.send('Page.enable', {}, this.sid);
+    await this.send('Emulation.setDeviceMetricsOverride', { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch }, this.sid);
+    if (this.touch) await this.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, this.sid);
+    for (const source of this.onload) await this.send('Page.addScriptToEvaluateOnNewDocument', { source }, this.sid);
   }
 
   async waitBridgeReady(timeoutMs = 180_000) {
@@ -693,11 +722,14 @@ class QaSeat {
   async pointerClick(p, { button = 'left', holdMs = 0 } = {}) {
     if (this.touch && button === 'left') {
       const pt = { id: this.nextTouchId++, x: p.x, y: p.y };
-      await this.touchDispatch('touchStart', [pt]);
-      if (holdMs > 0) await sleep(holdMs);
-      else await this.synced();
-      await this.touchDispatch('touchEnd', [pt]);
-      await this.synced();
+      if (holdMs > 0) {
+        await this.touchDispatch('touchStart', [pt]);
+        await sleep(holdMs);
+        await this.touchDispatch('touchEnd', [pt]);
+        await this.synced();
+      } else {
+        await tapTouch(pt, this.touchDispatch.bind(this), this.synced.bind(this));
+      }
       return;
     }
     await this.mouseEvent('mouseMoved', p);
@@ -709,17 +741,19 @@ class QaSeat {
     await this.synced();
   }
 
-  async pointerDrag(points, { stepMs = 16, holdEndMs = 0 } = {}) {
+  async pointerDrag(points, { stepMs = 16, holdStartMs = 0, holdEndMs = 0, atEnd = null } = {}) {
     if (points.length < 2) throw new Error('drag requires at least 2 points');
     if (this.touch) {
       const id = this.nextTouchId++;
+      // Waiting for a frame here would turn the start of a drag into a long press on a slow page.
       await this.touchDispatch('touchStart', [{ id, x: points[0].x, y: points[0].y }]);
-      await this.synced();
+      if (holdStartMs > 0) await sleep(holdStartMs);
       for (const pt of points.slice(1)) {
         await this.touchDispatch('touchMove', [{ id, x: pt.x, y: pt.y }]);
         await sleep(Math.max(8, stepMs));
       }
       if (holdEndMs > 0) await sleep(holdEndMs);
+    if (atEnd) await atEnd();
       const last = points.at(-1);
       await this.touchDispatch('touchEnd', [{ id, x: last.x, y: last.y }]);
       await this.synced();
@@ -734,6 +768,7 @@ class QaSeat {
       await sleep(Math.max(8, stepMs));
     }
     if (holdEndMs > 0) await sleep(holdEndMs);
+    if (atEnd) await atEnd();
     await this.mouseEvent('mouseReleased', points.at(-1), { button: 'left', buttons: 0 });
     await this.synced();
   }
@@ -859,6 +894,15 @@ class QaSeat {
     }
     if (!match) {
       throw new Error(`select ${id} has no option ${JSON.stringify(optionLabel)} (options: ${opts.map((o) => o.label).join(', ')})`);
+    }
+    if (id === 'select.lobby.map') {   // the pages of the map picker, turned as a player does
+      const index = opts.findIndex(o => o.label === match.label);
+      for (let k = 0; k < 12 && !match.rect; k++) {
+        const v = await this.view(), c = v.arena_picker?.controls?.[index < v.arena_picker.start ? 'Prev' : 'Next'];
+        if (!c) break;
+        await this.pointerClick(centerOf(c)); await sleep(120);
+        match = (await this.options(id))[index];
+      }
     }
     if (!match.enabled) throw new Error(`select ${id} option ${JSON.stringify(match.label)} is disabled`);
     if (!match.rect) throw new Error(`select ${id} option ${JSON.stringify(match.label)} has no on-screen rect`);
@@ -1132,6 +1176,21 @@ class QaSeat {
         return;
       }
 
+      case 'double': {
+        const p = centerOf((await this.requireNode(cmd.id)).bounds);
+        // Sent in one go: the game wants both within 450 ms.
+        if (this.touch) {
+          const taps = [0, 1].map(() => ({ id: this.nextTouchId++, x: p.x, y: p.y }));
+          await Promise.all(taps.flatMap((t) => [this.touchDispatch('touchStart', [t]), this.touchDispatch('touchEnd', [t])]));
+        } else {
+          await this.mouseEvent('mouseMoved', p);
+          await this.synced();
+          await Promise.all([1, 2].flatMap(() => ['mousePressed', 'mouseReleased'].map((type) => this.mouseEvent(type, p, { button: 'left' }))));
+        }
+        await this.synced();
+        return;
+      }
+
       case 'click_at': {
         if (typeof cmd.x !== 'number' || typeof cmd.y !== 'number') {
           throw new Error('click_at requires numeric "x" and "y"');
@@ -1168,7 +1227,15 @@ class QaSeat {
         }
         await this.pointerDrag(pts, {
           stepMs: Number(cmd.step_ms ?? 16),
+          holdStartMs: Number(cmd.hold_start_ms ?? 0),
           holdEndMs: Number(cmd.hold_end_ms ?? 0),
+          // What the screen looks like just before letting go, into held.png and held.json.
+          atEnd: cmd.shot ? async () => {
+            const {data} = await this.send('Page.captureScreenshot', {format: 'png'}, this.sid);
+            await writeFile(join(this.dir, 'held.png'), Buffer.from(data, 'base64'));
+            await writeFile(join(this.dir, 'held.json'),
+              JSON.stringify(await this.evaluate(GAME, this.sid)));
+          } : null,
         });
         return;
       }
@@ -1199,6 +1266,281 @@ class QaSeat {
 
       case 'wait':
         await this.doWait(cmd);
+        return;
+
+      case 'front':
+        // The person clicks on this tab. The others are hidden then.
+        await this.send('Page.bringToFront', {}, this.sid); await sleep(Number(cmd.ms ?? 600)); this.cold = false;
+        return;
+
+      case 'shut':
+        // The tab is closed. What it kept for itself is gone, what the browser keeps stays.
+        await this.send('Target.closeTarget', { targetId: this.targetId }, ''); this.sid = null; this.cold = true;
+        return;
+
+      case 'open': {
+        // A link, as another person would tap it: nothing is accepted or typed for them.
+        if (!this.sid) await this.newTab();
+        if (typeof cmd.path !== 'string') throw new Error('open requires "path", such as "/#p=CODE"');
+        await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
+        await this.send('Page.navigate', { url: new URL(cmd.path, this.pageUrl).href }, this.sid);
+        await this.waitBridgeReady();
+        await this.synced();
+        this.cold = false;
+        return;
+      }
+
+      case 'away':
+        // The page is closed. `open` brings it back, with what the browser remembers.
+        await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
+        this.cold = true;
+        return;
+
+      case 'knock_out': {
+        // Casts the heavy spells at one's own feet until down.
+        const t0 = Date.now(); let last;
+        for (let k = 0; Date.now() - t0 < Number(cmd.ms ?? 150000); k++) {
+          const s = last = await this.evaluate('(() => { const s = window.__artificers_game?.state(); return s && {tick: s.tick, r: {...s.respawn, spots: 0}, hp: s.hp}; })()', this.sid);
+          if (s?.r?.down > 0) return;
+          const r = s?.r;
+          if (r?.alive && r.me && r.view) {
+            const slot = (await this.snapshot()).nodes?.[`btn.hud.spell.${[6, 5, 4, 2, 3, 0][k % 6]}`];
+            if (slot?.bounds) await this.pointerClick(centerOf(slot.bounds));
+            const [W, H] = r.view.size, x = W / 2 + (r.me[0] - r.map[0] / 2 - r.view.center[0]) * r.view.ppc, y = H / 2 - (r.map[1] / 2 - r.me[1] - 6 - r.view.center[1]) * r.view.ppc;
+            if (this.touch) {   // pull up to cast down
+              const cx = W * .5 + (k % 3 - 1) * 12, cy = H * .5;
+              await this.executeCommand({op: 'drag', from: [W * .5, cy], to: [cx, cy - 120], steps: 5, step_ms: 25, hold_end_ms: 120});
+              // Nothing more is touched before it is clear whether that was the knockout.
+              await sleep(1100); continue;
+            }
+            for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', {type, x, y,
+              button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}, this.sid);
+          }
+          await sleep(150);
+        }
+        throw new Error('still standing: ' + JSON.stringify(last).slice(0, 500));
+      }
+
+      case 'choose_place': {
+        // Down in a Live Trial: presses a free place as soon as the choice is open. With `pull`, nothing leaves the page
+        // from just before the press on, and 300 ms later its connections close. Then writes down what the page says.
+        const look = () => this.evaluate(`(() => { const s = window.__artificers_game?.state(); const n = window.__artificers_ui?.snapshot()?.nodes ?? {};
+          return s && {tick: s.tick, r: s.respawn, reconnects: s.reconnects, catching: s.catching_up, banner: n['hud.banner.turn']?.value ?? null}; })()`, this.sid);
+        const t0 = Date.now(), line = []; let g, spot, at;
+        for (;;) {
+          g = await look(); const r = g?.r;
+          if (r?.open && r.view && r.spots?.length && r.map[0] * r.view.ppc <= r.view.size[0] + 1) {
+            const [W, H] = r.view.size;
+            const all = r.spots.map(c => ({c, x: W / 2 + (c[0] - r.map[0] / 2 - r.view.center[0]) * r.view.ppc, y: H / 2 - (r.map[1] / 2 - c[1] - r.view.center[1]) * r.view.ppc}));
+            const free = all.filter(q => this.touch ? q.x > W * .3 && q.x < W * .75 && q.y > 90 && q.y < H - 110 : q.x > 330 && q.x < W - 200 && q.y > 120 && q.y < H - 150);
+            if (free.length) { at = free[Math.floor(free.length / 2)]; spot = at.c; break; }
+          }
+          if (Date.now() - t0 > 15000) throw new Error('no choice was open: ' + JSON.stringify({...g, r: {...r, spots: r?.spots?.length}}).slice(0, 700));
+          await sleep(40);
+        }
+        if (cmd.after) await sleep(Number(cmd.after));
+        const before = {tick: g.tick, down: g.r.down, count: g.r.sent.count, waited_ms: Date.now() - t0};
+        if (cmd.pull) await this.evaluate('window.__pulled = true', this.sid);
+        if (this.touch) await this.pointerClick(at); else
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', {type, x: at.x, y: at.y,
+          button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}, this.sid);
+        const t1 = Date.now(); let lost = null, last = '';
+        while (Date.now() - t1 < 14000) {
+          if (cmd.pull && lost === null && Date.now() - t1 > 300) lost = await this.evaluate(
+            '(() => { const n = window.__lost || 0; window.__pulled = false; for (const s of window.__cables) if (s.readyState < 2) s.close(); return n; })()', this.sid);
+          g = await look(); const r = g?.r; if (!r) { await sleep(40); continue; }
+          const now = {tick: g.tick, down: r.down, alive: r.alive, count: r.sent.count, cell: r.sent.cell, pick: r.pick, refused: r.refused, reconnects: g.reconnects, banner: g.banner};
+          const key = JSON.stringify([now.alive, now.count, now.pick && {...now.pick, bodies_at_refusal: 0}, now.refused, now.reconnects, now.banner]);
+          if (key !== last) { line.push({ms: Date.now() - t1, ...now}); last = key; }
+          if (r.alive && !g.catching && r.placement?.tick > before.tick) break;
+          await sleep(40);
+        }
+        await writeFile(join(this.dir, 'eval.json'), JSON.stringify({spot, before, lost, line, placement: g?.r?.placement, me: g?.r?.me}));
+        return;
+      }
+
+      case 'press_as_it_changes': {
+        // A finger on a button while it turns into another one. `held`: down before, up `after` ms later. Otherwise taps at
+        // the times in `taps` after the change. `watch`: the node whose label tells of the change, if not the button itself.
+        const see = () => this.evaluate(`(() => { const s = window.__artificers_ui.snapshot(), n = s.nodes[${JSON.stringify(cmd.id)}], w = s.nodes[${JSON.stringify(cmd.watch ?? cmd.id)}];
+          return {label: n?.label ?? null, on: n?.enabled ?? null, b: n?.bounds ?? null, w: w?.label ?? null, screen: s.active_screen, modals: (s.open_modals ?? []).join()}; })()`, this.sid);
+        const line = [], t0 = Date.now(); let last = '', g = await see(); const was = g.w, p = centerOf(g.b), pt = { id: this.nextTouchId++, x: p.x, y: p.y };
+        const note = (what) => { const k = JSON.stringify(g); if (what || k !== last) line.push({ms: Date.now() - t0, ...(what ? {what} : {}), ...g}); last = k; };
+        const down = () => this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', p, {button: 'left'});
+        const up = () => this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', p, {button: 'left'});
+        if (!this.touch) await this.mouseEvent('mouseMoved', p);
+        if (cmd.comes_back) {   // Presses it, waits until it has gone and stands there again, and presses the same place at once.
+          note('begins'); await down(); await this.synced(); await sleep(30); await up(); note('first press');
+          while ((g = await see()).b && Date.now() - t0 < 15000) await sleep(8);
+          note('gone'); while (!(g = await see()).b && Date.now() - t0 < 60000) await sleep(5);
+          note('back'); await sleep(Number(cmd.comes_back)); const t3 = Date.now(); pt.id = this.nextTouchId++; await down(); await this.synced(); await sleep(30); await up(); g = await see(); note(`second press, down for ${Date.now() - t3}`);
+          for (const t2 = Date.now(); Date.now() - t2 < 3000;) { g = await see(); note(); await sleep(15); }
+          await writeFile(join(this.dir, 'eval.json'), JSON.stringify({line})); return;
+        }
+        note('begins'); if (cmd.held) { await down(); note('down'); }
+        while (g.w === was && Date.now() - t0 < Number(cmd.limit ?? 40000)) { await sleep(8); g = await see(); }
+        const t1 = Date.now(); note(g.w === was ? 'never changed' : 'changed');
+        if (cmd.held) { await sleep(Number(cmd.after ?? 120)); await up(); g = await see(); note('up'); }
+        // An ordinary click: down for at least a frame, and nothing asked of the page between two of them.
+        for (const at of cmd.taps ?? []) { await sleep(Math.max(0, at - (Date.now() - t1))); pt.id = this.nextTouchId++; const t = Date.now() - t1; await down(); await this.synced(); await sleep(30); await up(); await this.synced(); const t2 = Date.now() - t1; g = await see(); note(`tap from ${t} to ${t2}`); }
+        for (const t2 = Date.now(); Date.now() - t2 < Number(cmd.look ?? 2500);) { g = await see(); note(); await sleep(15); }
+        await writeFile(join(this.dir, 'eval.json'), JSON.stringify({changed_ms: t1 - t0, line}));
+        return;
+      }
+
+      case 'rapid': {
+        // The same place again and again at a fixed pace, as an impatient hand does. Nothing waits for the page.
+        if (cmd.watch) {   // Goes to where the button stands now, as soon as somebody else is in the row (`watch`).
+          const see = () => this.evaluate(`(() => { const n = window.__artificers_ui.snapshot().nodes, b = n[${JSON.stringify(cmd.id)}]; return {b: b?.bounds ?? null, on: b?.enabled ?? null, w: n[${JSON.stringify(cmd.watch)}]?.label ?? null}; })()`, this.sid);
+          const line = [], t = Date.now(); let g = await see();
+          for (let k = 0; k < Number(cmd.times) && g.b; k++) {
+            const q = centerOf(g.b), pt = {id: this.nextTouchId++, x: q.x, y: q.y}, was = g.w, t1 = Date.now();
+            if (!this.touch) await this.mouseEvent('mouseMoved', q);
+            await (this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', q, {button: 'left'})); await sleep(Number(cmd.held ?? 90));
+            await (this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', q, {button: 'left'}));
+            line.push({at: t1 - t, on: g.on, who: was}); do { await sleep(10); g = await see(); } while (g.w === was && Date.now() - t1 < 2500);
+            line.at(-1).gone_after = g.w === was ? null : Date.now() - t1;
+          }
+          await sleep(1200); await writeFile(join(this.dir, 'eval.json'), JSON.stringify(line)); return;
+        }
+        const n = await this.requireNode(cmd.id, {requireEnabled: false}), p = centerOf(n.bounds), t0 = Date.now(), at = [];
+        if (!this.touch) await this.mouseEvent('mouseMoved', p);
+        for (let k = 0; k < Number(cmd.times); k++) {
+          await sleep(Math.max(0, k * Number(cmd.gap ?? 400) - (Date.now() - t0))); at.push(Date.now() - t0); const pt = {id: this.nextTouchId++, x: p.x, y: p.y};
+          await (this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', p, {button: 'left'})); await sleep(Number(cmd.held ?? 130));
+          await (this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', p, {button: 'left'}));
+        }
+        await sleep(1800); await writeFile(join(this.dir, 'eval.json'), JSON.stringify(at)); return;
+      }
+
+      case 'pictures': {
+        // Only looks: pictures of the page and words from it, whatever state it is in. `js` runs after the first picture.
+        const dir = join(this.dir, 'film', String(cmd.name)); await mkdir(dir, {recursive: true}); const log = [], t0 = Date.now();
+        const soon = (p) => Promise.race([p, sleep(2500).then(() => null)]).catch(() => null);
+        for (let n = 0; Date.now() - t0 < Number(cmd.ms); n++) {
+          const at = Date.now() - t0, got = await soon(this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid));
+          if (got) await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(got.data, 'base64'));
+          log.push({n, at, picture: !!got, says: cmd.says ? await soon(this.evaluate(cmd.says, this.sid)) : null});
+          if (n === 1 && cmd.js) await soon(this.evaluate(cmd.js, this.sid));
+          await sleep(Math.max(0, Number(cmd.every ?? 300) - (Date.now() - t0 - at)));
+        }
+        await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        return;
+      }
+
+      case 'film_loading': {
+        // What a player sees from the first moment on: pictures while the page loads, whatever state it is in.
+        const dir = join(this.dir, 'film', String(cmd.name ?? 'loading')); await mkdir(dir, {recursive: true});
+        let going = true; const log = [], t0 = Date.now();
+        const camera = (async () => { for (let n = 0; going && n < 400; n++) {
+          const at = Date.now() - t0;
+          try { const {data} = await Promise.race([this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid), sleep(2500).then(() => { throw new Error('no picture'); })]); await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64')); log.push({n, at}); } catch { /* between two pages */ }
+          await sleep(40);
+        } })();
+        await this.executeCommand(cmd.reload ? {op: 'reload'} : {op: 'open', path: cmd.path}); await sleep(Number(cmd.ms ?? 3000)); going = false; await camera;
+        await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        return;
+      }
+
+      case 'trace_start':
+        await globalThis.__trace.start(cmd.categories);
+        return;
+      case 'trace_stop': {
+        const events = await globalThis.__trace.stop();
+        const {createWriteStream} = await import('node:fs'); const {createGzip} = await import('node:zlib');
+        const {once} = await import('node:events');
+        const zip = createGzip(); const out = createWriteStream(join(this.dir, `${cmd.name}.json.gz`)); zip.pipe(out);
+        zip.write('[\n'); let k = 0;
+        for (const e of events) if (!zip.write((k++ ? ',\n' : '') + JSON.stringify(e))) await once(zip, 'drain');
+        zip.end('\n]\n'); await once(out, 'finish');
+        return;
+      }
+
+      case 'eval':
+        // For a cable that is pulled, and nothing a player couldn't suffer. `onload` stays for the pages after this one.
+        if (cmd.onload) { this.onload.push(cmd.js); if (this.sid) await this.send('Page.addScriptToEvaluateOnNewDocument', {source: cmd.js}, this.sid); }
+        else await writeFile(join(this.dir, 'eval.json'), JSON.stringify(await this.evaluate(cmd.js, this.sid) ?? null));
+        return;
+
+      case 'game':
+        // What the game itself says, for things that are drawn and are no control.
+        await writeFile(join(this.dir, 'game.json'),
+          JSON.stringify(await this.evaluate(GAME, this.sid)));
+        return;
+
+      case 'film': {
+        // What a player sees for a while: a picture every so often, and what the game says at that moment.
+        const dir = join(this.dir, 'film', String(cmd.name).replace(/[^A-Za-z0-9_-]/g, '-'));
+        await mkdir(dir, {recursive: true});
+        // `do`: what the player does meanwhile, begun after the first pictures, so that its first moment is on film.
+        let doing = null, failed = null;
+        const t0 = Date.now(), log = [];
+        for (let n = 0; Date.now() - t0 < Number(cmd.ms ?? 3000); n++) {
+          const at = Date.now() - t0;
+          const {data} = await this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid);
+          await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64'));
+          log.push({n, at, game: await this.evaluate(GAME, this.sid)});
+          if (n === 1 && cmd.do) doing = this.executeCommand(cmd.do).catch((e) => { failed = e; });
+          await sleep(Math.max(0, Number(cmd.every ?? 250) - (Date.now() - t0 - at)));
+        }
+        await doing;
+        await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        if (failed) throw failed;
+        return;
+      }
+
+      case 'file': {
+        // Chooses a file in the dialog that `id` opens.
+        await this.send('Page.setInterceptFileChooserDialog', {enabled: true}, this.sid);
+        await this.executeCommand({op: 'click', id: cmd.id});
+        const {result} = await this.send('Runtime.evaluate',
+          {expression: cmd.accept ? `document.querySelector('input[type=file][accept="${cmd.accept}"]')` : 'document.querySelector("input[type=file]:not([accept])")'}, this.sid);
+        if (!result.objectId) throw new Error('no file dialog');
+        await this.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [resolve(cmd.path)]}, this.sid);
+        await this.synced();
+        return;
+      }
+
+      case 'scroll': {
+        // A wheel turn, or a finger's swipe: `dy` down the list.
+        const a = await this.resolvePoint(cmd.at, {requireEnabled: false}), dy = Number(cmd.dy);
+        if (this.touch) await this.pointerDrag(Array.from({length: 9}, (_, i) => ({x: a.x, y: a.y - (dy * i) / 8})), {stepMs: 20});
+        else {
+          await this.mouseEvent('mouseMoved', a);
+          await this.synced();
+          await this.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: a.x, y: a.y, deltaX: 0, deltaY: dy}, this.sid);
+        }
+        await sleep(150);
+        await this.synced();
+        return;
+      }
+
+      case 'close':
+        // The page and its connections are gone, its storage stays.
+        await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
+        this.cold = true;
+        return;
+
+      case 'viewport':
+        this.w = Number(cmd.w);
+        this.h = Number(cmd.h);
+        await this.send('Emulation.setDeviceMetricsOverride',
+          { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch }, this.sid);
+        await this.synced();
+        return;
+
+      case 'cutouts': {
+        // The notch of a phone at both sides, and the bar below.
+        const insets = {top: 0, right: Number(cmd.side ?? 0), bottom: Number(cmd.bottom ?? 0), left: Number(cmd.side ?? 0)};
+        await this.send('Emulation.setSafeAreaInsetsOverride', {insets}, this.sid);
+        await this.evaluate(`window.${UI_BRIDGE_GLOBAL}.cmd(${JSON.stringify({safe_area: insets})})`, this.sid);
+        await this.synced();
+        return;
+      }
+
+      case 'downloads':
+        await mkdir(join(this.dir, 'files'), {recursive: true});
+        await this.send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: join(this.dir, 'files'), browserContextId: this.browserContextId}, '');
         return;
 
       case 'reload':
@@ -1272,14 +1614,14 @@ class QaSeat {
           this.log(`#${seq} ${rawLine}`);
           await this.executeCommand(cmd);
           // Apply --turn-timer via real clicks right after entering an admin lobby, before acking.
-          if (!this.closed) await this.maybeApplyTurnTimer();
+          if (!this.closed && !this.cold) await this.maybeApplyTurnTimer();
         } catch (e) {
           ok = false;
           error = e?.message ?? String(e);
           this.log(`#${seq} ERROR: ${error}`);
         }
         // Always refresh eyes BEFORE writing acks.jsonl so polling agents read fresh ui.md + screen.png.
-        await this.refreshEyes().catch((e) => {
+        if (!this.cold) await this.refreshEyes().catch((e) => {
           if (ok) {
             ok = false;
             error = `eye refresh failed: ${e.message}`;
@@ -1319,7 +1661,7 @@ async function runMain() {
     process.exit(code);
   }
 
-  const seatConfigs = buildSeatConfigs(opts);
+  const seatConfigs = buildSeatConfigs(opts).map((s) => ({ ...s, cold: !!opts.cold?.includes(s.name) }));
   const turnTimer = normalizeTurnTimer(opts.turnTimer);
 
   // --- Relay startup (local scripts/relay-local.sh by default unless --relay-origin is given).
@@ -1352,9 +1694,12 @@ async function runMain() {
 
   const maxW = Math.max(...seatConfigs.map((s) => s.w));
   const maxH = Math.max(...seatConfigs.map((s) => s.h));
+  // The bounded software renderer of ui-walk.mjs: real-time play is far too slow on SwiftShader.
+  const mesa = process.env.UI_WALK_MESA === '1';
+  if (mesa && (!process.env.DISPLAY || process.env.LIBGL_ALWAYS_SOFTWARE !== '1'))
+    throw new Error('UI_WALK_MESA needs a virtual X display and LIBGL_ALWAYS_SOFTWARE=1');
   const chromeArgs = [
-    '--headless=new',
-    '--mute-audio',
+    '--mute-audio', '--disable-features=WebRtcHideLocalIpsWithMdns',
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     `--window-size=${maxW},${maxH}`,
@@ -1363,8 +1708,11 @@ async function runMain() {
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
+    ...(mesa ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl', '--enable-webgl', '--ignore-gpu-blocklist',
+      '--disable-software-rasterizer', '--disable-gpu-compositing', '--num-raster-threads=1'] :
+      process.env.UI_CARD ? ['--headless=new', '--use-gl=angle', `--use-angle=${process.env.UI_CARD}`, '--enable-gpu', '--ignore-gpu-blocklist', '--disable-software-rasterizer', '--disable-gpu-shader-disk-cache',
+        '--ozone-platform=headless', '--render-node-override=/dev/dri/renderD128'] :
+      ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
   ];
   if (process.env.CHROME_HOST_RULES) {
     chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);
@@ -1420,8 +1768,14 @@ async function runMain() {
   });
 
   let nextId = 1;
+  // A recording of what the whole browser does: started and stopped by a seat.
+  const traced = []; let traceDone = null;
+  globalThis.__trace = {
+    start: (categories) => { traced.length = 0; return send('Tracing.start', {traceConfig: {recordMode: 'recordAsMuchAsPossible', includedCategories: categories}, transferMode: 'ReportEvents'}); },
+    stop: async () => { const done = new Promise((r) => { traceDone = r; }); await send('Tracing.end'); await Promise.race([done, sleep(60000)]); return traced; },
+  };
   const pending = new Map();
-  const seatsBySid = new Map();
+  const seatsBySid = globalThis.__seats = new Map();
 
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(ev.data);
@@ -1430,6 +1784,8 @@ async function runMain() {
       pending.delete(msg.id);
       return;
     }
+    if (msg.method === 'Tracing.dataCollected') { for (const e of msg.params.value) traced.push(e); return; }
+    if (msg.method === 'Tracing.tracingComplete') { traceDone?.(); return; }
     const seat = msg.sessionId ? seatsBySid.get(msg.sessionId) : null;
     if (msg.method === 'Runtime.consoleAPICalled') {
       const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ').replace(/%c/g, '');
@@ -1496,10 +1852,13 @@ async function runMain() {
     );
 
     // Main loop: service all seats concurrently until all have received {"op":"quit"} or process is signaled.
-    while (seats.some((s) => !s.closed)) {
-      await Promise.all(seats.map((s) => s.pollOnce()));
-      await sleep(opts.pollMs);
-    }
+    // Each seat has its own loop: somebody who waits doesn't hold up the others.
+    await Promise.all(seats.map(async (s) => {
+      while (!s.closed) {
+        await s.pollOnce();
+        await sleep(opts.pollMs);
+      }
+    }));
   } finally {
     for (const s of seats) await s.dispose();
     try { ws.close(); } catch {}
