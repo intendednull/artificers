@@ -2188,7 +2188,7 @@ async function walkEmitters(part) {
     await expectPicker('Split',['split','split_ring']);
     await pick('split');
     const pair = await check();
-    const row = [down,up,picker,...(mobile ? [] : ['btn.craft.clear_spell','btn.craft.paint_item'])].map(id => pair[id]?.bounds);
+    const row = [down,up,picker,...(mobile ? [] : ['btn.craft.clear_spell','btn.craft.try_swap','btn.craft.paint_item'])].map(id => pair[id]?.bounds);
     if (row.some(r => !r) || row.some(r => Math.abs(r.y+r.h/2-row[0].y-row[0].h/2) > 2))
       throw Error('Split controls left the adjustment row ' + JSON.stringify(row));
     if (!summary(pair).includes('split into 2 rays (Fan)') || pair[up]?.value !== '2 to 3 rays')
@@ -2574,7 +2574,8 @@ async function walkRuneLibrary() {
       throw new Error('Four complete rows must fit above the short phone description');
     }
     const entry = (await node('btn.craft.paint_item')).bounds;
-    if (entry.w < 120 || entry.h < 44) throw new Error('Anvil entry clipped '+JSON.stringify(entry));
+    // Beside Try swap. Two thumbs wide, and its label stands whole on two lines.
+    if (entry.w < 88 || entry.h < 44) throw new Error('Anvil entry clipped '+JSON.stringify(entry));
     await click(center(entry));
     const paint = await ui('snapshot');
     checkLayout(paint);
