@@ -300,8 +300,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       }
     }
     if (lostPicture === 'out') {
-      await host.click('btn.lobby.add_bot');
-      await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+      // Two, so that the match still goes on if one of them is out before the player.
+      for (const seat of [2, 3]) {
+        await host.click('btn.lobby.add_bot');
+        await until(guest, `bot seat ${seat}`, 10, (s) => !!s.nodes[`btn.lobby.team.${seat}`]);
+      }
     }
     if (process.env.STORM_WALK === '1') {
       for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
