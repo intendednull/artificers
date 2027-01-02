@@ -807,6 +807,8 @@ fn a_page_whose_seat_was_taken_on_purpose_does_not_take_it_back() {
     use crate::seat_storage::STOLEN;
     let mut t = Table::new(DUEL_OF_THREE);
     let (room, token) = load().unwrap();
+    // A page that is thrown out soon after it came gives up first. One that has played for a while does not.
+    t.run(250);
     STOLEN.set(true);
     t.run(20);
     assert_eq!(
