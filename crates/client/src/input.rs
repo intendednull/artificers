@@ -338,6 +338,10 @@ impl LocalInput {
         self.armed_slot().is_some()
     }
 
+    pub fn swift_armed(&self) -> bool {
+        self.armed == CastSelection::Swift
+    }
+
     pub fn armed_slot(&self) -> Option<u8> {
         match self.armed {
             CastSelection::Spell(slot) => Some(slot),

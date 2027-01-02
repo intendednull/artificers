@@ -8,6 +8,7 @@
 pub(super) mod arena_picker;
 pub(super) mod books;
 mod casting;
+pub(super) use casting::light_the_rest;
 pub(in crate::ui_view) mod combos;
 mod craft;
 mod hideout;
@@ -4229,6 +4230,41 @@ fn spell_caption_text(spell: &UiNode, short: Option<&str>, compact: bool, usable
     caption
 }
 
+/// The spell or Swift in hand.
+pub(super) fn in_hand(snap: &UiSnapshot) -> Option<(&QaId, &UiNode)> {
+    (snap.nodes.iter())
+        .find(|(id, n)| n.selected && (id.as_str().starts_with("btn.hud.spell.") || is_swift(id)))
+}
+
+fn is_swift(id: &QaId) -> bool {
+    id.as_str() == "btn.hud.utility"
+}
+
+/// What nobody told a new player: a Swift spell leaves the turn to them, and Gust Wave pushes.
+fn swift_caption(spell: &UiNode, turns: bool, compact: bool, usable_x: f32) -> String {
+    let name = strip_key_prefix(&spell.label);
+    let mut parts = Vec::new();
+    if name == "Gust Wave" {
+        parts.push("Push");
+    }
+    if turns {
+        parts.push("still your turn");
+    }
+    let what = parts.join(" · ");
+    let whole = if what.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} · {what}")
+    };
+    let room = usable_x - 124. - 98. - 3. - 10.;
+    if compact && casting::name_width(&whole) > room && !what.is_empty() {
+        // Its name stands on the button.
+        what
+    } else {
+        whole
+    }
+}
+
 fn spawn_spell_caption(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -4240,8 +4276,12 @@ fn spawn_spell_caption(
     let compact = ctx.compact();
     let usable_x = ctx.usable_viewport().x;
     let shown = selected.is_some();
-    let caption = selected.map_or_else(String::new, |(_, spell)| {
-        spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
+    let caption = selected.map_or_else(String::new, |(id, spell)| {
+        if is_swift(id) {
+            swift_caption(spell, ctx.hud.live.is_none(), compact, usable_x)
+        } else {
+            spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
+        }
     });
     let stats_opt = selected.and(ctx.cast_stats.as_deref());
     let mut plate_node = spell_plate(compact);
@@ -10236,10 +10276,7 @@ pub(super) fn refresh(
     }
 
     // 3. Power gauge + selected-spell caption plate above the dock.
-    let selected_spell = snap
-        .nodes
-        .iter()
-        .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected);
+    let selected_spell = in_hand(snap);
     let sel_id = selected_spell.map(|(id, _)| id);
     for mut bar in q.selection_bars.iter_mut() {
         if bar.last_selected.as_ref() == sel_id {
@@ -10248,13 +10285,19 @@ pub(super) fn refresh(
         bar.last_selected = sel_id.cloned();
         let shown = selected_spell.is_some();
         if let Some(pg) = bar.power_gauge {
-            set_shown(&mut q.nodes, &mut q.vis, pg, shown);
+            // A Swift spell always has its full power.
+            let charged = selected_spell.is_some_and(|(id, _)| !is_swift(id));
+            set_shown(&mut q.nodes, &mut q.vis, pg, charged);
         }
         set_shown(&mut q.nodes, &mut q.vis, bar.caption_plate, shown);
-        if let Some((_, spell)) = selected_spell {
+        if let Some((id, spell)) = selected_spell {
             let stats = cast_stats();
-            let short = short_cast();
-            let caption = spell_caption_text(spell, short.as_deref(), bar.compact, bar.usable_x);
+            let caption = if is_swift(id) {
+                swift_caption(spell, hud.live.is_none(), bar.compact, bar.usable_x)
+            } else {
+                let short = short_cast();
+                spell_caption_text(spell, short.as_deref(), bar.compact, bar.usable_x)
+            };
             set_text(&mut q.hud_texts, bar.caption_text, &caption);
             set_text_color(
                 &mut q.text_colors,
@@ -10372,6 +10415,26 @@ pub(super) fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swift_says_that_the_turn_goes_on_and_fits_every_phone() {
+        let gust = UiNode::new(Role::Button, "[Q] Gust Wave");
+        let blink = UiNode::new(Role::Button, "[Q] Blink Step");
+        for (node, turns, want) in [
+            (&gust, true, "Gust Wave · Push · still your turn"),
+            (&gust, false, "Gust Wave · Push"),
+            (&blink, true, "Blink Step · still your turn"),
+            (&blink, false, "Blink Step"),
+        ] {
+            assert_eq!(swift_caption(node, turns, false, 1280.), want);
+        }
+        for usable in [450., 480., 522., 568., 667., 844.] {
+            let said = swift_caption(&gust, true, true, usable);
+            assert!(said.contains("Push · still your turn"), "{usable}: {said}");
+            let room = usable - 124. - 98. - 3. - 10.;
+            assert!(casting::name_width(&said) <= room, "{usable}: {said}");
+        }
+    }
 
     #[test]
     fn the_list_puts_me_and_my_team_before_the_rivals() {
