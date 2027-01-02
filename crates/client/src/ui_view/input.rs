@@ -157,6 +157,9 @@ fn apply_scroll_delta(
 pub struct Press {
     hit: Option<Hit>,
     watch_room: Option<proto::RoomCode>,
+    /// Semantic meaning of the pressed button when the press started; if it changes before
+    /// release, the press is cancelled instead of invoking the new action.
+    button_meaning: Option<String>,
     rect: Rect,
     start: Vec2,
     /// Canvas stroke so far, in canvas pixels.
@@ -987,6 +990,10 @@ pub fn pointer_and_keys(
                 let mut tp = Press {
                     first_tap,
                     watch_room: watch_press(c, hit_under.as_ref().map(|(_, h)| h)),
+                    button_meaning: pressed_button_meaning(
+                        &snap,
+                        hit_under.as_ref().map(|(_, h)| h),
+                    ),
                     dragged: false,
                     hit: hit_under.as_ref().map(|u| u.1.clone()),
                     rect: hit_under.as_ref().map_or(Rect::default(), |u| u.0),
@@ -1508,6 +1515,10 @@ pub fn pointer_and_keys(
                     }
                     *press = Press {
                         watch_room: watch_press(c, under.as_ref().map(|(_, h)| h)),
+                        button_meaning: pressed_button_meaning(
+                            &snap,
+                            under.as_ref().map(|(_, h)| h),
+                        ),
                         first_tap: rune_taps.begin(under.as_ref().map(|(_, h)| h), false),
                         dragged: false,
                         hit: under.as_ref().map(|u| u.1.clone()),
@@ -2252,6 +2263,15 @@ fn watch_press(c: &mut core::Core, hit: Option<&Hit>) -> Option<proto::RoomCode>
     }
 }
 
+/// Bind a button press to the meaning it had when the finger or mouse button went down.
+fn pressed_button_meaning(snap: &ui::UiSnapshot, hit: Option<&Hit>) -> Option<String> {
+    let Some(Hit::Node(id)) = hit else {
+        return None;
+    };
+    let node = snap.nodes.get(id)?;
+    ui::model::button_meaning(id, node).map(str::to_owned)
+}
+
 /// The action a completed press means.
 fn release_action(
     c: &mut core::Core,
@@ -2316,6 +2336,15 @@ fn release_action(
             })?;
             if role == Role::Hold {
                 // `Role::Hold` nodes are driven by `UiAction::Hold` on press/release, never clicked.
+                return None;
+            }
+            if role == Role::Button
+                && let Some(was) = &press.button_meaning
+                && snap
+                    .nodes
+                    .get(&id)
+                    .is_none_or(|n| ui::model::button_meaning(&id, n) != Some(was.as_str()))
+            {
                 return None;
             }
             if role == Role::Canvas {

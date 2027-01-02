@@ -6461,6 +6461,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
     let t = ctx.theme;
     let compact = ctx.compact();
     let usable = ctx.usable_viewport();
+    // Anchor the desktop post-match summary to its bottom edge so adding the log and winner
+    // when a forfeited match ends grows upwards only, keeping the footer buttons in place.
+    let post_desktop = !compact && modal.as_str() == "modal.post_match";
+    let post_bottom = (usable.y * 0.04).round();
     // Scrim: swallows clicks on the screen behind.
     root.spawn((
         Node {
@@ -6468,7 +6472,16 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             width: Val::Percent(100.0),
             height: Val::Percent(100.0),
             justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
+            align_items: if post_desktop {
+                AlignItems::FlexEnd
+            } else {
+                AlignItems::Center
+            },
+            padding: if post_desktop {
+                UiRect::bottom(Val::Px(post_bottom))
+            } else {
+                UiRect::ZERO
+            },
             ..default()
         },
         BackgroundColor(t.void.with_alpha(0.55)),
@@ -6558,6 +6571,8 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         };
         let panel_max_h = if compact {
             Val::Px((usable.y - 8.0).max(200.0))
+        } else if post_desktop {
+            Val::Px((usable.y * 0.92).floor())
         } else {
             Val::Percent(92.0)
         };
