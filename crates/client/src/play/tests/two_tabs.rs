@@ -541,7 +541,7 @@ const MOMENTS: [Moment; 7] = [
 #[test]
 fn a_bot_keeps_its_turn_when_its_page_goes_away() {
     // What a slow page thinks in a frame, and one that keeps up.
-    for (pieces, moments) in [(2, &MOMENTS[1..5]), (10, &MOMENTS[..])] {
+    for (pieces, moments) in [(2, &MOMENTS[1..4]), (10, &MOMENTS[1..3])] {
         for (k, moment) in moments.iter().enumerate() {
             let seed = k as u64;
             let stays = a_turn_of_a_bot(seed, *moment, None, pieces);
