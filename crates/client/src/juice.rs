@@ -4087,42 +4087,85 @@ fn gust_marks(from: Vec2, way: Vec2, range: f32, t: Option<f32>, mut dot: impl F
     }
 }
 
-/// What a guide was drawn for. Nothing about it changes while these stay the same.
-type AimKey = (u64, u8, sim::Angle, u8, Px);
+/// What a guide was drawn for. While all of this stays the same, only the ground can change it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AimKey {
+    game: u64,
+    turn: u32,
+    wind: i8,
+    slot: u8,
+    aim: sim::Angle,
+    power: u8,
+    /// Where the shot leaves from, which in a Live Trial is ahead of the body in the room.
+    from: Px,
+    /// Length and end of the short guide, which is traced every frame: wind and ground that change it
+    /// change this.
+    guide: (usize, Option<Px>),
+}
+
+/// Solid ground along a path and as far beside it as a Ball reaches. A few hundred cells, looked up and not
+/// simulated.
+fn ground_along(path: &[Px], solid: impl Fn(i32, i32) -> bool) -> u64 {
+    const BESIDE: i32 = 3;
+    let mut print = 0xCBF2_9CE4_8422_2325_u64;
+    for p in path {
+        for (dx, dy) in [(0, 0), (BESIDE, 0), (-BESIDE, 0), (0, BESIDE), (0, -BESIDE)] {
+            print ^= u64::from(solid(p.x + dx, p.y + dy)) + 1;
+            print = print.wrapping_mul(0x0100_0000_01B3);
+        }
+    }
+    print
+}
 
 /// The whole flight, shown for a moment now and then while nobody presses: the short guide alone was
-/// taken for the landing place. Traced once each time and never while the aim moves.
+/// taken for the landing place. Traced once each time, and again only if the ground on its way changes.
 #[derive(Default)]
 struct Glimpse {
     of: Option<AimKey>,
     still: f32,
-    traced: bool,
+    /// The ground that `whole` was traced over, and how long ago.
+    traced: Option<(u64, f32)>,
+    whole: ShotPreview,
 }
 
 impl Glimpse {
     const EVERY: f32 = 3.0;
     const LASTS: f32 = 0.6;
+    /// Sand that keeps running along the way asks for no more than this many seconds between two traces.
+    const AGAIN: f32 = 0.15;
     /// Far more than any throw takes to come down. The sim ends the rest itself.
     const TICKS: u16 = 900;
 
-    /// Whether the whole flight is on show this frame. `trace` fills it in.
-    fn see(&mut self, key: AimKey, dt: f32, trace: impl FnOnce() -> bool) -> bool {
+    /// The whole flight, if it is on show this frame. `trace` fills it in.
+    fn see(
+        &mut self,
+        key: AimKey,
+        dt: f32,
+        ground: impl Fn(&[Px]) -> u64,
+        trace: impl FnOnce(&mut ShotPreview) -> bool,
+    ) -> Option<&ShotPreview> {
         if self.of != Some(key) {
-            *self = Self {
-                of: Some(key),
-                ..default()
-            };
-            return false;
+            self.of = Some(key);
+            (self.still, self.traced) = (0., None);
+            return None;
         }
         self.still += dt;
         if self.still % Self::EVERY < Self::EVERY - Self::LASTS {
-            self.traced = false;
-            return false;
+            self.traced = None;
+            return None;
         }
-        if !self.traced {
-            self.traced = trace();
+        let old = match &mut self.traced {
+            None => true,
+            Some((over, ago)) => {
+                *ago += dt;
+                *ago >= Self::AGAIN && *over != ground(&self.whole.path)
+            }
+        };
+        if old {
+            let traced = trace(&mut self.whole);
+            self.traced = traced.then(|| (ground(&self.whole.path), 0.));
         }
-        self.traced
+        self.traced.map(|_| &self.whole)
     }
 }
 
@@ -4130,19 +4173,39 @@ impl Glimpse {
 #[derive(Default)]
 struct Throwing {
     glimpse: Glimpse,
-    whole: ShotPreview,
     /// Whether the short guide ends in mid-flight, and for what that was asked.
     onward: Option<(AimKey, bool)>,
 }
 
-/// Whether the shot flies on after the `ticks` that `guide` shows. `lead` traces it again without the
-/// extra points that a guide puts into long gaps.
-fn flies_on(guide: &ShotPreview, ticks: u16, lead: impl FnOnce() -> usize) -> bool {
+/// Whether the shot is still flying after `ticks`, from where the guide starts. Only asked for a path with
+/// extra points, whose length doesn't say it.
+fn outlasts(
+    sim: &sim::Sim,
+    who: sim::ArtificerId,
+    (slot, aim, power): (u8, sim::Angle, u8),
+    ticks: u16,
+    from: Option<sim::Pose>,
+    guide: usize,
+) -> bool {
+    let mut more = ShotPreview::default();
+    if from.is_none() {
+        // The lead alone is enough, one point for each tick.
+        let traced = sim.preview_shot(who, slot, aim, power, ticks, &mut more);
+        return traced.is_ok() && more.path.len() >= usize::from(ticks);
+    }
+    // One more tick makes the path longer, unless it had ended.
+    let traced = sim.preview_guide_from(who, slot, aim, power, ticks + 1, from, &mut more);
+    traced.is_ok() && more.path.len() > guide
+}
+
+/// Whether the shot flies on after the `ticks` that `guide` shows. `outlasts` is asked where the extra
+/// points that a guide puts into long gaps hide it.
+fn flies_on(guide: &ShotPreview, ticks: u16, outlasts: impl FnOnce() -> bool) -> bool {
     let ticks = usize::from(ticks);
     if guide.instant || guide.impact.is_some() || guide.path.len() < ticks {
         return false;
     }
-    guide.path.len() == ticks || lead() >= ticks
+    guide.path.len() == ticks || outlasts()
 }
 
 /// Two open chevrons at the end of a guide that stops in mid-flight, pointing along the flight.
@@ -4339,7 +4402,6 @@ fn aim_arc(
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
         // A click in a Live Trial throws as far as the cursor is away, and says so by itself.
         let by_distance = click_cast && !pointer.touch_active();
-        let key = (actors.match_generation, input.wand, input.aim, power, w.pos);
         let shown = sim.preview_guide_from(
             w.id,
             input.wand,
@@ -4351,24 +4413,34 @@ fn aim_arc(
         );
         if shown.is_ok() {
             thrown = !j.preview.instant;
-            let Throwing {
-                glimpse,
-                whole,
-                onward,
-            } = &mut *throwing;
+            let Throwing { glimpse, onward } = &mut *throwing;
+            let turn = sim.turn();
+            let key = AimKey {
+                game: actors.match_generation,
+                turn: turn.turn,
+                wind: turn.wind,
+                slot: input.wand,
+                aim: input.aim,
+                power,
+                from: from.map_or(w.pos, |p| p.at),
+                guide: (j.preview.path.len(), j.preview.path.last().copied()),
+            };
             let free = input.charge().is_none() && pointer.slingshot.is_none();
             let dt = time.as_ref().map_or(0., |t| t.delta_secs());
-            let glimpsed = lesson.as_ref().is_some_and(|l| l.on())
-                && thrown
-                && free
-                && !by_distance
-                && glimpse.see(key, dt, || {
-                    let ticks = Glimpse::TICKS;
-                    sim.preview_guide_from(w.id, input.wand, input.aim, power, ticks, from, whole)
+            let teaches = lesson.as_ref().is_some_and(|l| l.on()) && thrown && free && !by_distance;
+            let solid = |x, y| agent::world::blocks(sim, x, y);
+            let whole = if teaches {
+                let ground = |path: &[Px]| ground_along(path, solid);
+                glimpse.see(key, dt, ground, |whole| {
+                    let (ticks, who) = (Glimpse::TICKS, w.id);
+                    sim.preview_guide_from(who, input.wand, input.aim, power, ticks, from, whole)
                         .is_ok()
-                });
+                })
+            } else {
+                None
+            };
             // The landing is already known and stays true.
-            if glimpsed {
+            if let Some(whole) = whole {
                 // Messages keep clear of the short guide, and don't jump when the whole one shows.
                 let mut short = Vec::new();
                 aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut short);
@@ -4381,10 +4453,8 @@ fn aim_arc(
                     Some((of, known)) if of == key => known,
                     _ => {
                         let known = flies_on(&j.preview, ticks, || {
-                            let mut lead = ShotPreview::default();
-                            let traced = sim
-                                .preview_shot(w.id, input.wand, input.aim, power, ticks, &mut lead);
-                            traced.map_or(0, |()| lead.path.len())
+                            let shot = (input.wand, input.aim, power);
+                            outlasts(sim, w.id, shot, ticks, from, j.preview.path.len())
                         });
                         *onward = Some((key, known));
                         known
@@ -5025,13 +5095,13 @@ mod tests {
                 .collect(),
             ..default()
         };
-        let never = || -> usize { panic!("the path itself says it") };
+        let never = || -> bool { panic!("the path itself says it") };
         assert!(flies_on(&flight(36), 36, never));
         // A fuse or an apex ended it in the air.
         assert!(!flies_on(&flight(20), 36, never));
         // A fast Ball has more points than ticks.
-        assert!(flies_on(&flight(60), 36, || 36));
-        assert!(!flies_on(&flight(60), 36, || 30));
+        assert!(flies_on(&flight(60), 36, || true));
+        assert!(!flies_on(&flight(60), 36, || false));
         let mut ray = flight(200);
         ray.instant = true;
         assert!(!flies_on(&ray, 36, never));
@@ -5062,24 +5132,141 @@ mod tests {
         assert!(!marks.is_empty() && marks.iter().all(|(p, _)| p.x <= 161. && p.y <= 51.));
     }
 
+    fn aimed(aim: sim::Angle) -> AimKey {
+        AimKey {
+            game: 1,
+            turn: 4,
+            wind: 10,
+            slot: 0,
+            aim,
+            power: 100,
+            from: Px { x: 40, y: 160 },
+            guide: (36, Some(Px { x: 90, y: 120 })),
+        }
+    }
+
     #[test]
     fn the_whole_flight_shows_now_and_then_and_is_traced_once_each_time() {
-        let key = |aim| (1, 0, aim, 100, Px { x: 40, y: 160 });
         let mut glimpse = Glimpse::default();
         let (mut traces, mut shown) = (0, 0);
         for _ in 0..600 {
-            shown += usize::from(glimpse.see(key(0), 0.02, || {
-                traces += 1;
-                true
-            }));
+            let seen = glimpse.see(
+                aimed(0),
+                0.02,
+                |_| 7,
+                |_| {
+                    traces += 1;
+                    true
+                },
+            );
+            shown += usize::from(seen.is_some());
         }
         // 12 seconds: four times 0.6 s.
         assert_eq!(traces, 4);
         assert!((116..=124).contains(&shown), "{shown}");
         // A moving aim never asks.
         for aim in 0..600 {
-            assert!(!glimpse.see(key(aim), 0.02, || panic!("while the aim moves")));
+            let never = |_: &mut ShotPreview| panic!("while the aim moves");
+            assert!(glimpse.see(aimed(aim), 0.02, |_| 7, never).is_none());
         }
+    }
+
+    /// Passing with the same aim used to leave the arc of the turn before.
+    #[test]
+    fn the_whole_flight_is_never_that_of_another_wind_turn_or_ground() {
+        let key = aimed(0);
+        let (turn, wind) = (AimKey { turn: 5, ..key }, AimKey { wind: -3, ..key });
+        for other in [turn, wind] {
+            let mut glimpse = Glimpse::default();
+            while glimpse.see(key, 0.02, |_| 7, |_| true).is_none() {}
+            let never = |_: &mut ShotPreview| panic!("not before it has rested again");
+            assert!(glimpse.see(other, 0.02, |_| 7, never).is_none());
+        }
+        // The ground changes once: traced once more, soon. It never rests: a few times, not every frame.
+        for (rests, most) in [(true, 2), (false, 5)] {
+            let mut glimpse = Glimpse::default();
+            let (mut traces, mut frames) = (0, 0);
+            for frame in 0..180_u64 {
+                let ground = if rests { u64::from(frames > 5) } else { frame };
+                let seen = glimpse.see(
+                    key,
+                    1. / 60.,
+                    |_| ground,
+                    |_| {
+                        traces += 1;
+                        true
+                    },
+                );
+                frames += u32::from(seen.is_some());
+            }
+            assert!(
+                frames > 30 && (2..=most).contains(&traces),
+                "{traces} in {frames}"
+            );
+        }
+    }
+
+    #[test]
+    fn ground_that_comes_or_goes_beside_the_way_counts() {
+        let path: Vec<Px> = (0..50).map(|i| Px { x: 4 * i, y: 80 }).collect();
+        let free = ground_along(&path, |_, _| false);
+        assert_eq!(free, ground_along(&path, |_, y| y > 90), "far from the way");
+        assert_ne!(free, ground_along(&path, |x, y| x > 150 && y > 82));
+        assert_ne!(free, ground_along(&path, |x, _| x == 100));
+    }
+
+    /// In a Live Trial the guide starts ahead of the body in the room. So does the question whether it flies
+    /// on: from the other place a wall could be in the way.
+    #[test]
+    fn a_shot_outlasts_its_guide_from_where_the_guide_starts() {
+        let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.tick(16);
+        let (mut asked, mut differ) = (0, 0);
+        crate::play::with_net(|n| {
+            let sim = n.sim().unwrap();
+            let w = sim.artificers()[0];
+            for (dx, dy) in [(0, 0), (30, -40), (90, -60), (60, -100)] {
+                let at = Px {
+                    x: w.pos.x + dx,
+                    y: w.pos.y + dy,
+                };
+                let from = Some(sim::Pose { at, vx: 0, vy: 0 });
+                for slot in 0..sim::SLOTS as u8 {
+                    for aim in (0..65_535_u32).step_by(2_048) {
+                        let aim = aim as sim::Angle;
+                        let trace = |ticks, from| {
+                            let mut p = ShotPreview::default();
+                            sim.preview_guide_from(w.id, slot, aim, 100, ticks, from, &mut p)
+                                .is_ok()
+                                .then_some(p)
+                        };
+                        let Some(guide) = trace(36, from) else {
+                            continue;
+                        };
+                        let says = |from| {
+                            flies_on(&guide, 36, || {
+                                outlasts(sim, w.id, (slot, aim, 100), 36, from, guide.path.len())
+                            })
+                        };
+                        let truth = trace(200, from).is_some_and(|p| {
+                            !p.instant && guide.impact.is_none() && p.path.len() > guide.path.len()
+                        });
+                        // A path of one point for each tick may have ended in the last one.
+                        if guide.path.len() == 36 {
+                            continue;
+                        }
+                        assert_eq!(says(from), truth, "slot {slot} aim {aim} from {at:?}");
+                        asked += u32::from(guide.path.len() > 36);
+                        differ += u32::from(says(None) != truth);
+                    }
+                }
+            }
+        });
+        assert!(
+            asked > 0 && differ > 0,
+            "{asked} fast shots, {differ} wrong from the other place"
+        );
     }
 
     #[test]

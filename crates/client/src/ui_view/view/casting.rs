@@ -65,6 +65,7 @@ pub struct HudSelectionBar {
     pub stats_container: Entity,
     pub caption_text: Entity,
     pub last_selected: Option<QaId>,
+    pub last_keeps: bool,
     pub last_stats: Option<String>,
 }
 

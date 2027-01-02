@@ -17,6 +17,8 @@ const ENOUGH: u32 = 5;
 thread_local! {
     /// Read from the device once.
     static NEWCOMER: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Kept here as well: a browser may refuse to store anything.
+    static MATCHES: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 fn decide(matches: u32, cast: bool, met: bool) -> bool {
@@ -24,7 +26,13 @@ fn decide(matches: u32, cast: bool, met: bool) -> bool {
 }
 
 fn matches() -> u32 {
-    read(MATCHES_KEY).and_then(|n| n.parse().ok()).unwrap_or(0)
+    MATCHES.with(|m| {
+        let played = m
+            .get()
+            .unwrap_or_else(|| (read(MATCHES_KEY).and_then(|n| n.parse().ok())).unwrap_or(0));
+        m.set(Some(played));
+        played
+    })
 }
 
 /// Whether this player may still need to be shown something.
@@ -46,6 +54,7 @@ pub(crate) fn newcomer() -> bool {
 pub(crate) fn count_match() {
     let new = newcomer();
     let played = matches().saturating_add(1);
+    MATCHES.with(|m| m.set(Some(played)));
     write(MATCHES_KEY, &played.to_string());
     NEWCOMER.with(|n| n.set(Some(new && played < ENOUGH)));
 }
@@ -62,6 +71,12 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A browser that keeps nothing.
+    static BLOCKED: Cell<bool> = const { Cell::new(false) };
+}
+
 fn read(key: &'static str) -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -74,6 +89,10 @@ fn read(key: &'static str) -> Option<String> {
 }
 
 fn write(key: &'static str, value: &str) {
+    #[cfg(test)]
+    if BLOCKED.get() {
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
     if let Some(s) = storage() {
         let _ = s.set_item(key, value);
@@ -107,7 +126,10 @@ mod tests {
 
     #[test]
     fn the_fifth_match_ends_it_at_once_and_for_good() {
-        let open_again = || NEWCOMER.with(|n| n.set(None));
+        let open_again = || {
+            NEWCOMER.with(|n| n.set(None));
+            MATCHES.with(|m| m.set(None));
+        };
         assert!(newcomer());
         device_learns(CAST_KEY);
         for _ in 0..4 {
@@ -120,5 +142,17 @@ mod tests {
         assert!(!newcomer());
         open_again();
         assert!(!newcomer());
+    }
+
+    #[test]
+    fn five_matches_are_enough_where_nothing_can_be_stored() {
+        BLOCKED.set(true);
+        assert!(newcomer());
+        for _ in 0..4 {
+            count_match();
+            assert!(newcomer());
+        }
+        count_match();
+        assert!(read(MATCHES_KEY).is_none() && !newcomer());
     }
 }
