@@ -1088,15 +1088,14 @@ struct Scorecard {
     /// A Live Trial has no turns, so damage without an owner in the
     /// simulation belongs to the arena and not to its victim.
     live: bool,
-    // One bit per Artificer. In a turn match the KO can arrive many
-    // ticks after the lethal pulse, in a different call to record_tick.
-    weather_fatal: u16,
     storm_damage: u32,
     storm_kos: u16,
     /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
     credit: credit::LiveCredit,
     /// Turns: the seat that a falling piece counts for.
     last_cast: credit::LastCast<usize>,
+    /// Whose is what the finale's harm follows from. In a Live Trial only for one's own falls.
+    claims: credit::Claims,
 }
 
 impl Scorecard {
@@ -1122,13 +1121,26 @@ impl Scorecard {
             artificer_hp: hp,
             live: live::is_live_trial(world),
             full_tide: world.full_lava_tide(),
-            weather_fatal: 0,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
             last_cast: credit::LastCast::default(),
+            claims: credit::Claims::default(),
         };
         (score, owners)
+    }
+
+    /// A knockout in the finale of a match in turns. `lost` is health that a fall took and nobody has counted.
+    fn settle(&mut self, claim: Option<credit::Claim>, victim: usize, lost: u32) {
+        let by = claim.map(|c| usize::from(c.0.0));
+        if by == Some(victim) {
+            self.stats[victim].self_dmg += lost;
+        } else if let Some(b) =
+            by.filter(|&b| b < self.stats.len() && credited_opponent(&self.teams, b, victim))
+        {
+            self.stats[b].env += lost;
+            self.stats[b].kos = self.stats[b].kos.saturating_add(1);
+        }
     }
 
     fn record_tick(
@@ -1141,6 +1153,7 @@ impl Scorecard {
         // A rise can occur without an event: the warning preceded it.
         let full = world.full_lava_tide();
         let began = full && !self.full_tide;
+        self.claims.finale |= finale_at_work(world);
         let mut flags = RecordedTickFlags::default();
         if !events.is_empty() {
             flags = apply_match_events(self, events, owners, active, world.tick_count());
@@ -1247,6 +1260,12 @@ fn credited_opponent(teams: &[sim::TeamId], by: usize, victim: usize) -> bool {
         }
 }
 
+/// The Storm strikes or the lava rises ([`credit::Claims`]).
+pub(crate) fn finale_at_work(world: &Sim) -> bool {
+    let strikes = |age| age >= Sim::STORM_WARNING;
+    world.lava_tide_px() > 0 || world.storm_ticks().is_some_and(strikes)
+}
+
 /// Both score and cast log classify hits with a known owner by cause.
 /// A discharge is an Arc even when it uses the world's damage clock.
 pub(crate) fn direct_hit(cause: sim::DamageCause) -> bool {
@@ -1289,7 +1308,9 @@ fn apply_match_events(
             by < n_seats && seat_of(victim).is_some_and(|v| credited_opponent(teams, by, v))
         });
     }
+    m.claims.note(ev, tick);
     for e in ev {
+        m.claims.follow(e, tick);
         match *e {
             SimEvent::TurnBegan { seat, .. } => {
                 let s = usize::from(seat.0);
@@ -1333,20 +1354,7 @@ fn apply_match_events(
                         if !m.live || m.credit.rival(artificer, tick).is_none() {
                             m.storm_kos = m.storm_kos.saturating_add(1);
                         }
-                        // Turns normally give an unowned KO to the active player.
-                        // Live still awards the five-second assist and any life transfer.
-                        if !m.live {
-                            m.weather_fatal |=
-                                1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                        }
-                    }
-                    continue;
-                }
-                if m.full_tide && cause == sim::DamageCause::Tide && by.is_none() {
-                    // The player who last landed a hit didn't cause the
-                    // arena-wide heat. Neither did the victim.
-                    if credited == remaining {
-                        m.weather_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                        m.claims.finished(artificer, None);
                     }
                     continue;
                 }
@@ -1389,6 +1397,19 @@ fn apply_match_events(
                     .and_then(|v| m.stats[v].last_by)
                     .filter(|&b| b < m.stats.len());
                 let dmg = u32::from(credited);
+                if m.claims.finale || cause == sim::DamageCause::Tide {
+                    let last = credited == remaining;
+                    let claim = m.claims.harm(artificer, cause, by, last, tick);
+                    if by.is_none() {
+                        let owner = claim.map(|c| usize::from(c.0.0)).filter(|&b| b < n_seats);
+                        match owner {
+                            Some(b) if victim == Some(b) => m.stats[b].self_dmg += dmg,
+                            Some(b) => m.stats[b].env += dmg,
+                            None => {}
+                        }
+                        continue;
+                    }
+                }
                 if let Some(b) = explicit_by {
                     if victim == Some(b) {
                         m.stats[b].self_dmg += dmg;
@@ -1403,15 +1424,12 @@ fn apply_match_events(
                         }
                     }
                 } else {
-                    // Environmental, chain-reaction blast, status DoT, Inferno, contact hazard,
-                    // fall/slam, or Rising Lava Tide (`by: None`).
+                    // Environmental, chain-reaction blast, status DoT, Inferno, contact hazard
+                    // or fall/slam (`by: None`), before the finale.
                     let attributed_opponent = match cause {
                         sim::DamageCause::Status { .. } => last_attacker
                             .filter(|&b| Some(b) != victim)
                             .or_else(|| active.filter(|&a| Some(a) != victim)),
-                        sim::DamageCause::Tide => active
-                            .filter(|&a| Some(a) != victim)
-                            .or_else(|| last_attacker.filter(|&b| Some(b) != victim)),
                         _ => active.filter(|&a| Some(a) != victim).or_else(|| {
                             (!m.turn_cast)
                                 .then_some(last_attacker)
@@ -1439,15 +1457,16 @@ fn apply_match_events(
                 } else {
                     0
                 };
-                m.weather_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                 let killer = m.credit.take(artificer, tick);
+                let claim = m.claims.take(artificer, true, tick);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
                     if let Some((by, _)) = killer {
                         let by = &mut m.stats[usize::from(by.0)];
                         by.env += lost;
                         by.kos = by.kos.saturating_add(1);
-                    } else {
+                    } else if claim.is_none_or(|c| c.is_some_and(|c| usize::from(c.0.0) == v)) {
+                        // Before the finale a fall is one's own.
                         m.stats[v].self_dmg += lost;
                     }
                 }
@@ -1459,6 +1478,7 @@ fn apply_match_events(
             }
             SimEvent::Knockout { artificer, .. } => {
                 let _ = take_hp(&mut m.artificer_hp, artificer);
+                let claim = m.claims.take(artificer, false, tick);
                 let crushed = m.last_cast.take(artificer);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
@@ -1469,10 +1489,8 @@ fn apply_match_events(
                         }
                         continue;
                     }
-                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.weather_fatal & bit != 0 {
-                        m.weather_fatal &= !bit;
-                        m.stats[v].last_by = None;
+                    if let Some(claim) = claim {
+                        m.settle(claim, v, 0);
                         continue;
                     }
                     let active = m
@@ -1490,6 +1508,7 @@ fn apply_match_events(
             }
             SimEvent::RingOut { artificer, .. } => {
                 let lost = take_hp(&mut m.artificer_hp, artificer);
+                let claim = m.claims.take(artificer, true, tick);
                 let crushed = m.last_cast.take(artificer);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
@@ -1500,10 +1519,8 @@ fn apply_match_events(
                         }
                         continue;
                     }
-                    let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.weather_fatal & bit != 0 {
-                        m.weather_fatal &= !bit;
-                        m.stats[v].last_by = None;
+                    if let Some(claim) = claim {
+                        m.settle(claim, v, u32::from(lost));
                         continue;
                     }
                     let active = m
@@ -5514,6 +5531,8 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod finale_bots;
+    mod finale_score;
     mod leader_replay;
     mod outdated_page;
     mod pick_delivery;
@@ -10905,11 +10924,11 @@ pub(crate) mod tests {
             artificer_hp: vec![hp; names.len()],
             live: false,
             full_tide: false,
-            weather_fatal: 0,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
             last_cast: credit::LastCast::default(),
+            claims: credit::Claims::default(),
         }
     }
 
@@ -11750,7 +11769,8 @@ pub(crate) mod tests {
         let hl = highlight(&rows_of(&m, 600), &[]);
         assert_eq!(hl, "Heaviest Hand: Player · 120 damage");
 
-        // (c) Self-plunge into Rising Lava Tide with zero prior opponent hits -> self_dmg (not Cold Feet).
+        // (c) The rising lava reaches everybody. On one's own turn, with no rival's hit before it, it is
+        // nobody's: not self-damage.
         let mut m = test_match(&["Player", "Easy Bot"], 120);
         let ev = vec![
             SimEvent::TurnBegan {
@@ -11772,13 +11792,10 @@ pub(crate) mod tests {
             },
         ];
         apply_match_events(&mut m, &ev, &seat_map, Some(0), 700);
-        assert_eq!(m.stats[0].self_dmg, 120);
+        assert_eq!(m.stats[0].self_dmg, 0);
         assert_eq!(m.stats[1].kos, 0);
         let hl = highlight(&rows_of(&m, 700), &[]);
-        assert!(
-            !hl.contains("Cold Feet") && hl.contains("120 self-damage"),
-            "lava self-plunge must not report Cold Feet, got: {hl}"
-        );
+        assert!(hl.starts_with("Cold Feet"), "{hl}");
 
         // (d) Ring-out KO with zero prior damage credits env damage + KO to the active opponent.
         let mut m = test_match(&["Player", "Easy Bot"], 120);
