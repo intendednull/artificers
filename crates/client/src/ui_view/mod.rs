@@ -112,6 +112,7 @@ impl Plugin for UiViewPlugin {
                 (
                     wardrobe_preview::animate.after(sync),
                     view::run_out_pass.after(sync),
+                    view::light_the_rest.after(sync),
                 ),
             );
     }

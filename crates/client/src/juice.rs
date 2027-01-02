@@ -4059,6 +4059,34 @@ fn ease_from_body(path: &mut [Px], gap: Px, every: usize, wall: impl Fn(i32, i32
     }
 }
 
+/// Gust Wave reaches this far to either side of the aim (`sim::swift`, `GUST_COS`).
+const GUST_HALF_ANGLE: f32 = std::f32::consts::FRAC_PI_6;
+
+/// The fan that a Gust Wave fills, and three strokes of wind that run outwards in it. `from` and the marks
+/// are in cells with y down, like `way`. `t` in seconds; `None` leaves the strokes where they are.
+fn gust_marks(from: Vec2, way: Vec2, range: f32, t: Option<f32>, mut dot: impl FnMut(Vec2, bool)) {
+    let at = |angle: f32, far: f32| from + Vec2::from_angle(angle).rotate(way) * far;
+    let edge = (range / 9.) as i32;
+    for side in [-1., 1.] {
+        for i in 1..=edge {
+            dot(
+                at(side * GUST_HALF_ANGLE, range * i as f32 / edge as f32),
+                false,
+            );
+        }
+    }
+    for i in -3..=3 {
+        dot(at(GUST_HALF_ANGLE * i as f32 / 4., range), false);
+    }
+    for (i, side) in [-0.55, 0., 0.55].into_iter().enumerate() {
+        let part = t.map_or(0.5, |t| (t * 1.1 + i as f32 * 0.37).fract());
+        let far = 14. + part * (range - 30.);
+        for k in 0..5 {
+            dot(at(side * GUST_HALF_ANGLE, far + k as f32 * 2.5), true);
+        }
+    }
+}
+
 /// What a guide was drawn for. Nothing about it changes while these stay the same.
 type AimKey = (u64, u8, sim::Angle, u8, Px);
 
@@ -4470,6 +4498,36 @@ fn aim_arc(
             };
             arc.push(c, sz, 0.0, col);
         }
+    }
+    // Swift casts at full power at once, so its fan shows for as long as it is in hand.
+    let gusts = cfg.local_input
+        && cfg.fx.juice
+        && input.swift_armed()
+        && !lab.as_deref().is_some_and(crate::hub::Lab::active)
+        && !actors.stand_in
+        && actors.turn.is_some_and(|t| match t.phase {
+            TurnPhase::Sandbox => true,
+            TurnPhase::Action => !t.swift_used,
+            _ => false,
+        })
+        && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false));
+    if gusts
+        && let Some(w) = actors.active()
+        && let Some(seat) = w.seat
+        && let Some(book) = actors.books.get(usize::from(seat.0))
+        && let Some(u) = data.tables.utilities.get(usize::from(book.swift.0))
+        && u.kind == sim::tables::UtilityKind::Gust
+    {
+        let way = Vec2::new(input.aim_dir.x, -input.aim_dir.y).normalize_or(Vec2::X);
+        let t = (time.as_ref())
+            .filter(|_| !cfg.fx.reduced_flash)
+            .map(|t| t.elapsed_secs_wrapped());
+        let from = px(actors.launch(w));
+        gust_marks(from, way, f32::from(u.range), t, |p, wind| {
+            let c = cell_to_world(p.round(), actors.size) + Vec2::new(0.5, -0.5);
+            arc.push(c, Vec2::splat(3.), 0., ink);
+            arc.push(c, Vec2::ONE, 0., if wind { Color::WHITE } else { pale });
+        });
     }
     // This stays visible for the owner and spectators after the aim arc disappears.
     let mut marker = |x: i32, y: i32, w: i32, h: i32, rgb: [u8; 3]| {
@@ -4925,6 +4983,35 @@ mod tests {
         assert!((14..=16).contains(&shown.len()), "{shown:?}");
         assert!(shown.windows(2).all(|w| w[1] - w[0] == shown[1] - shown[0]));
         assert!(marks.len() <= 24 + 16 * 12);
+    }
+
+    #[test]
+    fn the_fan_of_a_gust_covers_what_the_gust_reaches() {
+        let from = Vec2::new(100., 100.);
+        for way in [Vec2::X, Vec2::NEG_X, Vec2::NEG_Y, Vec2::new(0.6, 0.8)] {
+            for t in [None, Some(0.), Some(0.4), Some(7.7)] {
+                let (mut edge, mut wind) = (Vec::new(), Vec::new());
+                gust_marks(from, way, 70., t, |p, streak| {
+                    if streak { &mut wind } else { &mut edge }.push(p - from);
+                });
+                assert_eq!(wind.len(), 15);
+                assert!(edge.len() < 40);
+                for d in edge.iter().chain(&wind) {
+                    assert!(d.length() <= 70.01, "{d}");
+                    assert!(
+                        d.normalize().dot(way) >= GUST_HALF_ANGLE.cos() - 1e-3,
+                        "{d}"
+                    );
+                }
+                // It is as long and as wide as the sim's own.
+                assert!(edge.iter().any(|d| d.length() > 69.));
+                let widest = edge
+                    .iter()
+                    .map(|d| d.normalize().dot(way))
+                    .fold(1., f32::min);
+                assert!((widest - 14_189. / 16_384.).abs() < 1e-3, "{widest}");
+            }
+        }
     }
 
     #[test]
