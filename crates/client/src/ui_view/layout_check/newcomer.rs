@@ -56,8 +56,7 @@ fn every_pause_and_settings_page_stays_inside_its_window() {
                 let mut c = core::Core::with_mode(Mode::Real);
                 c.manual_clock = true;
                 if practice {
-                    c.act(click(ids::STATION_HUB_SIMULATOR));
-                    c.act(click(ids::BTN_TITLE_SANDBOX));
+                    c.act(click(ids::STATION_HUB_PRACTICE));
                     c.tick(16);
                 } else {
                     crate::play::tests::quick_duel(&mut c, 0);
@@ -259,4 +258,68 @@ fn the_wheel_moves_the_rune_library_under_the_pointer_and_nothing_else() {
         app.update();
         assert_eq!(scrolled() > 0., moves, "pointer at {at}");
     }
+}
+
+/// A tap on the doorway did nothing on a phone, where nobody can walk through it.
+#[test]
+fn the_doorway_takes_a_tap_and_leaves_the_world_table_alone() {
+    use ui::shell::Storage;
+    for (w, h, side) in [
+        (568., 320., 59.),
+        (568., 320., 0.),
+        (640., 360., 59.),
+        (800., 360., 44.),
+        (932., 430., 59.),
+        (1280., 720., 0.),
+    ] {
+        let size = Vec2::new(w, h);
+        let desktop = w > 1000.;
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+        c.layout_override = Some(if desktop {
+            LayoutMode::Desktop
+        } else {
+            LayoutMode::CompactTouch
+        });
+        c.safe_area = safe;
+        c.manual_clock = true;
+        core::with(|slot| *slot = c);
+        let mut app = phone(size, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        let (door, table) = core::with(|c| {
+            let at = |id: ids::FixedId| c.bounds.get(&id.id()).copied();
+            (at(ids::STATION_HUB_PRACTICE), at(ids::STATION_HUB_WORLDS))
+        });
+        let at = format!("{w}x{h} cut {side}");
+        let (door, table) = (door.expect("a doorway"), table.expect("a table"));
+        assert!(door.w >= 44 && door.h >= 44, "{at}: {door:?}");
+        assert!((door.x + door.w) as f32 <= w - side + 1., "{at}: {door:?}");
+        assert!(!overlap(door, table), "{at}: {door:?} over {table:?}");
+    }
+}
+
+/// The yard called everybody Artificer.
+#[test]
+fn practice_calls_the_player_by_name() {
+    use ui::shell::Storage;
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Pim");
+    c.shell.act(UiAction::Loaded {
+        key: ui::model::keys::DISPLAY_NAME.into(),
+        bytes: Some(b"Pim".to_vec()),
+    });
+    c.act(UiAction::Click(ids::STATION_HUB_PRACTICE.id()));
+    c.tick(32);
+    let names: Vec<String> = (c.shell.model.hud_facts().artificers.iter())
+        .map(|a| a.name.clone())
+        .collect();
+    assert!(names.contains(&"Pim".to_owned()), "{names:?}");
+    assert!(!names.contains(&"Artificer".to_owned()), "{names:?}");
 }

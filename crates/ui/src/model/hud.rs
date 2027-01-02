@@ -462,6 +462,7 @@ impl UiModel {
             UiEffect::StartLocal {
                 start: Box::new(start),
                 blobs: vec![blob],
+                name: self.profile_name.clone(),
             },
             UiEffect::Sandbox(SandboxOp::NoCooldowns(no_cooldowns)),
         ]

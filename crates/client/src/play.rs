@@ -803,11 +803,15 @@ impl proto::LockstepSim for RoomSim {
     }
     fn tick(&mut self, input: TickInput, events: &mut Vec<SimEvent>) {
         let first = events.len();
+        let before = self.world.turn();
         self.world.tick(input, events);
         self.record_tick(
             &events[first..],
             self.world.turn().active_seat.map(|s| usize::from(s.0)),
         );
+        self.flags.time_up = before
+            .active_seat
+            .filter(|_| ran_out(&before, &self.world.turn()));
     }
 
     fn is_live(&self) -> bool {
@@ -931,6 +935,8 @@ enum Link {
 
 /// Real-time Trial Lab sandbox runtime (zero network, no turns, instant respawn & reset).
 struct SandboxRuntime {
+    /// The player alone in here. A shared Practice brings its own names.
+    name: String,
     shared: practice::Shared,
     init: MatchInit,
     sim: Sim,
@@ -1222,11 +1228,23 @@ struct RecordedTickFlags {
     sudden_death_began: bool,
     turn_warning: bool,
     full_tide_began: bool,
+    /// Whose clock ran out before they cast or passed.
+    time_up: Option<SeatId>,
 }
 
 /// The first seconds of a Live Trial, for whoever has never finished one.
 const LIVE_BEGINS: &str = "Everyone plays at once";
 pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
+
+/// Whether the time to cast ended with this tick and nothing else ended the turn. A pass in the very last tick
+/// looks the same.
+fn ran_out(before: &sim::TurnView, after: &sim::TurnView) -> bool {
+    before.phase == TurnPhase::Action
+        && after.phase == TurnPhase::TurnResolve
+        && before.ticks_left.is_some_and(|left| left <= 1)
+}
+
+pub(crate) const TIME_UP: &str = "Time’s up!";
 
 /// The callout one tick raises, and how long it shows in milliseconds. A frame that runs a
 /// backlog skips the callouts of its older ticks, which are stale by the time it is drawn. The
@@ -1236,6 +1254,7 @@ fn tick_callout(
     skipped: bool,
     calamity: Option<sim::Calamity>,
     your_turn: bool,
+    your_time_up: bool,
 ) -> Option<(&'static str, u32)> {
     if flags.full_tide_began {
         Some((FINAL_TIDE_ALERT, 2_000))
@@ -1255,7 +1274,7 @@ fn tick_callout(
             _ => ("SUDDEN DEATH!", 3_000),
         })
     } else {
-        your_turn.then_some(("Your Turn!", 900))
+        (your_turn.then_some(("Your Turn!", 900))).or(your_time_up.then_some((TIME_UP, 1_500)))
     }
 }
 
@@ -1776,7 +1795,7 @@ impl Net {
 
     /// Opens a real-time local Trial Lab sandbox (`MatchMode::Sandbox`) running directly on `Sim`
     /// with cooldowns OFF by default, instant respawn on death, and an initial target dummy.
-    fn open_sandbox(start: &sim::MatchStart, blobs: &[Vec<u8>]) -> Result<Net, String> {
+    fn open_sandbox(start: &sim::MatchStart, blobs: &[Vec<u8>], name: &str) -> Result<Net, String> {
         let tables = real_catalog().tables.clone();
         let level_blob = crate::hub::sluice::level()
             .to_blob()
@@ -1810,14 +1829,14 @@ impl Net {
         let mut net = Net::new(
             Link::Sandbox,
             "SANDBOX",
-            "Artificer",
+            name,
             TransportKind::Local,
             dummy_connect,
         );
         net.generation = next_generation();
         net.m = Some(Match {
             info: MatchInfo::from_init(&init),
-            names: vec!["Artificer".into()],
+            names: vec![name.to_owned()],
             kinds: vec![SeatKind::Human],
             local: vec![SeatId(0)],
             ctls: vec![Controller::new(SeatId(0))],
@@ -1839,6 +1858,7 @@ impl Net {
             live_controls: Default::default(),
         });
         net.sandbox = Some(SandboxRuntime {
+            name: name.to_owned(),
             shared: practice::Shared::default(),
             init,
             sim,
@@ -3197,7 +3217,8 @@ impl Net {
         catch_up::mark_walking_tick(&mut stats, t.phase, t.ticks_in_phase);
         let calamity = self.m.as_ref().and_then(|m| m.calamity);
         let mine = flags.turn_began.is_some_and(|s| self.human_seat(s));
-        let now = tick_callout(&flags, catching_up, calamity, mine);
+        let late = flags.time_up.is_some_and(|s| self.human_seat(s));
+        let now = tick_callout(&flags, catching_up, calamity, mine, late);
         if let Some((text, ms)) = now {
             self.show_callout(text, ms);
         }
@@ -3212,7 +3233,7 @@ impl Net {
                 callout: None,
             });
         } else {
-            let later = tick_callout(&flags, false, calamity, mine).filter(|_| now.is_none());
+            let later = tick_callout(&flags, false, calamity, mine, late).filter(|_| now.is_none());
             self.held.push(catch_up::Shown {
                 tick,
                 stats,
@@ -5142,7 +5163,7 @@ impl SimService for ClientSim {
         self.stub.start_sandbox();
     }
 
-    fn start_sandbox_local(&mut self, start: &sim::MatchStart, blobs: &[Vec<u8>]) {
+    fn start_sandbox_local(&mut self, start: &sim::MatchStart, blobs: &[Vec<u8>], name: &str) {
         if self.mode == Mode::Stub {
             self.real = false;
             self.stub.start_sandbox();
@@ -5157,7 +5178,7 @@ impl SimService for ClientSim {
         {
             return;
         }
-        match Net::open_sandbox(start, blobs) {
+        match Net::open_sandbox(start, blobs, name) {
             Ok(mut net) => {
                 net.saved_skin = self.saved_skin.clone();
                 net.skins = vec![self.saved_skin.get()];
@@ -12177,6 +12198,37 @@ pub(crate) mod tests {
         assert_eq!(m.stats[1].out_at, Some(600));
     }
 
+    /// The clock ran out while somebody was still aiming, and all they read was "Resolving...". Passing says nothing.
+    #[test]
+    fn the_screen_says_when_time_is_up_but_not_after_a_pass() {
+        for passes in [false, true] {
+            let mut c = Core::with_mode(Mode::Real);
+            quick_duel(&mut c, 0);
+            let human = with_net(|n| n.local_human_seat()).flatten();
+            let mut told = false;
+            let mut ended = false;
+            for _ in 0..4_000 {
+                c.tick(16);
+                let facts = c.shell.model.hud_facts().clone();
+                if facts.active_seat != human {
+                    continue;
+                }
+                if passes && facts.phase == Some(TurnPhase::Action) {
+                    set_human(|h| h.end_turn = true);
+                }
+                told |= facts.callout.as_deref() == Some(TIME_UP);
+                if facts.phase == Some(TurnPhase::TurnResolve) {
+                    ended = true;
+                    if told || facts.ticks_left == Some(0) {
+                        break;
+                    }
+                }
+            }
+            assert!(ended, "the turn never ended, passes {passes}");
+            assert_eq!(told, !passes, "passes {passes}");
+        }
+    }
+
     #[test]
     fn a_slow_page_still_gets_the_final_tide_alert() {
         // A phone a few frames behind ran the tick that began the full tide in the middle of a
@@ -12191,15 +12243,15 @@ pub(crate) mod tests {
             ..Default::default()
         };
         for skipped in [false, true] {
-            let (text, ms) = tick_callout(&began, skipped, tide, false).unwrap();
+            let (text, ms) = tick_callout(&began, skipped, tide, false, false).unwrap();
             assert_eq!((text, ms), (FINAL_TIDE_ALERT, 2_000));
         }
         // Everything else goes stale, so a backlog never bursts old banners.
-        assert!(tick_callout(&rising, false, tide, true).is_some());
-        assert!(tick_callout(&rising, true, tide, true).is_none());
+        assert!(tick_callout(&rising, false, tide, true, false).is_some());
+        assert!(tick_callout(&rising, true, tide, true, false).is_none());
         let quiet = RecordedTickFlags::default();
-        assert!(tick_callout(&quiet, false, tide, true).is_some());
-        assert!(tick_callout(&quiet, true, tide, true).is_none());
+        assert!(tick_callout(&quiet, false, tide, true, false).is_some());
+        assert!(tick_callout(&quiet, true, tide, true, false).is_none());
         // It also replaces the Sudden Death banner that is still showing.
         let mut c = Core::with_mode(Mode::Real);
         quick_duel(&mut c, 0);
