@@ -709,13 +709,7 @@ fn drive_camera(
     }
 
     // Pixels per cell: fit the whole arena (plus border) at 1×, then zoom.
-    // The overview for a respawn stands above a phone's spell bar: what lies behind it takes no tap.
-    let high = if picking {
-        view.y - room.bottom
-    } else {
-        view.y
-    };
-    let fit = (view.x / (gw + 2.0)).min(high / (gh + 2.0));
+    let fit = (view.x / (gw + 2.0)).min(view.y / (gh + 2.0));
     let mut ppc = fit * if rig.picking { 1.0 } else { rig.zoom };
     // Whole pixels per cell keep the art crisp, but a Large map on a phone needs less than
     // one pixel per cell to fit: the pick overview takes the exact fit.
@@ -820,8 +814,8 @@ pub(crate) fn phone_room(c: &crate::ui_view::core::Core, view: Vec2) -> Room {
     }
     let safe = c.safe_area;
     let (top, bottom) = match m.screen() {
-        // Whoever watches has no spells.
-        Screen::Match { .. } if m.watching() => (TURN_DISPLAY, 0.),
+        // Whoever watches has no spells, and the bar goes while a player is down and picks a landing place.
+        Screen::Match { .. } if m.watching() || m.live_sidelined() => (TURN_DISPLAY, 0.),
         Screen::Match { .. } => (TURN_DISPLAY, SPELL_BAR + safe.bottom),
         Screen::Replay if view.x - safe.left - safe.right < 600. => (80., 114. + safe.bottom),
         Screen::Replay => (58., 66. + safe.bottom),
@@ -1063,29 +1057,6 @@ mod tests {
                     let at = format!("row {row} of {gh} on {view}: {screen}");
                     assert!(screen.y <= view.y - room.bottom, "{at}");
                     assert!(screen.y >= room.top, "{at}");
-                    assert_eq!(rig.screen_to_cell(screen, size), Some(cell), "{at}");
-                }
-            }
-        }
-    }
-
-    /// The overview in which a player picks the next landing place shows all of it above the bar.
-    #[test]
-    fn the_respawn_overview_keeps_every_cell_out_of_the_spell_bar() {
-        for (view, room) in phones() {
-            for size in [(512u16, 288u16), (1024, 576)] {
-                let (gw, gh) = (f32::from(size.0), f32::from(size.1));
-                let ppc = (view.x / (gw + 2.)).min((view.y - room.bottom) / (gh + 2.));
-                let center = Vec2::new(0., rests_at(room, gh, view.y, ppc, &[]));
-                let rig = rig(center, ppc, view);
-                for cell in [
-                    IVec2::ZERO,
-                    IVec2::new(size.0 as i32 - 1, size.1 as i32 - 1),
-                ] {
-                    let d = (cell_to_world(cell.as_vec2() + 0.5, size) - center) * ppc;
-                    let screen = view * 0.5 + Vec2::new(d.x, -d.y);
-                    let at = format!("{cell} of {size:?} on {view}: {screen}");
-                    assert!(screen.y >= 0. && screen.y <= view.y - room.bottom, "{at}");
                     assert_eq!(rig.screen_to_cell(screen, size), Some(cell), "{at}");
                 }
             }

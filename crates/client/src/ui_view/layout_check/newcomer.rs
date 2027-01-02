@@ -388,6 +388,21 @@ fn the_camera_knows_where_a_phones_turn_display_and_spell_bar_are() {
             }
         }
         assert_eq!(spells, sim::SLOTS, "{at}");
+        // Down in a Live Trial, the whole window is there to pick a landing place.
+        let down = core::with(|c| {
+            let mut facts = c.shell.model.hud_facts().clone();
+            facts.phase = Some(sim::TurnPhase::Sandbox);
+            facts.live = Some(HudLive {
+                lives: 3,
+                down_ticks: Some(60),
+                ..default()
+            });
+            (c.shell.model).update(UiAction::HudFacts(Box::new(facts)));
+            let bar = (c.shell.snapshot_arc().nodes.keys())
+                .any(|id| id.as_str().starts_with("btn.hud.spell."));
+            (crate::camera::phone_room(c, size).bottom, bar)
+        });
+        assert_eq!(down, (0., false), "{at}");
     }
 }
 

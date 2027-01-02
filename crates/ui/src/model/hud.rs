@@ -914,7 +914,7 @@ impl UiModel {
     }
 
     /// In a Live Trial: the local Artificer is down or out, so it can neither move nor cast.
-    fn live_sidelined(&self) -> bool {
+    pub fn live_sidelined(&self) -> bool {
         self.hud
             .facts
             .live
