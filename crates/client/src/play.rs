@@ -1132,6 +1132,7 @@ impl Scorecard {
 
     /// A knockout in the finale of a match in turns. `lost` is health that a fall took and nobody has counted.
     fn settle(&mut self, claim: Option<credit::Claim>, victim: usize, lost: u32) {
+        self.stats[victim].last_by = None;
         let by = claim.map(|c| usize::from(c.0.0));
         if by == Some(victim) {
             self.stats[victim].self_dmg += lost;
