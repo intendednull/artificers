@@ -154,6 +154,14 @@ assert.match(plain(await lose(...MATCH)),/SEAT IS SAVED.*rejoin by yourself/);
 assert.match(plain(await lose(...MATCH,{feedback:true})),/SEAT IS SAVED.*straight back in.*Reload & Rejoin/);
 assert.match(plain(await lose('screen.match_hud',2)),/no way back into this match/);
 assert.match(plain(await lose('screen.title',0,{modal:true})),/Reload to carry on/);
+// The room hasn't answered yet: no promise, and the page still reloads by itself.
+assert.match(plain(await lose('screen.match_hud',3,{feedback:true,owns:()=>true})),/picture\. Reload to carry on\. \| Reload$/);
+values.clear();
+const asking = await lose('screen.match_hud',3,{owns:()=>true});
+assert.match(plain(asking),/Restoring the picture… \| Reload$/);
+asking.restore();
+assert.equal(asking.count(),1);
+values.clear();
 // Another tab takes the seat or forgets it, before the picture goes or while the dialog stands there.
 assert.match(plain(await lose(...MATCH,{owns:()=>false})),/no way back into this match.*Reload$/);
 assert.match(plain(await lose('screen.lobby_room',1,{owns:()=>false})),/Reload to carry on/);

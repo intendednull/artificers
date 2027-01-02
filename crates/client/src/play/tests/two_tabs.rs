@@ -313,18 +313,24 @@ fn a_page_that_is_catching_up_knows_how_long_the_relay_lets_it_back() {
     let (room, token) = load().unwrap();
     t.theo.rejoin_stored(&room, token);
     let most = (proto::LIVE_LOG_RING_TICKS - gone) * 1_000 / sim::TICKS_PER_SECOND;
-    let mut behind = 0;
+    assert!(!crate::play::lifecycle_info().welcomed);
+    let (mut behind, mut early) = (0, 0);
     for _ in 0..200 {
         t.run(1);
-        if let Some((_, left)) = crate::play::lifecycle_info().rejoin {
-            let here = with_net(|n| ticks(n)).unwrap();
-            assert!(
-                left <= most,
-                "{left} ms at tick {here}, the room was at {gone}"
-            );
-            behind += u32::from(here + 300 < gone);
+        let info = crate::play::lifecycle_info();
+        if !info.welcomed {
+            continue;
         }
+        let here = with_net(|n| ticks(n)).unwrap();
+        let (_, left) = (info.rejoin).unwrap_or_else(|| panic!("no limit at tick {here}"));
+        assert!(
+            left <= most,
+            "{left} ms at tick {here}, the room was at {gone}"
+        );
+        behind += u32::from(here + 300 < gone);
+        early += u32::from(!info.in_match);
     }
+    println!("{early} frames between Welcome and the match, {behind} far behind");
     assert!(behind > 0, "the page was never behind");
 }
 

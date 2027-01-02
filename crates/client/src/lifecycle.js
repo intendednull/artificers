@@ -22,6 +22,7 @@ let reloading = false;
 const QUALITY_KEY = 'artificers.quality.v1';
 
 // Overlay mode pushed by Rust: 0 = menu/idle, 1 = relay room/match (auto-rejoin), 2 = local/P2P match.
+// 3 = a stored seat that the relay hasn't confirmed yet.
 let overlayMode = 0;
 // Until when the relay lets this page back into its match (`Date.now()`). No limit but in a Live Trial.
 let rejoinUntil = Infinity;
@@ -79,7 +80,7 @@ function safeToReload() {
       }
     }
     if (!ownsSeatFn?.()) return false;
-    return overlayMode === 1 && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');
+    return (overlayMode === 1 || overlayMode === 3) && (screen === 'screen.match_hud' || screen === 'screen.lobby_room');
   } catch {
     return false;
   }
@@ -246,6 +247,7 @@ function ensureOverlay() {
 
 // What a reload does now: while the dialog stands there, another tab can take the seat or forget it.
 function modeNow() {
+  if (overlayMode === 3) return 0; // The room hasn't answered: nothing to promise.
   if (overlayMode !== 1) return overlayMode;
   try {
     if (ownsSeatFn?.()) return 1;

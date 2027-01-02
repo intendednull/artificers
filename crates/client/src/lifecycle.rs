@@ -182,7 +182,7 @@ struct LifecycleState {
     told_rejoin_end: Option<RejoinEnd>,
 }
 
-/// When the relay stops letting this page back into one match, named by its seed.
+/// When the relay stops letting this page back into one match, named by its room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RejoinEnd {
     of: u64,
@@ -201,10 +201,12 @@ impl RejoinEnd {
     }
 }
 
-/// What a reload would do to this page: 0 nothing is lost, 1 it comes back by its stored seat, 2 it is out of its match.
+/// What a reload would do to this page: 0 nothing is lost, 1 it comes back by its stored seat, 2 it is out of its match,
+/// 3 it tries its stored seat again, of which the room has said nothing yet.
 fn overlay_mode(info: crate::play::SessionLifecycle, owns_seat: bool, on_match_screen: bool) -> u8 {
     if info.is_relay {
         match info {
+            _ if owns_seat && !info.welcomed => 3,
             _ if owns_seat => 1,
             // Another tab took or forgot the seat, or the browser stores nothing.
             _ if info.in_match && !info.watching => 2,
@@ -811,6 +813,7 @@ mod tests {
             in_room: true,
             in_match: true,
             is_relay: true,
+            welcomed: true,
             ..Default::default()
         };
         let watching = SessionLifecycle {
@@ -820,6 +823,10 @@ mod tests {
         let lobby = SessionLifecycle {
             in_match: false,
             ..online
+        };
+        let asking = SessionLifecycle {
+            welcomed: false,
+            ..lobby
         };
         let local = SessionLifecycle {
             is_relay: false,
@@ -831,6 +838,8 @@ mod tests {
             (watching, false, 0),
             (lobby, true, 1),
             (lobby, false, 0),
+            (asking, true, 3),
+            (asking, false, 0),
             (local, false, 2),
         ] {
             assert_eq!(

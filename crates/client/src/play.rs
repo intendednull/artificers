@@ -622,8 +622,10 @@ pub struct SessionLifecycle {
     pub is_relay: bool,
     /// Looks on without a seat.
     pub watching: bool,
-    /// The match whose way back closes, by its seed, and how long a reloaded page would still be let in.
-    /// `None`: no limit.
+    /// The room has answered: only now is it known whether the stored seat is worth anything.
+    pub welcomed: bool,
+    /// The room whose trial lets nobody back after a while, and how long a reloaded page would still be let in.
+    /// `None`: no limit. A page plays one match in a room.
     pub rejoin: Option<(u64, u32)>,
 }
 
@@ -644,20 +646,25 @@ pub fn owns_saved_relay_seat() -> bool {
 pub fn lifecycle_info() -> SessionLifecycle {
     with_net(|n| {
         let in_match = n.m.as_ref().is_some_and(|m| !m.over_sent);
+        let lobby = n.session.lobby();
+        // From Welcome on, while the map and the start are still on their way.
+        let trial = lobby.is_some_and(|l| l.started && l.config.mode == MatchMode::Live)
+            && (in_match || n.m.is_none())
+            && !n.session.watching();
+        let heard = n.session.lockstep().map_or(0, |ls| {
+            (ls.sim().tick_count()).saturating_add(ls.live_buffered_ticks())
+        });
+        let told = n.session.welcome_log_end().saturating_sub(1);
+        let told = told.saturating_mul(proto::BUNDLE_TICKS);
+        let code = n.session.watch_room().0.bytes();
+        let room = code.fold(0, |id, b| (id << 8) | u64::from(b));
         SessionLifecycle {
             in_room: true,
             in_match,
             is_relay: n.transport_kind == TransportKind::Relay,
             watching: n.session.watching(),
-            rejoin: (n.session.lockstep())
-                .filter(|ls| in_match && !n.session.watching() && live::is_live_trial(ls.sim()))
-                .zip(n.init.borrow().as_ref())
-                .map(|(ls, init)| {
-                    let heard = (ls.sim().tick_count()).saturating_add(ls.live_buffered_ticks());
-                    let told = n.session.welcome_log_end().saturating_sub(1);
-                    let told = told.saturating_mul(proto::BUNDLE_TICKS);
-                    (init.seed, rejoin_ms(heard.max(told)))
-                }),
+            welcomed: lobby.is_some(),
+            rejoin: trial.then(|| (room, rejoin_ms(heard.max(told)))),
         }
     })
     .unwrap_or_default()
