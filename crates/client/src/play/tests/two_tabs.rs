@@ -816,6 +816,30 @@ fn the_lab_offers_the_way_back_to_a_stored_seat() {
     drop(first);
 }
 
+/// The server is slow to answer, and the player does something else meanwhile. The other tab is still playing.
+#[test]
+fn doing_something_else_on_the_way_back_keeps_the_other_tabs_seat() {
+    let other = RoomCode(OTHER.into());
+    for way in ["create", "join", "watch", "leave"] {
+        let mut t = Table::new(DUEL_OF_THREE);
+        let seat = load();
+        let first = NET.with(|n| n.borrow_mut().take());
+        t.theo = Core::with_mode(Mode::Real);
+        t.run(2);
+        t.theo.act(UiAction::Click(ui::ids::BTN_SEAT_RETURN.id()));
+        let rooms = &mut t.theo.shell.rooms;
+        assert!(rooms.rejoining_seat(), "{way}");
+        match way {
+            "create" => drop(rooms.create("Theo", MatchMode::Duel, RoomTransport::Relay)),
+            "join" => drop(rooms.join(&other, "Theo")),
+            "watch" => drop(rooms.watch(&other, "Theo")),
+            _ => rooms.leave(),
+        }
+        assert!(seat.is_some() && load() == seat, "{way}");
+        drop(first);
+    }
+}
+
 /// Two pages with one seat throw each other out, until the one that was asked for gives up.
 #[test]
 fn a_page_whose_seat_was_taken_on_purpose_does_not_take_it_back() {

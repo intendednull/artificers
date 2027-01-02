@@ -42,11 +42,12 @@ function grab(name, options) {
       if (lock && wanted === name) return new Promise((release) => { letGo = release; });
     };
     // A browser that forbids locks here is as good as one without.
-    const fail = () => {
-      if (!held) done(true);
-      else if (wanted === name) { stolen = true; letGo = null; }
+    const fail = (e) => {
+      const taken = held || e?.name === 'AbortError';
+      done(!taken);
+      if (taken && wanted === name) { stolen = true; letGo = null; }
     };
-    try { locks.request(name, options, keep).catch(fail); } catch { fail(); }
+    try { locks.request(name, options, keep).catch(fail); } catch (e) { fail(e); }
   });
 }
 

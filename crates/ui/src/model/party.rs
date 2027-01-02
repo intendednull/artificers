@@ -2944,6 +2944,27 @@ mod tests {
     }
 
     #[test]
+    fn a_leader_who_goes_on_in_another_tab_keeps_the_room_for_the_party() {
+        for replaced in [true, false] {
+            let mut f = Friends::new(&["Mara", "Theo"]);
+            f.open_room(0);
+            f.wait(1);
+            f.click(1, ids::BTN_PARTY_FOLLOW_CANCEL);
+            assert_eq!(f.inside(0), [0], "alone in the party's room");
+            let out = f.ui[0].update(if replaced {
+                UiAction::RoomReplacedInAnotherTab
+            } else {
+                UiAction::Click(ids::BTN_LOBBY_LEAVE.id())
+            });
+            let cleared =
+                (out.iter()).any(|e| matches!(e, UiEffect::Party(PartyOp::ClearGame { .. })));
+            assert_eq!(cleared, !replaced);
+            assert!(f.ui[0].room().is_none());
+            assert_eq!(f.banner(0), None, "not asked back at once");
+        }
+    }
+
+    #[test]
     fn a_dropped_presence_is_sent_again() {
         let mut f = Friends::new(&["Mara", "Theo"]);
         let seen = |f: &Friends| f.ui[1].party().unwrap().members[0].presence;
