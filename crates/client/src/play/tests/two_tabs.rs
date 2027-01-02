@@ -801,6 +801,38 @@ fn the_lab_offers_the_way_back_to_a_stored_seat() {
     drop(first);
 }
 
+/// Two pages with one seat throw each other out, until the one that was asked for gives up.
+#[test]
+fn a_page_whose_seat_was_taken_on_purpose_does_not_take_it_back() {
+    use crate::seat_storage::STOLEN;
+    let mut t = Table::new(DUEL_OF_THREE);
+    let (room, token) = load().unwrap();
+    STOLEN.set(true);
+    t.run(20);
+    assert_eq!(
+        screen(&t.theo),
+        "screen.match_hud",
+        "until the other page is in"
+    );
+    let other = Net::connect_with_token(&room, "Theo", Some(token.clone()));
+    t.others.push(other);
+    t.run(400);
+    let owner = |t: &Table| {
+        let lobby = t.others[0].session.lobby().unwrap();
+        lobby.seats[usize::from(t.seat.0)].owner
+    };
+    let other = t.others.last().unwrap().session.conn();
+    assert_eq!(screen(&t.theo), "screen.title");
+    assert!(
+        other.is_some() && owner(&t) == other,
+        "the other page plays on"
+    );
+    assert_eq!(load(), Some((room, token)), "the seat stays stored");
+    let snap = t.theo.shell.snapshot();
+    assert!(snap.nodes.contains_key(&ui::ids::PANEL_SEAT_OPEN.id()));
+    STOLEN.set(false);
+}
+
 /// How often a bot casts in the turn in which its page changes, against the same turn without.
 fn compare(seeds: std::ops::Range<u64>, pieces: u32) {
     for moment in MOMENTS {

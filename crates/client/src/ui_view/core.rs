@@ -765,14 +765,16 @@ impl Core {
             self.shell.model.set_seat_open(asked.then_some(false));
         } else if crate::seat_storage::changed() || came {
             // Also for a tab that watched: its player's tab may be closed by now.
-            let seat = crate::seat_storage::load();
-            self.shell.model.set_seat_open(seat.map(|_| true));
+            let open = crate::seat_storage::can_return();
+            self.shell.model.set_seat_open(open.then_some(true));
         }
     }
 
     fn return_to_seat(&mut self) {
         if let Some((room, token)) = crate::seat_storage::load().filter(|_| self.idle) {
             self.shell.rooms.asked_back = true;
+            #[cfg(target_arch = "wasm32")]
+            crate::seat_storage::steal(&token);
             self.rejoin_stored(&room, token);
         }
     }

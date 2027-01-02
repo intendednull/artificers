@@ -311,6 +311,8 @@ fn a_game_in_another_tab_is_offered_beside_everything_in_the_lab() {
             assert!(said, "{at}");
             // One row, whatever stands in it.
             assert!(line.h <= 66, "{at} {line:?}");
+            let most = if party { 420 } else { 340 };
+            assert!(line.w <= most, "{at} {line:?}");
             assert!(line.x >= side as i32, "{at} {line:?}");
             for (id, b) in &bounds {
                 let s = id.as_str();

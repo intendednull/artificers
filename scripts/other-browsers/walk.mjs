@@ -225,6 +225,22 @@ async function room() {
   console.log('second tab in the Lab, Web Locks',await js('!!navigator.locks'));
   await wd('/window',{handle:host});
   await until('host still seated',seated,5000);
+  // Each takes the seat from the other on purpose, and the other one stays out.
+  const line = async () => !!(await node('btn.seat.return'))?.enabled;
+  for (const [taker,loser] of [[second,host],[host,second]]) {
+    await wd('/window',{handle:taker});
+    await until('the line about the seat',line,15000);
+    await shot(taker===second ? 'way-back' : 'way-back-again');
+    await click('btn.seat.return');
+    await until('the seat in this tab',seated,20000);
+    await wd('/window',{handle:loser});
+    await until('the other tab in the Lab',async()=>!await seated() && await line(),20000);
+    await sleep(5000);
+    if (!await line()) throw Error('the other tab took the seat back');
+    await wd('/window',{handle:taker});
+    if (!await seated()) throw Error('the seat was lost again');
+    console.log('the seat was taken over and kept');
+  }
   for (const bare of [false,true,false,true,false]) {
     await js(`sessionStorage.${bare ? "setItem('walk.no_locks','1')" : "removeItem('walk.no_locks')"}`);
     const old = await js('performance.timeOrigin');
