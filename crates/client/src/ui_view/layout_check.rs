@@ -6705,8 +6705,11 @@ fn every_line_of_a_spells_card_stays_inside_the_card() {
                         continue;
                     };
                     let (r, ink) = (rect(e), world.get::<bevy::text::TextLayoutInfo>(e).unwrap());
+                    // The space at which a line wraps counts as ink, and hangs over.
                     assert!(
-                        r.min.x >= card.min.x + 8. && r.min.x + ink.size.x <= card.max.x - 8.,
+                        r.min.x >= card.min.x + 8.
+                            && r.max.x <= card.max.x - 8.
+                            && ink.size.x <= r.width() + 8.,
                         "{at}: {:?} {r:?} needs {:?} inside {card:?}",
                         text.0,
                         ink.size
