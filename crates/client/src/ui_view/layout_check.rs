@@ -7959,3 +7959,412 @@ fn summary_buttons_resist_mid_press_change_pause_and_keep_desktop_footer_still()
 
     core::with(|c| *c = core::Core::new());
 }
+
+/// In the lobby, per-row controls carry the seat they act on: pressing Kick on row 2 while
+/// player 1 leaves must not kick the person who slid into row 2 (neither immediately nor after
+/// holding past the 0.6 s pause); after the pause a fresh press kicks the person now shown; and
+/// an open per-row spellbook select closes when its row shifts to a different occupant.
+#[test]
+fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
+    use super::tooltip::TooltipState;
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::input::touch::{TouchInput, TouchPhase};
+
+    let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+    let team2 = ids::BTN_LOBBY_TEAM.at(2).unwrap();
+    let sel1 = ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap();
+    let sel2 = ids::SELECT_LOBBY_SPELLBOOK.at(2).unwrap();
+
+    let seat = |name: &str, team: u8, owner: Option<u32>| proto::LobbySeat {
+        name: name.into(),
+        kind: proto::SeatKind::Human,
+        team: sim::TeamId(team),
+        ready: false,
+        spellbook: None,
+        skin: None,
+        tombstone: sim::TombstoneMask::SOLID,
+        owner: owner.map(proto::ConnId),
+        level_ack: proto::LevelAck::Ok,
+    };
+    let make_lobby = |seats: Vec<proto::LobbySeat>| proto::LobbyState {
+        room: proto::RoomCode("ABC234".into()),
+        admin: sim::SeatId(0),
+        config: sim::MatchConfig::duel(),
+        level: None,
+        llm_think_s: 120,
+        seats,
+        started: false,
+    };
+
+    let open_lobby = |size: Vec2,
+                      layout: LayoutMode,
+                      seats: Vec<proto::LobbySeat>,
+                      my_seat: sim::SeatId|
+     -> App {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = SafeAreaInsets::default();
+        c.act(UiAction::RoomJoined {
+            lobby: Box::new(make_lobby(seats)),
+            seat: Some(my_seat),
+        });
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, SafeAreaInsets::default());
+        app.init_resource::<TooltipState>()
+            .init_resource::<crate::input::InputGate>()
+            .add_systems(
+                PreUpdate,
+                super::input::pointer_and_keys.after(bevy::input::InputSystems),
+            );
+        for _ in 0..4 {
+            app.update();
+        }
+        app
+    };
+
+    let primary_win = |app: &mut App| -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap()
+    };
+    let rect_center =
+        |r: ui::Rect| Vec2::new(r.x as f32 + r.w as f32 * 0.5, r.y as f32 + r.h as f32 * 0.5);
+    let pointer_down = |app: &mut App, layout: LayoutMode, pos: Vec2, touch_id: u64| {
+        let win = primary_win(app);
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: pos,
+                window: win,
+                force: None,
+                id: touch_id,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.update();
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: win,
+            });
+        }
+        app.update();
+    };
+    let pointer_up = |app: &mut App, layout: LayoutMode, pos: Vec2, touch_id: u64| {
+        let win = primary_win(app);
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Ended,
+                position: pos,
+                window: win,
+                force: None,
+                id: touch_id,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Released,
+                window: win,
+            });
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+    };
+
+    let kick_count = || {
+        core::with(|c| {
+            c.shell
+                .effects
+                .iter()
+                .filter(|e| matches!(e, ui::UiEffect::Lobby(proto::LobbyOp::Kick(_))))
+                .count()
+        })
+    };
+    let set_book_count = || {
+        core::with(|c| {
+            c.shell
+                .effects
+                .iter()
+                .filter(|e| matches!(e, ui::UiEffect::Lobby(proto::LobbyOp::SetSpellbook { .. })))
+                .count()
+        })
+    };
+
+    for (size, layout) in [
+        (Vec2::new(568., 320.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let tag = format!("{size} {layout:?}");
+
+        // 1) Host presses Kick on row 2 (Bob), player 1 (Alice) leaves so Carol moves into row 2,
+        // release both immediately (0 ms) and after holding past the pause (700 ms): nobody kicked.
+        for hold_ms in [0u32, 700] {
+            let mut app = open_lobby(
+                size,
+                layout,
+                vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Alice", 1, Some(2)),
+                    seat("Bob", 2, Some(3)),
+                    seat("Carol", 3, Some(4)),
+                ],
+                sim::SeatId(0),
+            );
+            let before_rect = core::with(|c| {
+                assert_eq!(c.shell.snapshot_arc().nodes[&team2].label, "Bob");
+                c.bounds[&kick2]
+            });
+            assert!(
+                before_rect.w > 0 && before_rect.h > 0,
+                "{tag}: kick2 visible {before_rect:?}"
+            );
+            let pos = rect_center(before_rect);
+            let kicks_before = kick_count();
+            pointer_down(&mut app, layout, pos, 10 + u64::from(hold_ms));
+
+            core::with(|c| {
+                c.act(UiAction::LobbyChanged(Box::new(make_lobby(vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Bob", 2, Some(3)),
+                    seat("Carol", 3, Some(4)),
+                ]))));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            if hold_ms > 0 {
+                core::with(|c| c.tick(hold_ms));
+                for _ in 0..4 {
+                    app.update();
+                }
+            }
+            let after_rect = core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                assert_eq!(snap.nodes[&team2].label, "Carol");
+                if hold_ms >= 600 {
+                    assert!(
+                        snap.nodes[&kick2].enabled,
+                        "{tag}: expected kick2 re-enabled after {hold_ms} ms"
+                    );
+                }
+                c.bounds[&kick2]
+            });
+            assert!(
+                pos.x >= after_rect.x as f32
+                    && pos.x <= (after_rect.x + after_rect.w) as f32
+                    && pos.y >= after_rect.y as f32
+                    && pos.y <= (after_rect.y + after_rect.h) as f32,
+                "{tag} hold={hold_ms}: release point {pos} must still lie in row 2 kick {after_rect:?}"
+            );
+            pointer_up(&mut app, layout, pos, 10 + u64::from(hold_ms));
+            assert_eq!(
+                kick_count(),
+                kicks_before,
+                "{tag} hold={hold_ms}: releasing a Kick started on Bob must not kick Carol"
+            );
+        }
+
+        // 2) Fresh pointer and keyboard press during the 0.6 s pause do nothing; after the pause
+        // clicking Kick on row 2 kicks Carol (the person now shown on row 2).
+        {
+            let mut app = open_lobby(
+                size,
+                layout,
+                vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Alice", 1, Some(2)),
+                    seat("Bob", 2, Some(3)),
+                    seat("Carol", 3, Some(4)),
+                ],
+                sim::SeatId(0),
+            );
+            core::with(|c| {
+                c.move_focus(Some(kick2.clone()));
+                c.act(UiAction::LobbyChanged(Box::new(make_lobby(vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Bob", 2, Some(3)),
+                    seat("Carol", 3, Some(4)),
+                ]))));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            assert!(
+                !core::with(|c| c.shell.snapshot_arc().nodes[&kick2].enabled),
+                "{tag}: kick2 must be dimmed during pause"
+            );
+            let kicks_before = kick_count();
+            core::with(|c| c.tick(300));
+            for _ in 0..3 {
+                app.update();
+            }
+            let pos = rect_center(core::with(|c| c.bounds[&kick2]));
+            pointer_down(&mut app, layout, pos, 31);
+            pointer_up(&mut app, layout, pos, 31);
+            let win = primary_win(&mut app);
+            core::with(|c| c.move_focus(Some(kick2.clone())));
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Enter,
+                logical_key: Key::Enter,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: win,
+            });
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(
+                kick_count(),
+                kicks_before,
+                "{tag}: pointer and keyboard Kick during pause must do nothing"
+            );
+
+            core::with(|c| c.tick(350));
+            for _ in 0..4 {
+                app.update();
+            }
+            assert!(
+                core::with(|c| c.shell.snapshot_arc().nodes[&kick2].enabled),
+                "{tag}: kick2 must re-enable after pause"
+            );
+            let pos = rect_center(core::with(|c| c.bounds[&kick2]));
+            pointer_down(&mut app, layout, pos, 32);
+            pointer_up(&mut app, layout, pos, 32);
+            assert!(
+                core::with(|c| {
+                    c.shell.effects.iter().any(|e| {
+                        matches!(e, ui::UiEffect::Lobby(proto::LobbyOp::Kick(sim::SeatId(2))))
+                    })
+                }),
+                "{tag}: Kick after pause must kick Carol (seat 2)"
+            );
+        }
+
+        // 3) Open per-row spellbook select whose occupant changes while remaining owned closes
+        // immediately, and an in-flight option press does not choose for the new occupant.
+        {
+            let mut app = open_lobby(
+                size,
+                layout,
+                vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Alice", 1, None),
+                    seat("Bob", 2, Some(3)),
+                ],
+                sim::SeatId(1),
+            );
+            let sel_pos = rect_center(core::with(|c| c.bounds[&sel1]));
+            pointer_down(&mut app, layout, sel_pos, 41);
+            pointer_up(&mut app, layout, sel_pos, 41);
+            assert_eq!(
+                core::with(|c| c.open_select.clone()),
+                Some(sel1.clone()),
+                "{tag}: expected select.lobby.spellbook.1 to open"
+            );
+            let opt_rect = core::with(|c| {
+                c.options
+                    .get(&sel1)
+                    .and_then(|opts| opts.get(1))
+                    .and_then(|o| o.rect)
+                    .expect("second spellbook option rect")
+            });
+            let opt_pos = rect_center(opt_rect);
+            let books_before = set_book_count();
+            // Press down on an option, then Alice leaves so Bob slides into row 1.
+            pointer_down(&mut app, layout, opt_pos, 42);
+            core::with(|c| {
+                c.act(UiAction::LobbyChanged(Box::new(make_lobby(vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Bob", 2, Some(3)),
+                ]))));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            assert_eq!(
+                core::with(|c| c.open_select.clone()),
+                None,
+                "{tag}: open per-row spellbook list must close when Bob shifts into Alice's row"
+            );
+            pointer_up(&mut app, layout, opt_pos, 42);
+            assert_eq!(
+                set_book_count(),
+                books_before,
+                "{tag}: releasing option after row shift must not set Bob's spellbook"
+            );
+        }
+
+        // 4) Normal 4-player lobby: Me at row 2 opens select.lobby.spellbook.2.
+        // Removing row 3 (below Me) keeps the list open; removing row 1 (above Me) closes it.
+        {
+            let mut app = open_lobby(
+                size,
+                layout,
+                vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Alice", 1, Some(2)),
+                    seat("Me", 2, Some(3)),
+                    seat("Carol", 3, Some(4)),
+                ],
+                sim::SeatId(2),
+            );
+            let sel_pos = rect_center(core::with(|c| c.bounds[&sel2]));
+            pointer_down(&mut app, layout, sel_pos, 51);
+            pointer_up(&mut app, layout, sel_pos, 51);
+            assert_eq!(core::with(|c| c.open_select.clone()), Some(sel2.clone()));
+
+            // Carol (below Me) leaves: Me is still row 2 -> list stays open.
+            core::with(|c| {
+                c.act(UiAction::LobbyChanged(Box::new(make_lobby(vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Alice", 1, Some(2)),
+                    seat("Me", 2, Some(3)),
+                ]))));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            assert_eq!(
+                core::with(|c| c.open_select.clone()),
+                Some(sel2.clone()),
+                "{tag}: removing a lower row must keep Me's open spellbook list open"
+            );
+
+            // Alice (above Me) leaves: Me moves to row 1 -> list on row 2 closes.
+            core::with(|c| {
+                c.act(UiAction::LobbyChanged(Box::new(make_lobby(vec![
+                    seat("Host", 0, Some(1)),
+                    seat("Me", 2, Some(3)),
+                ]))));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            assert_eq!(
+                core::with(|c| c.open_select.clone()),
+                None,
+                "{tag}: removing an upper row must close the moved row's open list"
+            );
+        }
+    }
+
+    core::with(|c| *c = core::Core::new());
+}

@@ -3411,4 +3411,204 @@ mod tests {
             assert_eq!(asked, Some((77, Some(finale))), "{offered}");
         }
     }
+
+    #[test]
+    fn lobby_row_shift_pauses_per_row_controls_and_party_same_name_shift() {
+        use proto::{MemberId, PartyCode, PartyMember, PartyState, Presence};
+        use sim::{TeamId, TombstoneMask};
+
+        let seat = |name: &str, kind: SeatKind, team: u8, owner: Option<u32>| LobbySeat {
+            name: name.into(),
+            kind,
+            team: TeamId(team),
+            ready: false,
+            spellbook: None,
+            skin: None,
+            tombstone: TombstoneMask::SOLID,
+            owner: owner.map(ConnId),
+            level_ack: LevelAck::Ok,
+        };
+        let lobby = |seats: Vec<LobbySeat>| LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats,
+            started: false,
+        };
+
+        // 1) Lobby row shift: [Host, Alice, Bob, Carol] -> Alice leaves -> [Host, Bob, Carol].
+        // Row 1 (now Bob) and row 2 (now Carol) pause their per-row Kick and Team controls;
+        // row 0 (Host) does not pause. After 600 ms Kick on row 2 targets Carol.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 10);
+            let initial = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Alice", SeatKind::Human, 1, Some(2)),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+                seat("Carol", SeatKind::Human, 3, Some(4)),
+            ]);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(initial),
+                seat: Some(SeatId(0)),
+            });
+            let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+            let team2 = ids::BTN_LOBBY_TEAM.at(2).unwrap();
+            let team0 = ids::BTN_LOBBY_TEAM.at(0).unwrap();
+            assert!(m.view().nodes[&kick2].enabled);
+            assert_eq!(m.view().nodes[&kick2].label, "Kick");
+            assert_eq!(m.view().nodes[&team2].label, "Bob");
+
+            let after_leave = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+                seat("Carol", SeatKind::Human, 3, Some(4)),
+            ]);
+            m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            let v = m.view();
+            assert_eq!(v.nodes[&team2].label, "Carol");
+            assert!(
+                !v.nodes[&kick2].enabled,
+                "row 2 Kick must pause when Carol shifts into Bob's row"
+            );
+            assert!(
+                !v.nodes[&team2].enabled,
+                "row 2 Team must pause when Carol shifts into Bob's row"
+            );
+            assert!(
+                v.nodes[&team0].enabled,
+                "row 0 Team did not move and must stay enabled"
+            );
+
+            assert!(m.update(UiAction::Click(kick2.clone())).is_empty());
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(!m.view().nodes[&kick2].enabled);
+            assert!(m.update(UiAction::Click(kick2.clone())).is_empty());
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(m.view().nodes[&kick2].enabled);
+            let out = m.update(UiAction::Click(kick2.clone()));
+            assert!(
+                out.iter()
+                    .any(|e| matches!(e, UiEffect::Lobby(LobbyOp::Kick(SeatId(2))))),
+                "Kick on row 2 after pause must kick Carol (seat 2): {out:?}"
+            );
+        }
+
+        // 2) Two identically named bots shifting up when Alice leaves still pause row 2 Kick.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 11);
+            let initial = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Alice", SeatKind::Human, 1, Some(2)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 2, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 3, Some(1)),
+            ]);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(initial),
+                seat: Some(SeatId(0)),
+            });
+            let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+            assert!(m.view().nodes[&kick2].enabled);
+
+            let after_leave = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 2, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 3, Some(1)),
+            ]);
+            m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            assert!(
+                !m.view().nodes[&kick2].enabled,
+                "row 2 Kick must pause even when two bots share the same name"
+            );
+        }
+
+        // 3) Per-row spellbook select whose occupant changes while remaining enabled pauses and
+        // rejects UiAction::Select during the pause.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 12);
+            let initial = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Alice", SeatKind::Human, 1, None),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+            ]);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(initial),
+                seat: Some(SeatId(1)),
+            });
+            let sel1 = ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap();
+            assert!(m.view().nodes[&sel1].enabled);
+            let opt = m.options(&sel1)[1].0.clone();
+
+            let after_leave = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+            ]);
+            m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            assert!(
+                !m.view().nodes[&sel1].enabled,
+                "select.lobby.spellbook.1 must pause when Bob shifts into row 1"
+            );
+            let out = m.update(UiAction::Select {
+                id: sel1.clone(),
+                option: opt,
+            });
+            assert!(
+                !out.iter()
+                    .any(|e| matches!(e, UiEffect::Lobby(LobbyOp::SetSpellbook { .. }))),
+                "select during pause must not choose for Bob: {out:?}"
+            );
+        }
+
+        // 4) Party list with two friends sharing the exact same display name ("Guest"):
+        // when member 2 leaves and member 3 slides into row 1, Promote/Kick still pause.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 13);
+            let party_of = |members: &[(u16, &str)]| PartyState {
+                code: PartyCode("23456789ABCDE".into()),
+                leader: MemberId(1),
+                members: members
+                    .iter()
+                    .map(|&(id, name)| PartyMember {
+                        id: MemberId(id),
+                        name: name.into(),
+                        online: true,
+                        presence: Presence::InLab,
+                    })
+                    .collect(),
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game: None,
+                watchable: false,
+                live_watch: None,
+            };
+            m.update(UiAction::Party(crate::PartyUiEvent::Welcome {
+                member_id: MemberId(1),
+                state: Box::new(party_of(&[(1, "Ada"), (2, "Guest"), (3, "Guest")])),
+            }));
+            m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+            m.update(UiAction::Click(ids::BTN_PARTY_OPEN.id()));
+            let promote1 = ids::BTN_PARTY_PROMOTE.at(1).unwrap();
+            let kick1 = ids::BTN_PARTY_KICK.at(1).unwrap();
+            assert!(m.view().nodes[&promote1].enabled && m.view().nodes[&kick1].enabled);
+
+            m.update(UiAction::Party(crate::PartyUiEvent::State(Box::new(
+                party_of(&[(1, "Ada"), (3, "Guest")]),
+            ))));
+            assert!(
+                !m.view().nodes[&promote1].enabled && !m.view().nodes[&kick1].enabled,
+                "same-name party member shift must still pause Promote/Kick via target"
+            );
+            m.update(UiAction::Tick { dt_ms: 600 });
+            assert!(m.view().nodes[&promote1].enabled && m.view().nodes[&kick1].enabled);
+            let out = m.update(UiAction::Click(kick1));
+            assert!(
+                out.iter()
+                    .any(|e| matches!(e, UiEffect::Party(crate::PartyOp::Kick(MemberId(3))))),
+                "party kick after pause must target member 3: {out:?}"
+            );
+        }
+    }
 }
