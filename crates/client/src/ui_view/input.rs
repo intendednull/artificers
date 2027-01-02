@@ -1058,9 +1058,22 @@ pub fn pointer_and_keys(
             for t in touches.iter() {
                 let tid = t.id();
                 let pos = touch_logical_pos(t.position(), &window);
+                let may_walk = lab && joystick_enabled && !pointer.has_joystick_finger();
                 let Some(role) = pointer.touches.get_mut(&tid) else {
                     continue;
                 };
+                if *role == TouchRole::UiWidget
+                    && may_walk
+                    && let Some(press) = touch_presses.get(&tid)
+                    && walks_from_sign(press, pos, joy_zone)
+                {
+                    *role = TouchRole::Joystick {
+                        anchor: clamp_joystick_anchor(press.start, viewport, c.safe_area),
+                        current: pos,
+                    };
+                    touch_presses.remove(&tid);
+                    continue;
+                }
                 match role {
                     TouchRole::HoldPad { active } => {
                         *active = resolve_hold_pads(pos, &hold_pads);
@@ -2266,6 +2279,18 @@ fn pressed_control_meaning(snap: &ui::UiSnapshot, hit: Option<&Hit>) -> Option<S
     ui::model::control_meaning(node).map(str::to_owned)
 }
 
+/// The small signs of somebody new hang where a thumb starts to walk.
+fn is_lab_sign(id: &QaId) -> bool {
+    *id == ui::ids::BTN_HUB_PRACTICE.id() || *id == ui::ids::BTN_HUB_COMBOS.id()
+}
+
+/// A finger that went down on a sign and moves on wants to walk, as it would beside the sign.
+fn walks_from_sign(press: &Press, pos: Vec2, stick: Rect) -> bool {
+    matches!(&press.hit, Some(Hit::Node(id)) if is_lab_sign(id))
+        && stick.contains(press.start)
+        && pos.distance(press.start) > 8.
+}
+
 /// The action a completed press means.
 fn release_action(
     c: &mut core::Core,
@@ -2319,7 +2344,7 @@ fn release_action(
             // A swipe can start and finish on the same large Lab landmark.
             if snap.layout == ui::LayoutMode::CompactTouch
                 && press.dragged
-                && id.as_str().starts_with("station.hub.")
+                && (id.as_str().starts_with("station.hub.") || is_lab_sign(&id))
             {
                 return None;
             }
@@ -2480,6 +2505,24 @@ mod tests {
         };
         assert_eq!(release(true), None);
         assert_eq!(release(false), Some(UiAction::Click(id.clone())));
+    }
+
+    #[test]
+    fn a_swipe_that_starts_on_a_sign_walks_and_a_tap_does_not() {
+        let stick = Rect::new(0., 40., 250., 320.);
+        let press = |id: ui::ids::FixedId, x: f32| Press {
+            hit: Some(Hit::Node(id.id())),
+            start: Vec2::new(x, 160.),
+            ..default()
+        };
+        let sign = press(ui::ids::BTN_HUB_COMBOS, 125.);
+        assert!(!walks_from_sign(&sign, Vec2::new(130., 163.), stick));
+        assert!(walks_from_sign(&sign, Vec2::new(174., 160.), stick));
+        // Neither a station, which a swipe leaves alone, nor a sign out of the thumb's reach.
+        let station = press(ui::ids::STATION_HUB_CRAFTING, 125.);
+        assert!(!walks_from_sign(&station, Vec2::new(174., 160.), stick));
+        let far = press(ui::ids::BTN_HUB_PRACTICE, 480.);
+        assert!(!walks_from_sign(&far, Vec2::new(430., 160.), stick));
     }
 
     /// The browser suite `suite_long_rail.json` drags for real; this names the rule.

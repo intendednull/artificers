@@ -16,6 +16,7 @@ mod canvas;
 mod comparison;
 mod forge;
 mod hub;
+pub use hub::Sign as LabSign;
 mod hud;
 pub mod live_mode;
 mod lobby;
@@ -359,6 +360,7 @@ pub struct UiModel {
     /// The player's saved spellbooks (persisted).
     codex: Codex,
     lab_reset: u64,
+    lab_signs: [hub::Sign; 2],
     feedback_active: bool,
     /// Saved World Canvas maps (persisted).
     maps: Vec<docs::LevelDoc>,
@@ -521,6 +523,7 @@ impl UiModel {
             return_to: Screen::Title,
             codex,
             lab_reset: 0,
+            lab_signs: Default::default(),
             feedback_active: false,
             maps: Vec::new(),
             preferred_map: None,

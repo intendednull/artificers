@@ -10,13 +10,12 @@ mod stop;
 use bevy::prelude::*;
 
 use crate::camera::CameraRig;
+use crate::first_visit::{CAST_KEY, device_knows, device_learns};
 use crate::game::{Actors, GameSet, SimClock, cell_to_world};
 use crate::input::{InputGate, LocalInput};
 use crate::pointer::Pointer;
 use crate::respawn_pick::{clear_of, hud_panels, on_screen};
 
-/// Device-local, like the control mode: never synced in profiles.
-const STORAGE_KEY: &str = "artificers.has_cast.v1";
 /// Set after the first Live Trial that was played to its end here.
 pub(crate) const LIVE_DONE_KEY: &str = "artificers.live_done.v1";
 /// Set after the first hit on somebody else.
@@ -275,7 +274,7 @@ struct CastHint {
 impl Default for CastHint {
     fn default() -> Self {
         CastHint {
-            known: device_knows(STORAGE_KEY),
+            known: device_knows(CAST_KEY),
             has_hit: device_knows(HIT_KEY),
             first: default(),
             jump: 0.,
@@ -284,38 +283,6 @@ impl Default for CastHint {
             stood: None,
         }
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok()?
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-thread_local! {
-    /// The desktop app keeps no device settings: what was learned holds until it closes.
-    static LEARNED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Whether this device has got past what a hint explains.
-pub(crate) fn device_knows(key: &'static str) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        storage().is_some_and(|s| s.get_item(key).is_ok_and(|v| v.is_some()))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        LEARNED.with_borrow(|l| l.contains(&key))
-    }
-}
-
-pub(crate) fn device_learns(key: &'static str) {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(s) = storage() {
-        let _ = s.set_item(key, "1");
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    LEARNED.with_borrow_mut(|l| l.push(key));
 }
 
 /// The tip on the Attack card of the lobby this match came from. The card speaks for this device's own seat;
@@ -449,7 +416,7 @@ fn say(
                     && learned(&hand, power)
                 {
                     hint.known = true;
-                    device_learns(STORAGE_KEY);
+                    device_learns(CAST_KEY);
                     return None;
                 }
             }

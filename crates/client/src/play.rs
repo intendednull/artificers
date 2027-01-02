@@ -2652,7 +2652,7 @@ impl Net {
             && !self.replaying_history
             && self.is_live_match()
             && self.local_human_seat().is_some()
-            && !crate::cast_hint::device_knows(crate::cast_hint::LIVE_DONE_KEY)
+            && !crate::first_visit::device_knows(crate::cast_hint::LIVE_DONE_KEY)
         {
             self.show_callout(LIVE_BEGINS, 3_000);
         }
@@ -5304,8 +5304,11 @@ impl SimService for ClientSim {
                     let next = rematch_lobby(l, proto::ALCHEMICAL_STORM_OFFERED);
                     out.push(UiAction::LobbyChanged(Box::new(next)));
                 }
-                if n.is_live_match() && n.local_human_seat().is_some() {
-                    crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+                if n.local_human_seat().is_some() {
+                    crate::first_visit::count_match();
+                    if n.is_live_match() {
+                        crate::first_visit::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+                    }
                 }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
@@ -12173,7 +12176,7 @@ pub(crate) mod tests {
         };
         assert!((2_800..=3_100).contains(&begins("LIVEFIRST")));
         // Until this device has finished one.
-        crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+        crate::first_visit::device_learns(crate::cast_hint::LIVE_DONE_KEY);
         assert_eq!(begins("LIVEAGAIN"), 0);
     }
 

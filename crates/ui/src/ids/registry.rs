@@ -16,6 +16,8 @@ pub const STATION_HUB_CUSTOMIZE: FixedId = FixedId("station.hub.customize");
 pub const STATION_HUB_WORLDS: FixedId = FixedId("station.hub.worlds");
 pub const BTN_HUB_SIMULATOR: FixedId = FixedId("btn.hub.simulator");
 pub const BTN_HUB_MENU: FixedId = FixedId("btn.hub.menu");
+pub const BTN_HUB_PRACTICE: FixedId = FixedId("btn.hub.practice");
+pub const BTN_HUB_COMBOS: FixedId = FixedId("btn.hub.combos");
 pub const BTN_HUB_RESET_LAB: FixedId = FixedId("btn.hub.reset_lab");
 pub const BTN_PRACTICE_RETURN_LAB: FixedId = FixedId("btn.practice.return_lab");
 pub const BTN_FEEDBACK_OPEN: FixedId = FixedId("btn.feedback.open");
@@ -717,6 +719,8 @@ pub const FIXED: &[FixedId] = &[
     STATION_HUB_WORLDS,
     BTN_HUB_SIMULATOR,
     BTN_HUB_MENU,
+    BTN_HUB_PRACTICE,
+    BTN_HUB_COMBOS,
     BTN_HUB_RESET_LAB,
     BTN_HUB_BACK,
     BTN_FEEDBACK_OPEN,

@@ -108,8 +108,9 @@ impl Reading {
     }
 }
 
+/// A named part of the screen on its node.
 #[derive(Component)]
-pub(super) struct Region(pub &'static str);
+pub(crate) struct Region(pub &'static str);
 
 /// First full-height space below the turn pill. If several notices arrive
 /// together and no space is tall enough, fit the stack into the largest gap.
