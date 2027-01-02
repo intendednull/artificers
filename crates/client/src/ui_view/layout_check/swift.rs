@@ -27,7 +27,8 @@ fn in_hand(layout: LayoutMode) -> App {
     for _ in 0..600 {
         let ready = core::with(|c| {
             c.tick(16);
-            c.shell.model.my_turn() && phase() == Some(TurnPhase::Action)
+            let model = &c.shell.model;
+            model.my_turn() && model.hud_facts().phase == Some(TurnPhase::Action)
         });
         if ready {
             break;
