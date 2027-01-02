@@ -4101,6 +4101,7 @@ impl ClientRooms {
     /// Drops the current real room without clearing `localStorage` (used when another tab holds
     /// the same seat token so the surviving tab keeps its stored token).
     fn close_room_keeping_storage(&mut self) {
+        self.asked_back = false;
         #[cfg(target_arch = "wasm32")]
         {
             GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
@@ -4252,8 +4253,9 @@ impl ClientRooms {
             self.online = None;
             return Vec::new();
         };
-        // The room let another tab in with this seat. Coming back would throw that one out again.
-        if reconnecting && crate::seat_storage::stolen() {
+        // The room has let another tab in with this seat. Whether this page plays, returns or only just comes, going
+        // on would throw that one out again.
+        if crate::seat_storage::stolen() {
             self.close_room_keeping_storage();
             return vec![UiAction::RoomReplacedInAnotherTab];
         }
@@ -4304,6 +4306,7 @@ impl ClientRooms {
                     SessionEvent::Welcome { seat, .. },
                 ) => {
                     let was_rejoining = matches!(r.phase, OnlinePhase::Rejoining);
+                    let asked = std::mem::take(&mut self.asked_back);
                     if r.kind == OnlineKind::Relay {
                         self.outdated = false;
                     }
@@ -4340,7 +4343,9 @@ impl ClientRooms {
                         }
                         if was_rejoining {
                             self.close_room();
-                            return Vec::new();
+                            return Vec::from_iter(
+                                asked.then_some(UiAction::ReturnFailed { over: true }),
+                            );
                         }
                         return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
                     };
@@ -4348,7 +4353,7 @@ impl ClientRooms {
                         && seat.is_some()
                         && let Some(token) = with_net(|n| n.session.token().cloned()).flatten()
                     {
-                        crate::seat_storage::save(&l.room.0, &token);
+                        crate::seat_storage::save(&l.room.0, &token, asked);
                         #[cfg(target_arch = "wasm32")]
                         crate::party::forget_watch();
                     }
@@ -4397,12 +4402,12 @@ impl ClientRooms {
                 }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
                     let over = should_clear_seat_on_rejoin_failure(&f);
+                    let asked = self.asked_back;
                     if over {
                         self.close_room();
                     } else {
                         self.close_room_keeping_storage();
                     }
-                    let asked = self.asked_back;
                     return Vec::from_iter(asked.then_some(UiAction::ReturnFailed { over }));
                 }
                 (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {

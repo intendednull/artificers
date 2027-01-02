@@ -5,7 +5,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 const page = async () => {
   const lock = await import('../crates/client/src/seat_lock.js?page=' + ++n);
-  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release, steal: lock.seat_lock_steal, locks: lock.seat_has_locks, stolen: lock.seat_stolen };
+  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, steal: (token) => lock.seat_lock_hold(token, true), changed: lock.seat_changed, close: lock.seat_lock_release, locks: lock.seat_has_locks, stolen: lock.seat_stolen };
 };
 /** As the game does: on every frame, for the token in the storage at that moment. */
 async function decide(p, token) {
@@ -101,6 +101,11 @@ for (const [taker, loser] of [[other, first], [first, other]]) {
   taker.steal(A);
   await sleep(20);
   assert.deepEqual([taker.stolen(), loser.stolen()], [false, true]);
+  // The room's answer to the one that lost arrives too late: it must neither forget that nor queue for the lock.
+  loser.hold(A);
+  await sleep(20);
+  assert(loser.stolen(), 'still stolen');
+  assert.equal((await navigator.locks.query()).pending.length, 0);
   taker.hold(A); // after Welcome
   loser.close();
   await sleep(20);
@@ -115,6 +120,18 @@ assert.equal((await names()).length, 1);
 other.close();
 await sleep(20);
 assert.deepEqual([first.stolen(), other.stolen(), (await names()).length], [false, false, 0], 'given up is not stolen');
+
+// A page that slept for the back button missed what other tabs did.
+const listeners = {};
+globalThis.addEventListener = (type, f) => { listeners[type] = f; };
+const sleeper = await page();
+delete globalThis.addEventListener;
+for (const [type, event, is] of [['storage', { key: 'else' }, false], ['storage', { key: 'artificers.seat.v1' }, true], ['storage', { key: null }, true],
+  ['pageshow', { persisted: false }, false], ['pageshow', { persisted: true }, true]]) {
+  listeners[type]?.(event);
+  assert.equal(sleeper.changed(), is, `${type} ${JSON.stringify(event)}`);
+  assert.equal(sleeper.changed(), false, 'told once');
+}
 
 // The browser never says whether the lock is free, so the page takes the seat. It still has to hold the lock.
 const real = globalThis.navigator, ask = real.locks.request.bind(real.locks);

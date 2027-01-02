@@ -927,7 +927,7 @@ impl UiModel {
             }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
-                let out = self.go_title();
+                let out = self.leave_replaced_room();
                 self.toast(ids::TOAST_LOBBY_HOST_LEFT, "Room is open in another tab");
                 out
             }
@@ -1440,6 +1440,19 @@ impl UiModel {
 
     fn close(&mut self, m: Modal) {
         self.modals.retain(|&x| x != m);
+    }
+
+    /// Another tab plays on. Whoever was at work on a book or a figure keeps it open, and Back leads to the Lab.
+    fn leave_replaced_room(&mut self) -> Vec<UiEffect> {
+        let editing = matches!(self.screen, Screen::Spellcraft | Screen::PixelWardrobe);
+        if !editing || self.return_to != Screen::LobbyRoom {
+            return self.go_title();
+        }
+        self.return_to = Screen::Title;
+        let old = self.room.take();
+        let mut out = vec![UiEffect::LeaveRoom];
+        out.extend(self.party_on_room_left(old));
+        out
     }
 
     /// Back to the title with everything closed (UI-6). The global persistent party stays intact.

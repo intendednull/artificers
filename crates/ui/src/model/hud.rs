@@ -4054,6 +4054,45 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn another_tab_that_plays_on_leaves_an_open_draft_alone() {
+        let toast = ids::TOAST_LOBBY_HOST_LEFT.id();
+        for (open, screen) in [
+            (ids::BTN_LOBBY_OPEN_CRAFT, Screen::Spellcraft),
+            (ids::BTN_LOBBY_OPEN_WARDROBE, Screen::PixelWardrobe),
+        ] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            let mut lobby = two_player_lobby();
+            lobby.started = false;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::Click(open.id()));
+            assert_eq!(m.screen(), screen);
+            if screen == Screen::Spellcraft {
+                m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                m.update(UiAction::Type {
+                    id: ids::INPUT_CRAFT_BOOK_NAME.id(),
+                    text: "Half done".into(),
+                });
+            } else {
+                m.wardrobe.doc.epitaph = "Half done".into();
+            }
+            m.update(UiAction::RoomReplacedInAnotherTab);
+            assert_eq!(m.screen(), screen, "the work stays open");
+            assert!(m.room().is_none() && m.view().nodes.contains_key(&toast));
+            if screen == Screen::Spellcraft {
+                m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+                assert_eq!(m.lab_book().name, "Half done");
+            } else {
+                assert_eq!(m.wardrobe.doc.epitaph, "Half done");
+                m.update(UiAction::Click(ids::BTN_WARDROBE_CANCEL.id()));
+            }
+            assert_eq!(m.screen(), Screen::Title, "Back leads to the Lab");
+        }
+    }
+
+    #[test]
     fn p2p_post_match_disables_rematch_while_local_and_relay_allow_it() {
         let cat = Arc::new(Catalog::stub());
         let facts = || {

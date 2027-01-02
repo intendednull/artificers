@@ -12,6 +12,8 @@ let stolen = false;
 /** Another tab took, changed or forgot the stored seat. */
 let changed = false;
 globalThis.addEventListener?.('storage', (e) => { changed ||= !e.key || e.key === 'artificers.seat.v1'; });
+// A page that slept for the back button heard nothing of it.
+globalThis.addEventListener?.('pageshow', (e) => { changed ||= e.persisted; });
 
 export function seat_changed() {
   const was = changed;
@@ -74,21 +76,18 @@ export function seat_lock_ask(token) {
   return answer;
 }
 
-export function seat_lock_hold(token) {
+/**
+ * The room has let this page in. `take`: the player asked for it, also from a tab that plays; that one loses the lock
+ * and hears of it that way. Not before: if the room can't be reached, the other tab plays on and must keep its lock.
+ */
+export function seat_lock_hold(token, take) {
   const name = nameOf(token);
-  // Wanted is not held: a page that got no answer took the seat without the lock.
-  if (!locks || (wanted === name && letGo)) return;
+  // Wanted is not held: a page that got no answer took the seat without the lock. One that lost it to another tab
+  // must not ask again before it has given up the seat.
+  if (!locks || (wanted === name && (letGo || stolen))) return;
   seat_lock_release();
   wanted = name;
-  grab(name, {});
-}
-
-/** The player wants to go on in this page. The tab that plays loses the lock, and hears of it that way. */
-export function seat_lock_steal(token) {
-  if (!locks) return;
-  seat_lock_release();
-  wanted = nameOf(token);
-  grab(wanted, { steal: true });
+  grab(name, take ? { steal: true } : {});
 }
 
 export function seat_has_locks() {
