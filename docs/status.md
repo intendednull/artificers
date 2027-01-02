@@ -26,7 +26,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **An absent guest who isn't ready holds nobody up for more than 30 s;** one who is ready keeps the seat for two minutes, as before. Both get a seat back when they return in time.
 - **A link leads to the lobby for ten minutes,** even if nobody is there. It used to be two and a half. Three such lobbies for each address, and only while 50 places for rooms are free.
 - **Too late for a Live Trial** now says so, as in turns, when somebody was away from the lobby and it began without them.
-- Not in it: the lobby doesn't say yet who is away. Old pages say "A player disconnected".
+- **Whoever returns sits in their old row.** A page that is already open knows its seat by the row, and took another player's for its own when the seat came back at the end.
+- Not in it: the lobby doesn't say yet who is away. Old pages say "A player disconnected". If a room moves to another server while its host has been away for over two minutes, a host who returns with an old page has to reload it to see the host's buttons.
+- **Checks:** two real pages on two local servers (Chromium), the live page, v0.48.0 and v0.47.0, with the host's page hidden for 9 s to 10 min, reloaded and closed, and with a friend who follows the link after up to 9 min. In the end the match starts on both pages. Not on real phones.
 
 **The server update on top of v0.48.0** (2027-01-01, same `sim_id` and protocol, so no tag; tabs open on v0.47.0 and v0.48.0 go on playing):
 
