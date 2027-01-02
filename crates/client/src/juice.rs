@@ -5227,14 +5227,21 @@ mod tests {
         crate::play::with_net(|n| {
             let sim = n.sim().unwrap();
             let w = sim.artificers()[0];
-            for (dx, dy) in [(0, 0), (30, -40), (90, -60), (60, -100)] {
-                let at = Px {
-                    x: w.pos.x + dx,
-                    y: w.pos.y + dy,
-                };
+            // The body stands by the left wall: to the left, only a start from farther right flies far.
+            let (x, y) = (w.pos.x, w.pos.y);
+            for (x, y) in [
+                (x, y),
+                (200, 60),
+                (200, 110),
+                (320, 60),
+                (320, 110),
+                (430, 60),
+                (430, 110),
+            ] {
+                let at = Px { x, y };
                 let from = Some(sim::Pose { at, vx: 0, vy: 0 });
                 for slot in 0..sim::SLOTS as u8 {
-                    for aim in (0..65_535_u32).step_by(2_048) {
+                    for aim in (0..65_535_u32).step_by(1_024) {
                         let aim = aim as sim::Angle;
                         let trace = |ticks, from| {
                             let mut p = ShotPreview::default();
