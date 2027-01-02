@@ -812,13 +812,13 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
       if (!g?.running || failures.at(-1) === why) { await leave(); await sleep(1_500); await enter(); await seated('between two cases', 60_000); }
     }
 
+    await check('the player joined while another tab loaded', async () => {
+      await alone(early, 'joined');
+    });
     await check('the player goes to another address and comes back', async () => {
       assert(await leave(), 'the page that was left still holds the seat');
       await enter();
       await seated('came back');
-    });
-    await check('the player joined while another tab loaded', async () => {
-      await alone(early, 'joined');
     });
     for (const [why, hash, before] of [
       ['a watching tab loads while the player reloads', '', "sessionStorage.setItem('artificers.watch.room', 'ABC234')"],
@@ -874,7 +874,10 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
         await leave();
         await sleep(500);
         await enter();
-        await seated(why);
+        const from = Date.now();
+        // A browser that never answers is given up after 150 frames, and a slow runner draws few.
+        await seated(why, 90_000);
+        log(`locks that ${why}: in the seat ${Date.now() - from} ms after the load began`);
       }));
     }
     console.log(`lost-picture: races: ${8 - failures.length} of 8 pass`);
