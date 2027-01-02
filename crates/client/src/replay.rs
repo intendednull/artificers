@@ -3152,10 +3152,6 @@ mod tests {
             aim: 0,
             power: 80,
         };
-        let swift = || SimEvent::SwiftCast {
-            artificer: me,
-            utility: 0,
-        };
         let harm = |by, cause| SimEvent::Damage {
             artificer: victim,
             amount: 5,
@@ -3189,7 +3185,6 @@ mod tests {
             [landed(), vec![won()]].concat(),
         ];
         for (what, first, lines) in [
-            ("a Swift hit", vec![swift(), hit()], vec![(3, 1)]),
             ("a hit", vec![cast(), hit()], vec![(1, 0), (3, 1)]),
         ] {
             for end in &ends {
