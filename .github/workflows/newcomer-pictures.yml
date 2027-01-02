@@ -20,6 +20,8 @@ jobs:
       matrix:
         when: [before, after]
         size: [800x360, 568x320]
+        include:
+          - {when: after, size: 1280x720}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,11 +41,12 @@ jobs:
         env:
           MAPS: Drowned Apothecary,Gallows Bridges,Belltower Foundry
           SIZE: ${{ matrix.size }}
+          PHONE: ${{ matrix.size != '1280x720' && '--mobile' || '' }}
           UI_WALK_MESA: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
           ARTIFICERS_NO_AUDIO: '1'
         run: |
-          nix develop .#browser --command bash -c 'Xvfb :88 -screen 0 1600x1000x24 -nolisten tcp & sleep 2; DISPLAY=:88 node scripts/ui-walk.mjs --dist out/dist --jump --mobile --size "$SIZE" --shots pictures'
+          nix develop .#browser --command bash -c 'Xvfb :88 -screen 0 1600x1000x24 -nolisten tcp & sleep 2; DISPLAY=:88 node scripts/ui-walk.mjs --dist out/dist --jump $PHONE --size "$SIZE" --shots pictures'
       - name: Pick a landing place with a finger
         if: always() && matrix.when == 'after' && matrix.size == '800x360'
         shell: bash

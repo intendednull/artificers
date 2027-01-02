@@ -4,7 +4,7 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {cellToScreen} from './live-pick.mjs';
 
-export async function walkJump({ui, send, evaluate, runStep, touchDispatch, synced, W, H, shotDir, log}) {
+export async function walkJump({ui, send, evaluate, runStep, touchDispatch, synced, mobile, W, H, shotDir, log}) {
   const game = () => evaluate('window.__artificers_game.state()');
   const everyone = async () => {
     const o = await evaluate(`window.__artificers_game.observe('brief')`);
@@ -19,6 +19,41 @@ export async function walkJump({ui, send, evaluate, runStep, touchDispatch, sync
     const {data} = await send('Page.captureScreenshot', {format: 'png'});
     await writeFile(join(shotDir, `${name}.png`), Buffer.from(data, 'base64'));
   };
+  if (!mobile) {
+    const steps = async (list) => { for (const step of list) await runStep(step); };
+    await steps([{do: 'click', id: 'station.hub.worlds'}, {wait: {settled: true}}]);
+    await shot('globe');
+    await steps([{do: 'click', id: 'btn.canvas.exit'}, {do: 'click', id: 'station.hub.crafting'}, {do: 'click', id: 'btn.craft.add_book'}, {wait: {settled: true}}]);
+    await shot('runes-before');
+    // Where the newcomer pressed: Seek, in the row that the edge cuts.
+    for (let n = 0; n < 2; n++) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', {type, x: 664, y: 685, button: type === 'mouseMoved' ? 'none' : 'left',
+        buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1});
+      await synced();
+    }
+    await shot('runes-after-double-click');
+    const slots = Object.entries((await ui('snapshot')).nodes).filter(([id]) => id.startsWith('slot.craft.rune.')).map(([, n]) => n.label);
+    log(`after a double click on the cut row: ${JSON.stringify(slots)}`);
+    await steps([{do: 'click', id: 'btn.craft.save_back'}, {wait: {settled: true}}, {do: 'click', id: 'station.hub.simulator'},
+      {do: 'click', id: 'btn.title.quick_duel'}, {wait: {settled: true}}, {do: 'click', id: 'btn.lobby.toggle_ready'},
+      {do: 'click', id: 'btn.lobby.start_match'}, {wait: {settled: true}}]);
+    for (let n = 0; n < 600; n++) { const st = await game(); if (st.phase === 'Action' && st.driver === 'human') break; await advance(12); }
+    await steps([{do: 'click', id: 'btn.hud.pause'}, {do: 'click', id: 'btn.pause.controls'}, {wait: {settled: true}}]);
+    await shot('pause-controls');
+    await steps([{do: 'click', id: 'btn.pause.resume'}]);
+    for (let n = 0; n < 400; n++) {
+      await advance(6);
+      if ((await ui('snapshot')).nodes['hud.toast.callout']?.label?.startsWith('Time')) { log('told that time is up'); break; }
+    }
+    await advance(6);
+    await shot('time-is-up');
+    await steps([{do: 'click', id: 'btn.hud.pause'}, {do: 'click', id: 'btn.pause.forfeit'}, {do: 'click', id: 'btn.forfeit.confirm'}]);
+    for (let n = 0; n < 100; n++) { if ((await ui('snapshot')).open_modals.includes('modal.post_match')) break; await advance(12); }
+    await steps([{do: 'click', id: 'btn.post.main_menu'}, {wait: {settled: true}}, {do: 'click', id: 'station.hub.practice'}, {wait: {settled: true}}]);
+    await advance(30);
+    await shot('yard');
+    return {};
+  }
   for (const map of process.env.MAPS.split(',')) {
     const slug = map.toLowerCase().replaceAll(' ', '-');
     for (const step of [
