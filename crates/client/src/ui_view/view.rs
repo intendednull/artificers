@@ -4253,6 +4253,9 @@ fn spawn_spell_caption(
             Visibility::Hidden
         },
     ));
+    if compact {
+        plate.insert(super::roster::OverArena::default());
+    }
     let caption_plate = plate.id();
     let mut stats_container = Entity::PLACEHOLDER;
     let mut caption_text = Entity::PLACEHOLDER;
@@ -6722,7 +6725,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         }),
                         flex_wrap: if settings_footer
                             || name == "alert"
-                            || (scrolls && !wrap_row_body)
+                            || (name == "body" && !wrap_row_body)
                         {
                             FlexWrap::NoWrap
                         } else {
@@ -9449,7 +9452,7 @@ fn readout<'a>(
     ) || n.value.as_ref().is_some_and(|v| v.len() > 48)
         // A complaint on one line fills the map editor's toolbar, and pushes Feedback off the page
         // when the Party button beside it shows who is online.
-        || is_canvas_validator && !ctx.compact() && n.error_text.is_some();
+        || is_canvas_validator && !ctx.compact() && n.value.as_deref() != Some("pass");
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {

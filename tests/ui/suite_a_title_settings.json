@@ -3,7 +3,8 @@
   "description": "UA §3.10 A: visit each station, try every Simulator mode, check Menu and Reset Lab, mute, every settings tab, colour-blind and reduced flash, close with Esc, settings persist across a reload.",
   "steps": [
     {"expect": {"screen": "screen.title", "modals": [], "enabled": true, "nodes": [
-      "station.hub.customize", "station.hub.crafting", "station.hub.simulator", "station.hub.worlds"
+      "station.hub.customize", "station.hub.crafting", "station.hub.simulator", "station.hub.worlds",
+      "station.hub.practice"
     ]}},
     {"expect": {"node": "badge.title.profile_preview", "enabled": false, "value_contains": "Artificer-"}},
     {"expect": {"absent": [
@@ -364,6 +365,13 @@
     {"expect": {"screen": "screen.title", "no_leaks": true}},
     {"do": "click", "id": "station.hub.simulator"},
     {"do": "click", "id": "btn.title.sandbox"},
+    {"wait": {"settled": true}},
+    {"expect": {"screen": "screen.match_hud", "modals": [], "node": "hud.phase", "value": "sandbox"}},
+    {"do": "click", "id": "btn.hud.pause"},
+    {"do": "click", "id": "btn.pause.forfeit"},
+    {"expect": {"screen": "screen.title", "no_leaks": true}},
+    {"note": "Pressing the doorway on the right leads where walking through it does."},
+    {"do": "click", "id": "station.hub.practice"},
     {"wait": {"settled": true}},
     {"expect": {"screen": "screen.match_hud", "modals": [], "node": "hud.phase", "value": "sandbox"}},
     {"do": "click", "id": "btn.hud.pause"},
