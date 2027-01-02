@@ -5,6 +5,7 @@ mod in_place;
 mod new_book;
 mod newcomer;
 mod pass;
+mod practice;
 mod signs;
 mod swift;
 

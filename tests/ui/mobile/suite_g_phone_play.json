@@ -753,7 +753,7 @@
     {"wait": {"settled": true}},
     {"expect": {"screen": "screen.match_hud", "node": "hud.phase", "value": "sandbox"}},
     {"expect": {"absent": ["hold.hud.touch.left", "hold.hud.touch.right", "hold.hud.touch.hover"]}},
-    {"expect": {"node": "btn.hud.touch.pass", "enabled": false}},
+    {"expect": {"absent": ["btn.hud.touch.pass"]}},
     {"do": "click", "id": "toggle.sandbox.no_cooldowns"},
     {"do": "select", "id": "select.sandbox.paint_mat", "option": "Oil"},
     {"do": "canvas", "id": "canvas.hud.world", "op": "paint", "x": 200, "y": 150},

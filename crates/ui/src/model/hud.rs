@@ -1638,8 +1638,9 @@ impl UiModel {
                 }
             }
             // A disabled Pass also blocks aiming in its touch rectangle.
-            // Live Trial has no turns, so leave that part of the world clear.
-            if f.live.is_none() {
+            // Neither a Live Trial nor Practice has turns, so leave that part of the world clear. In
+            // Practice it also lay under the paint choice of a small phone.
+            if f.live.is_none() && !h.sandbox {
                 let can_pass = mine && phase == Some(TurnPhase::Action);
                 let armed = can_pass && h.pass_confirm_ms > 0;
                 v.put(
