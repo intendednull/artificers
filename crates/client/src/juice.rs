@@ -3983,9 +3983,13 @@ fn push_lights(
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AimMark {
     Lead,
-    Companion { vertical: bool },
+    Companion {
+        vertical: bool,
+    },
     Contact,
     Exit,
+    /// The flight goes on from here: only its beginning is drawn.
+    Onward,
 }
 
 /// Neighbouring dots that share one of [`aim_runs`]' boxes: close enough to follow an arc.
@@ -4055,9 +4059,89 @@ fn ease_from_body(path: &mut [Px], gap: Px, every: usize, wall: impl Fn(i32, i32
     }
 }
 
+/// What a guide was drawn for. Nothing about it changes while these stay the same.
+type AimKey = (u64, u8, sim::Angle, u8, Px);
+
+/// The whole flight, shown for a moment now and then while nobody presses: the short guide alone was
+/// taken for the landing place. Traced once each time and never while the aim moves.
+#[derive(Default)]
+struct Glimpse {
+    of: Option<AimKey>,
+    still: f32,
+    traced: bool,
+}
+
+impl Glimpse {
+    const EVERY: f32 = 3.0;
+    const LASTS: f32 = 0.6;
+    /// Far more than any throw takes to come down. The sim ends the rest itself.
+    const TICKS: u16 = 900;
+
+    /// Whether the whole flight is on show this frame. `trace` fills it in.
+    fn see(&mut self, key: AimKey, dt: f32, trace: impl FnOnce() -> bool) -> bool {
+        if self.of != Some(key) {
+            *self = Self {
+                of: Some(key),
+                ..default()
+            };
+            return false;
+        }
+        self.still += dt;
+        if self.still % Self::EVERY < Self::EVERY - Self::LASTS {
+            self.traced = false;
+            return false;
+        }
+        if !self.traced {
+            self.traced = trace();
+        }
+        self.traced
+    }
+}
+
+/// What [`aim_arc`] keeps for itself.
+#[derive(Default)]
+struct Throwing {
+    glimpse: Glimpse,
+    whole: ShotPreview,
+    /// Whether the short guide ends in mid-flight, and for what that was asked.
+    onward: Option<(AimKey, bool)>,
+}
+
+/// Whether the shot flies on after the `ticks` that `guide` shows. `lead` traces it again without the
+/// extra points that a guide puts into long gaps.
+fn flies_on(guide: &ShotPreview, ticks: u16, lead: impl FnOnce() -> usize) -> bool {
+    let ticks = usize::from(ticks);
+    if guide.instant || guide.impact.is_some() || guide.path.len() < ticks {
+        return false;
+    }
+    guide.path.len() == ticks || lead() >= ticks
+}
+
+/// Two open chevrons at the end of a guide that stops in mid-flight, pointing along the flight.
+fn onward_marks(path: &[Px], size: (u16, u16), marks: &mut Vec<(Vec2, AimMark)>) {
+    let Some(&last) = path.last() else { return };
+    let before = path[path.len().saturating_sub(5)];
+    let way = (px(last) - px(before)).normalize_or_zero();
+    let tip = px(last) + way * 3.;
+    let max = Vec2::new(f32::from(size.0) - 1., f32::from(size.1) - 1.);
+    if way == Vec2::ZERO {
+        return;
+    }
+    // The last dots would run into them.
+    marks.retain(|(p, m)| *m != AimMark::Lead || p.distance(tip) > 9.);
+    for inset in [0., 5.] {
+        for row in -3i32..=3 {
+            let p = (tip + way.perp() * row as f32 - way * (inset + row.abs() as f32)).round();
+            if p.cmpge(Vec2::ZERO).all() && p.cmple(max).all() {
+                marks.push((p, AimMark::Onward));
+            }
+        }
+    }
+}
+
 /// Plot the opening volley in cell coordinates. The larger lead dots remain
 /// legible even in a five-way scatter. A trigger's later payload is not drawn,
-/// except the fall of a Volcano. The short prediction window ends unmarked.
+/// except the fall of a Volcano. Where the short prediction window ends is for [`onward_marks`].
 fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec<(Vec2, AimMark)>) {
     let every = usize::from(every.max(1));
     let mut path = |points: &[Px], mark: AimMark, stride: usize, limit: usize| {
@@ -4156,11 +4240,18 @@ fn aim_arc(
     mut meshes: ResMut<Assets<Mesh>>,
     mut footing: Local<footing::Footing>,
     mut aimed_at: Option<ResMut<crate::ropes::glint::AimedAt>>,
+    (time, lesson, mut throwing): (
+        Option<Res<Time<Real>>>,
+        Option<ResMut<crate::cast_hint::ThrowLesson>>,
+        Local<Throwing>,
+    ),
     // Reads the lockstep sim in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     let j = &mut *juice;
     let mut dots = Vec::new();
+    let mut thrown = false;
+    let mut keep_clear = None;
     AIM_RUNS.with(|r| r.borrow_mut().clear());
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
@@ -4218,6 +4309,9 @@ fn aim_arc(
             return;
         }
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
+        // A click in a Live Trial throws as far as the cursor is away, and says so by itself.
+        let by_distance = click_cast && !pointer.touch_active();
+        let key = (actors.match_generation, input.wand, input.aim, power, w.pos);
         let shown = sim.preview_guide_from(
             w.id,
             input.wand,
@@ -4228,7 +4322,46 @@ fn aim_arc(
             &mut j.preview,
         );
         if shown.is_ok() {
+            thrown = !j.preview.instant;
+            let Throwing {
+                glimpse,
+                whole,
+                onward,
+            } = &mut *throwing;
+            let free = input.charge().is_none() && pointer.slingshot.is_none();
+            let dt = time.as_ref().map_or(0., |t| t.delta_secs());
+            let glimpsed = lesson.as_ref().is_some_and(|l| l.on())
+                && thrown
+                && free
+                && !by_distance
+                && glimpse.see(key, dt, || {
+                    let ticks = Glimpse::TICKS;
+                    sim.preview_guide_from(w.id, input.wand, input.aim, power, ticks, from, whole)
+                        .is_ok()
+                });
             // The landing is already known and stays true.
+            if glimpsed {
+                // Messages keep clear of the short guide, and don't jump when the whole one shows.
+                let mut short = Vec::new();
+                aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut short);
+                keep_clear = Some(short);
+                aim_marks(whole, actors.size, j.tune.arc_every, &mut dots);
+                return;
+            }
+            let goes_on = !by_distance
+                && match *onward {
+                    Some((of, known)) if of == key => known,
+                    _ => {
+                        let known = flies_on(&j.preview, ticks, || {
+                            let mut lead = ShotPreview::default();
+                            let traced = sim
+                                .preview_shot(w.id, input.wand, input.aim, power, ticks, &mut lead);
+                            traced.map_or(0, |()| lead.path.len())
+                        });
+                        *onward = Some((key, known));
+                        known
+                    }
+                };
             if let Some(sim::Pose { at: from, .. }) = from {
                 let gap = sim::Px {
                     x: w.pos.x - from.x,
@@ -4243,6 +4376,9 @@ fn aim_arc(
                 }
             }
             aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
+            if goes_on {
+                onward_marks(&j.preview.path, actors.size, &mut dots);
+            }
         }
     };
     if (show_guide || track_ball)
@@ -4255,6 +4391,9 @@ fn aim_arc(
             }
             WorldSource::Synthetic { .. } => {}
         }
+    }
+    if let Some(mut lesson) = lesson {
+        lesson.thrown = thrown;
     }
     if let Some(aimed) = &mut aimed_at {
         aimed.clear();
@@ -4283,6 +4422,7 @@ fn aim_arc(
         color_of(&j.tune.arc_color)
     };
     AIM_RUNS.with(|r| {
+        let dots = keep_clear.as_ref().unwrap_or(&dots);
         r.borrow_mut().extend(dots.chunks(DOTS_PER_RUN).map(|run| {
             let mut all = Rect::EMPTY;
             for (p, _) in run {
@@ -4298,6 +4438,7 @@ fn aim_arc(
     arc.clear();
     let pale = Color::srgb_u8(139, 240, 235);
     let orange = Color::srgb_u8(255, 147, 73);
+    let amber = color_of(AMBER);
     for outline in [true, false] {
         for &(p, mark) in &dots {
             let small = mark != AimMark::Lead;
@@ -4306,7 +4447,7 @@ fn aim_arc(
                 AimMark::Lead => Vec2::splat(2.0),
                 AimMark::Companion { vertical: false } => Vec2::new(3.0, 1.0),
                 AimMark::Companion { vertical: true } => Vec2::new(1.0, 3.0),
-                AimMark::Contact | AimMark::Exit => Vec2::ONE,
+                AimMark::Contact | AimMark::Exit | AimMark::Onward => Vec2::ONE,
             };
             // Even sizes centre on a pixel corner, odd sizes on a pixel centre.
             let c = cell_to_world(p.round(), actors.size)
@@ -4323,6 +4464,7 @@ fn aim_arc(
                     AimMark::Companion { .. } => pale,
                     AimMark::Contact => Color::WHITE,
                     AimMark::Exit => orange,
+                    AimMark::Onward => amber,
                 };
                 (size, color)
             };
@@ -4783,6 +4925,74 @@ mod tests {
         assert!((14..=16).contains(&shown.len()), "{shown:?}");
         assert!(shown.windows(2).all(|w| w[1] - w[0] == shown[1] - shown[0]));
         assert!(marks.len() <= 24 + 16 * 12);
+    }
+
+    #[test]
+    fn a_guide_that_stops_in_mid_flight_says_that_the_shot_goes_on() {
+        let flight = |n: i32| ShotPreview {
+            path: (0..n)
+                .map(|i| Px {
+                    x: 20 + 4 * i,
+                    y: 50,
+                })
+                .collect(),
+            ..default()
+        };
+        let never = || -> usize { panic!("the path itself says it") };
+        assert!(flies_on(&flight(36), 36, never));
+        // A fuse or an apex ended it in the air.
+        assert!(!flies_on(&flight(20), 36, never));
+        // A fast Ball has more points than ticks.
+        assert!(flies_on(&flight(60), 36, || 36));
+        assert!(!flies_on(&flight(60), 36, || 30));
+        let mut ray = flight(200);
+        ray.instant = true;
+        assert!(!flies_on(&ray, 36, never));
+        let mut hit = flight(36);
+        hit.impact = Some(sim::PreviewImpact {
+            tick: 36,
+            at: Px { x: 160, y: 50 },
+            hit: sim::PreviewHit::Terrain(sim::MatId(1)),
+        });
+        assert!(!flies_on(&hit, 36, never), "a bracket stands there");
+
+        let mut marks = Vec::new();
+        let path = flight(36).path;
+        aim_marks(&flight(36), (512, 288), 4, &mut marks);
+        onward_marks(&path, (512, 288), &mut marks);
+        let chevrons: Vec<Vec2> = (marks.iter())
+            .filter(|(_, m)| *m == AimMark::Onward)
+            .map(|(p, _)| *p)
+            .collect();
+        assert_eq!(chevrons.len(), 14);
+        // To the right, at the end of the dots.
+        assert!(chevrons.contains(&Vec2::new(163., 50.)));
+        assert!(chevrons.iter().all(|p| p.x <= 163. && p.x > 150.));
+        assert!(marks.iter().all(|(p, m)| *m != AimMark::Lead || p.x < 155.));
+        // Nothing outside the arena.
+        marks.clear();
+        onward_marks(&path, (162, 52), &mut marks);
+        assert!(!marks.is_empty() && marks.iter().all(|(p, _)| p.x <= 161. && p.y <= 51.));
+    }
+
+    #[test]
+    fn the_whole_flight_shows_now_and_then_and_is_traced_once_each_time() {
+        let key = |aim| (1, 0, aim, 100, Px { x: 40, y: 160 });
+        let mut glimpse = Glimpse::default();
+        let (mut traces, mut shown) = (0, 0);
+        for _ in 0..600 {
+            shown += usize::from(glimpse.see(key(0), 0.02, || {
+                traces += 1;
+                true
+            }));
+        }
+        // 12 seconds: four times 0.6 s.
+        assert_eq!(traces, 4);
+        assert!((116..=124).contains(&shown), "{shown}");
+        // A moving aim never asks.
+        for aim in 0..600 {
+            assert!(!glimpse.see(key(aim), 0.02, || panic!("while the aim moves")));
+        }
     }
 
     #[test]

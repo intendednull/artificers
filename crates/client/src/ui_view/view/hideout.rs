@@ -137,6 +137,8 @@ fn stations(
             }
         }
     }
+    // The "E  Runic Anvil" beside whoever stands at a station. The signs give way to it.
+    let mut prompt_at = None;
     for (i, station) in STATIONS.into_iter().enumerate() {
         let id = station.qa.id();
         if !snap.nodes.contains_key(&id) {
@@ -192,6 +194,8 @@ fn stations(
                     + if prompt == "E" { 0. } else { 19. })
                 .min(usable.x);
                 let left = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
+                let top = (foot - tall - height - 9.).max(0.);
+                prompt_at = Some(Rect::new(left, top, left + width, top + height));
                 stage
                     .spawn((
                         StationPrompt(station.id),
@@ -199,7 +203,7 @@ fn stations(
                         Hit::Node(id),
                         Node {
                             position_type: PositionType::Absolute,
-                            top: Val::Px((foot - tall - height - 9.).max(0.)),
+                            top: Val::Px(top),
                             left: Val::Px(left),
                             width: Val::Px(width),
                             height: Val::Px(height),
@@ -253,6 +257,146 @@ fn stations(
             }
         }
     }
+    let Some(layer) = live else {
+        return;
+    };
+    let middle = |cell: f32| dims.x * 0.5 + (cell - hub::WIDTH * 0.5) * ppc - offset.x;
+    // The top of the picture below each sign, in cells over the floor.
+    for (i, (id, x, over)) in [
+        (BTN_HUB_PRACTICE, middle(479.), 82.),
+        // As high as the mirror next to it, which it would cover on a phone.
+        (
+            BTN_HUB_COMBOS,
+            middle(STATIONS[1].x as f32),
+            STATIONS[0].art_height as f32 + 2.,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = id.id();
+        let Some(n) = snap.nodes.get(&id) else {
+            continue;
+        };
+        let words = n.selected;
+        let size = sign_size(compact, words.then_some(n.label.as_str()));
+        let foot = foot - (over * ppc).max(if compact { 56. } else { 0. });
+        let at = sign_place(x, foot, size, usable.x, prompt_at);
+        let t = ctx.theme;
+        let (w, h) = (hub::signs::ICON.0 as f32, hub::signs::ICON.1 as f32);
+        stage
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(at.min.x),
+                    top: Val::Px(at.min.y),
+                    width: Val::Px(size.x),
+                    height: Val::Px(size.y),
+                    align_items: AlignItems::End,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect::bottom(Val::Px(SIGN_TAIL)),
+                    ..default()
+                },
+                QaTag(id.clone()),
+                layer,
+                Hit::Node(id),
+            ))
+            .with_children(|hit| {
+                hit.spawn((
+                    Node {
+                        width: if words { Val::Percent(100.) } else { Val::Auto },
+                        height: Val::Px(sign_plate(compact)),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(SIGN_GAP),
+                        padding: UiRect::horizontal(Val::Px(6.)),
+                        border: UiRect::all(Val::Px(1.)),
+                        ..default()
+                    },
+                    t.metal.plate(Finish::Panel),
+                    BackgroundColor(t.void),
+                    BorderColor::all(if words { t.brass_bright } else { t.ink_border }),
+                ))
+                .with_children(|plate| {
+                    plate.spawn((
+                        ImageNode::new(t.lab_signs[i].clone()),
+                        Node {
+                            width: Val::Px(w * 2.),
+                            height: Val::Px(h * 2.),
+                            flex_shrink: 0.,
+                            ..default()
+                        },
+                    ));
+                    if words {
+                        plate.spawn((
+                            Text::new(n.label.clone()),
+                            TextLayout::no_wrap(),
+                            t.body_font_px(if compact { 13. } else { 16. }),
+                            TextColor(t.parchment),
+                        ));
+                    }
+                });
+                if words {
+                    // Points at what the sign is for.
+                    hit.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px((x - at.min.x).clamp(10., size.x - 10.) - 4.),
+                            bottom: Val::Px(SIGN_TAIL - 4.),
+                            width: Val::Px(7.),
+                            height: Val::Px(7.),
+                            ..default()
+                        },
+                        UiTransform::from_rotation(Rot2::degrees(45.)),
+                        BackgroundColor(t.brass_bright),
+                    ));
+                }
+            });
+    }
+}
+
+/// Between a sign's plate and the picture below it.
+const SIGN_TAIL: f32 = 8.;
+const SIGN_GAP: f32 = 6.;
+
+fn sign_plate(compact: bool) -> f32 {
+    if compact { 30. } else { 35. }
+}
+
+/// What can be pressed. A finger gets 44 pixels, of which the plate fills the lower part.
+fn sign_size(compact: bool, words: Option<&str>) -> Vec2 {
+    let height = (sign_plate(compact) + SIGN_TAIL).max(if compact { 44. } else { 0. });
+    let icon = hub::signs::ICON.0 as f32 * 2.;
+    let Some(words) = words else {
+        return Vec2::new(44., height);
+    };
+    let letter = if compact { 8. } else { 9.6 };
+    let text = words.chars().count() as f32 * letter;
+    Vec2::new((icon + SIGN_GAP + text + 16.).ceil(), height)
+}
+
+/// Over the middle of its picture `x`, inside the screen. Where the prompt of a station is in the way,
+/// a sign moves aside as long as it still points at its picture, and otherwise stands above the prompt.
+fn sign_place(x: f32, foot: f32, size: Vec2, width: f32, prompt: Option<Rect>) -> Rect {
+    let most = (width - size.x).max(0.);
+    let at = |left: f32, foot: f32| {
+        let top = (foot - size.y).max(0.);
+        Rect::new(left, top, left + size.x, top + size.y)
+    };
+    let centred = at((x - size.x * 0.5).clamp(0., most), foot);
+    let Some(prompt) = prompt else {
+        return centred;
+    };
+    let free = |r: &Rect| r.intersect(prompt.inflate(3.)).is_empty();
+    if free(&centred) {
+        return centred;
+    }
+    [prompt.min.x - 4. - size.x, prompt.max.x + 4.]
+        .into_iter()
+        .filter(|left| (0. ..=most).contains(left))
+        .map(|left| at(left, foot))
+        .find(|r| x > r.min.x + 10. && x < r.max.x - 10.)
+        .unwrap_or_else(|| at(centred.min.x, prompt.min.y - 4.))
 }
 
 fn party(
