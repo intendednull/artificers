@@ -869,19 +869,26 @@ fn a_seat_that_never_came_back_opens_no_door() {
 /// goes, and must not let its player in after a kick.
 #[test]
 fn bots_open_no_door_either() {
-    let mut l = Lobby::with(&["Mara", "Ben"]);
-    l.op(0, LobbyOp::AddLocalSeat);
-    l.op(0, LobbyOp::AddBot(BotKind::Easy));
-    l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
-    assert_eq!(l.hosts(), ["Ben"]);
-    l.close(0);
-    l.wait(2 * SECOND, &[]);
-    assert!(l.bots_of(1));
-    let row = (0..3).find(|i| l.whose(*i) == Some("Mara")).unwrap();
-    l.op(1, LobbyOp::Kick(SeatId(row as u8)));
-    l.back(0);
-    assert_eq!(l.pages[0].error, Some(ErrorCode::BadToken));
-    assert!(l.bots_of(1));
+    for moved in [false, true] {
+        let mut l = Lobby::with(&["Mara", "Ben"]);
+        l.op(0, LobbyOp::AddLocalSeat);
+        l.op(0, LobbyOp::AddBot(BotKind::Easy));
+        l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+        assert_eq!(l.hosts(), ["Ben"]);
+        if moved {
+            l.move_to_another_server();
+            l.back(1);
+        } else {
+            l.close(0);
+        }
+        l.wait(2 * SECOND, &[]);
+        assert!(l.bots_of(1), "moved {moved}");
+        let row = (0..3).find(|i| l.whose(*i) == Some("Mara")).unwrap();
+        l.op(1, LobbyOp::Kick(SeatId(row as u8)));
+        l.back(0);
+        assert_eq!(l.pages[0].error, Some(ErrorCode::BadToken));
+        assert!(l.bots_of(1));
+    }
 }
 
 fn skin(row: u8) -> LobbyOp {

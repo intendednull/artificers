@@ -1656,6 +1656,13 @@ impl RoomCore {
         self.settle_maker();
         self.arrived = now;
         self.arm_hash_wait(now);
+        // After a move to another server the bots can still be somebody else's.
+        if matches!(self.phase, Phase::Lobby)
+            && self.cfg.kind == RoomKind::Relay
+            && self.is_admin(from)
+        {
+            self.adopt_lobby_bots(now);
+        }
         // Rows have moved for the host, too. Whoever arrives hears of the slots from `welcome`.
         if self.moves != moves
             && let Some(to) = self.admin_conn().filter(|to| *to != from)
