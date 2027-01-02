@@ -28,6 +28,9 @@ pub(crate) const TURN_LOG_BYTES: usize = 24 << 20;
 const TURN_LOG_MIB_PER_ADDRESS: usize = 8;
 /// With less than this left there are no new rooms: it is for the matches that are on.
 const TURN_LOG_LOW: usize = 4 << 20;
+/// Files of all rooms on a Machine, and of those from one address, beside each room's own allowance.
+const FILE_BYTES: usize = 32 << 20;
+const FILE_BYTES_PER_ADDRESS: usize = 12 << 20;
 /// Per-room baseline allowance for a map, independent of the shared file pool.
 pub(crate) const ROOM_MAP_FLOOR: usize = 32 << 10;
 
@@ -49,7 +52,7 @@ impl Share {
         Self {
             inbound: pool(2),
             outbound: pool(8),
-            files: pool(12),
+            files: Arc::new(Semaphore::new(FILE_BYTES_PER_ADDRESS)),
             snapshots: pool(2),
             turn_logs: pool(TURN_LOG_MIB_PER_ADDRESS),
         }
@@ -65,7 +68,7 @@ pub(crate) struct Accounts {
 impl Default for Accounts {
     fn default() -> Self {
         Self {
-            files: Arc::new(Semaphore::new(32 << 20)),
+            files: Arc::new(Semaphore::new(FILE_BYTES)),
             snapshots: Arc::new(Semaphore::new(8 << 20)),
             turn_logs: Arc::new(Semaphore::new(TURN_LOG_BYTES)),
             peers: Mutex::default(),
@@ -198,6 +201,14 @@ impl Files {
         self.held += more;
         base + self.held
     }
+    /// For a room's files: whether they take space that others may need soon, because less than half
+    /// of it is free on the Machine or for their address. A room that gets by with its own allowance
+    /// takes none.
+    pub fn in_the_way(&self) -> bool {
+        let sizes = std::iter::once(FILE_BYTES).chain(std::iter::repeat(FILE_BYTES_PER_ADDRESS));
+        let mut pools = self.pools.iter().zip(sizes);
+        self.held > 0 && pools.any(|((pool, _), all)| pool.available_permits() < all / 2)
+    }
     pub fn release_to(&mut self, used: usize) {
         self.release_shared(used.saturating_sub(self.floor));
     }
@@ -236,6 +247,29 @@ mod tests {
         let _full = shares.incoming(2 << 20).unwrap();
         assert!(a.shares(ip).incoming(1).is_none());
         assert!(a.shares(peer).incoming(1).is_some());
+    }
+
+    #[test]
+    fn files_are_in_the_way_while_less_than_half_of_the_space_is_free() {
+        let a = Accounts::default();
+        let from = |n: u8| Some(std::net::IpAddr::from([192, 0, 2, n]));
+        let take = |n, bytes| {
+            let mut f = a.files(from(n));
+            assert_eq!(f.reserve(ROOM_MAP_FLOOR + bytes), ROOM_MAP_FLOOR + bytes);
+            f
+        };
+        let (small, half, other) = (take(1, 0), take(1, 6 << 20), take(2, 1));
+        assert!(!half.in_the_way());
+        // More than half of one address's space: only its own rooms are, and of them not the small one.
+        let more = take(1, 1);
+        assert!(half.in_the_way() && more.in_the_way());
+        assert!(!small.in_the_way() && !other.in_the_way());
+        drop(more);
+        assert!(!half.in_the_way());
+        // More than half of the Machine's.
+        let rest = [take(3, 6 << 20), take(4, 4 << 20)];
+        assert!(half.in_the_way() && other.in_the_way() && rest[1].in_the_way());
+        assert!(!small.in_the_way());
     }
 
     #[test]

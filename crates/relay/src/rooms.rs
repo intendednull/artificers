@@ -25,6 +25,7 @@ use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 pub const ROOM_IDLE_TTL_MS: u64 = 150_000;
 /// A lobby whose players are only away lives this long instead: a link they have sent must lead
 /// somewhere, and they may come back from another page or app. [`Rooms::may_wait`] has the limits.
+/// Lobbies with large maps wait as long as before when space is short ([`Files::in_the_way`]).
 pub const AWAY_LOBBY_TTL_MS: u64 = 600_000;
 /// So many such lobbies of one address stay longer than [`ROOM_IDLE_TTL_MS`].
 const AWAY_LOBBIES_PER_ADDRESS: usize = 3;
@@ -923,7 +924,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             };
             if look_at.is_some_and(|t| now < t) {
                 AWAY_LOBBY_TTL_MS
-            } else if rooms.may_wait(&code, me) {
+            } else if !files.in_the_way() && rooms.may_wait(&code, me) {
                 look_at = Some(now + WAIT_LOOK_MS);
                 AWAY_LOBBY_TTL_MS
             } else {
@@ -1437,6 +1438,45 @@ pub(crate) mod file_tests {
         }
         r
     }
+    /// Lobbies whose players are away: three with all the files a room may have, and one without any.
+    #[test]
+    fn lobbies_with_large_maps_wait_as_long_as_before_when_space_is_short() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-a".into(),
+        )
+        .unwrap();
+        let wait = |ms| rooms.clock_offset_ms.fetch_add(ms, Ordering::Relaxed);
+        // Time enough for every room to look at the clock again, and for those that must to close.
+        let settled = || {
+            std::thread::sleep(Duration::from_millis(1_500));
+            rooms.count()
+        };
+        for code in ["LARGE1", "LARGE2", "LARGE3", "SMALL1"] {
+            let mut r = if code == "SMALL1" {
+                let mut r = RoomCore::new(RoomConfig::new(RoomCode(code.into()), RoomKind::Relay));
+                r.handle(0, ConnId(1), hello(code, Role::Player), [1; 16]);
+                r
+            } else {
+                filled(code)
+            };
+            r.closed(0, ConnId(1));
+            rooms.adopt(code, r, 300).unwrap();
+        }
+        wait(140_000);
+        assert_eq!(settled(), 4);
+        // After two and a half minutes one of them has to go. Then half of the space is free again.
+        wait(15_000);
+        assert_eq!(settled(), 3);
+        assert!(rooms.owns("SMALL1"));
+        // Somebody needs as much as a room can have, and gets it. Another one goes for it.
+        rooms.adopt("LARGE4", filled("LARGE4"), 300).unwrap();
+        assert_eq!(settled(), 3);
+        assert!(rooms.owns("SMALL1") && rooms.owns("LARGE4"));
+    }
+
     #[test]
     fn room_capacity_shared_storage_across_handoffs() {
         let rooms = Rooms::start(
