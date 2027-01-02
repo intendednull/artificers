@@ -2052,21 +2052,18 @@ impl RoomCore {
 
     /// Refuses a message about a seat of one's own; while rows move it is only out of date.
     fn not_your_seat(&mut self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
-        if self.row_just_moved(from, seat) {
+        // Also if they moved the rows themselves: they can't know it yet.
+        if self.moves_unseen(from).iter().any(|m| seat.0 >= m.index) {
             self.answer_with_lobby(from, out);
         } else {
             err(out, from, ErrorCode::NotAdmin);
         }
     }
 
-    /// The seat of its own that `from` means by `seat`: that one, or the one it has moved to.
-    /// Between a player and a bot it is the player, whose book and figure are at stake. `None` if
-    /// there is none, or more than one could be meant.
-    fn own_seat(&self, from: ConnId, seat: SeatId) -> Option<SeatId> {
+    /// The seats of its own that `from` can mean by `seat`: that one, and those it has moved to.
+    fn own_seats(&self, from: ConnId, seat: SeatId) -> Vec<SeatId> {
         let moved = self.moves_unseen(from);
-        let human = |s: SeatId| self.seats[usize::from(s.0)].s.kind == SeatKind::Human;
-        let mut meant: Option<SeatId> = None;
-        let mut unclear = false;
+        let mut meant = Vec::new();
         // The sender had seen the moves before `seen`, and not those after.
         for seen in 0..=moved.len() {
             let now_at = moved[seen..].iter().try_fold(seat.0, |s, m| {
@@ -2075,16 +2072,34 @@ impl RoomCore {
                 }
                 (s != m.index).then(|| if s > m.index { s - 1 } else { s })
             });
-            if let Some(s) = now_at.map(SeatId).filter(|s| self.owns(from, *s)) {
-                match meant {
-                    Some(m) if m == s => {}
-                    Some(m) if human(m) == human(s) => unclear = true,
-                    Some(m) if human(m) => {}
-                    _ => (meant, unclear) = (Some(s), false),
-                }
+            if let Some(s) = now_at.map(SeatId).filter(|s| self.owns(from, *s))
+                && !meant.contains(&s)
+            {
+                meant.push(s);
             }
         }
-        meant.filter(|_| !unclear)
+        meant
+    }
+
+    /// The one seat that `from` means by `seat`. `None` if there is none, or more than one could be
+    /// meant: a book for a bot must not end up with its host.
+    fn own_seat(&self, from: ConnId, seat: SeatId) -> Option<SeatId> {
+        match self.own_seats(from, seat)[..] {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+
+    /// The same for what only a player has: a page never sends a figure for a bot.
+    fn own_player(&self, from: ConnId, seat: SeatId) -> Option<SeatId> {
+        let human = |s: &SeatId| self.seats[usize::from(s.0)].s.kind == SeatKind::Human;
+        let meant = self.own_seats(from, seat);
+        let mut players = meant.iter().copied().filter(human);
+        match (players.next(), players.next()) {
+            (Some(one), None) => Some(one),
+            (None, _) => self.own_seat(from, seat),
+            _ => None,
+        }
     }
 
     /// `LeaveSeat` in the lobby: the player left for good, so the seat is free at once and
@@ -2422,7 +2437,7 @@ impl RoomCore {
                 skin,
                 tombstone,
             } => {
-                let Some(seat) = self.own_seat(from, seat) else {
+                let Some(seat) = self.own_player(from, seat) else {
                     return self.not_your_seat(from, seat, out);
                 };
                 let s = &mut self.seats[usize::from(seat.0)].s;
