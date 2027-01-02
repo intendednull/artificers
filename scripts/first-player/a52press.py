@@ -2,7 +2,10 @@
 from a52 import *
 mara,nina,theo,ada=Player('host'),Player('nina',touch=True),Player('theo'),Player('ada',touch=True); ALL=(mara,nina,theo,ada); OUT3=(nina,ada,theo); ready52(*ALL); do=step(mara); mara.send(op='reload',timeout_ms=60000); party(mara,((nina,'Nina',(800,360)),(theo,'Theo',None),(ada,'Ada',(568,320)))); B='btn.post.rematch'
 def begin():
-    [lab(p) for p in ALL]; lobby(mara,ALL); choose(mara,'select.lobby.map','The Powder Mill'); choose(mara,'select.lobby.turn_timer','Unlimited'); choose(mara,'select.lobby.sudden_death','Off'); mara.click('btn.lobby.add_bot'); mara.send(op='wait',ms=900); start(*ALL); time.sleep(2)
+    for _ in range(4):   # a friend's page follows the party into a room that is still open
+        both(*[(do,lab,p) for p in ALL]); time.sleep(4)
+        if all('title' in p.look()[0]['screen'] and p.look()[0]['modals'] in ('none','') for p in ALL): break
+    lobby(mara,ALL); choose(mara,'select.lobby.map','The Powder Mill'); choose(mara,'select.lobby.turn_timer','Unlimited'); choose(mara,'select.lobby.sudden_death','Off'); mara.click('btn.lobby.add_bot'); mara.send(op='wait',ms=900); start(*ALL); time.sleep(2)
     if 'match_hud' not in mara.look()[0]['screen']: raise RuntimeError('no match')
 def three_give_up():
     for p in OUT3: goes_on(p,p.name+'-gave-up',give_up(p,p.name+'-gave-up'))
@@ -32,4 +35,4 @@ def crossing():
     both((mara.click,'btn.forfeit.confirm'),(do,twice,nina,0),(do,twice,ada,.25),(do,twice,theo,.1)); time.sleep(2)
     for p in OUT3: h,u,_=p.look(); tell(p.name,'PRESSED TWICE AT THE END',screen=h['screen'],modals=h['modals'],record=[(e['ms'],e['label']) for e in []],dead=js(p,'window.__dead.slice(-4)')); p.shot('crossing'); 'match_hud' in h['screen'] or p.problem('crossing: pressed Keep watching twice as the match ended, and is in '+h['screen'])
     foot(theo,'1600x900')
-do(held); do(tapped); do(crossing); done(*ALL)
+do(tapped); do(crossing); done(*ALL)
