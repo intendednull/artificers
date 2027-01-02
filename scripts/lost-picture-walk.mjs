@@ -762,7 +762,15 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
   }
   const opened = new Set();
   const close = (p) => { opened.delete(p); return send('Target.closeTarget', { targetId: p.targetId }, '').catch(() => {}); };
-  const leave = () => send('Page.navigate', { url: 'about:blank' }, player.sid);
+  const holders = () => tab.eval("navigator.locks.query().then((q) => q.held.filter((l) => l.name.startsWith('artificers.seat.')).length)");
+  // Somewhere else, and only then on: the cases are about what comes after the old page has gone.
+  async function leave() {
+    await send('Page.navigate', { url: 'about:blank' }, player.sid);
+    const from = Date.now();
+    while (await holders() && Date.now() - from < 5_000) await sleep(20);
+    log(`the player left, and ${await holders()} page still holds the seat after ${Date.now() - from} ms`);
+    return !await holders();
+  }
   const enter = () => send('Page.navigate', { url: new URL(pageUrl).href }, player.sid);
   async function withScript(source, f) {
     const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source }, player.sid);
@@ -793,7 +801,9 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
         log(`RACE pass: ${why}`);
       } catch (e) {
         failures.push(why);
-        log(`RACE FAIL: ${why}: ${e.message}`);
+        const found = await player.eval(`({ screen: window.__artificers_ui?.snapshot().active_screen, stored: localStorage.getItem('artificers.seat.v1') !== null,
+          watched: sessionStorage.getItem('artificers.watch.room') !== null, p2p: location.hash.startsWith('#p2p') })`).catch(() => null);
+        log(`RACE FAIL: ${why}: ${e.message}; the player's page: ${JSON.stringify(found)}, ${await holders()} holds the seat`);
       }
       // For the next case, whatever became of this one: the player alone in the seat.
       for (const p of [...opened]) await close(p);
@@ -802,6 +812,11 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
       if (!g?.running || failures.at(-1) === why) { await leave(); await sleep(1_500); await enter(); await seated('between two cases', 60_000); }
     }
 
+    await check('the player goes to another address and comes back', async () => {
+      assert(await leave(), 'the page that was left still holds the seat');
+      await enter();
+      await seated('came back');
+    });
     await check('the player joined while another tab loaded', async () => {
       await alone(early, 'joined');
     });
@@ -862,7 +877,7 @@ function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
         await seated(why);
       }));
     }
-    console.log(`lost-picture: races: ${7 - failures.length} of 7 pass`);
+    console.log(`lost-picture: races: ${8 - failures.length} of 8 pass`);
     assert.deepEqual(failures, [], 'some orders of events give the seat to the wrong tab');
     console.log('lost-picture: PASS {"part":"tab-races"}');
   }
