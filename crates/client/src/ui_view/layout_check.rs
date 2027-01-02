@@ -7977,7 +7977,7 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
     let sel1 = ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap();
     let sel2 = ids::SELECT_LOBBY_SPELLBOOK.at(2).unwrap();
 
-    let seat = |name: &str, team: u8, owner: Option<u32>| proto::LobbySeat {
+    let seat = |name: &str, team: u8, owner: Option<u16>| proto::LobbySeat {
         name: name.into(),
         kind: proto::SeatKind::Human,
         team: sim::TeamId(team),

@@ -3417,7 +3417,7 @@ mod tests {
         use proto::{MemberId, PartyCode, PartyMember, PartyState, Presence};
         use sim::{TeamId, TombstoneMask};
 
-        let seat = |name: &str, kind: SeatKind, team: u8, owner: Option<u32>| LobbySeat {
+        let seat = |name: &str, kind: SeatKind, team: u8, owner: Option<u16>| LobbySeat {
             name: name.into(),
             kind,
             team: TeamId(team),
