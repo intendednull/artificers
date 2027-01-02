@@ -4,6 +4,9 @@ name: Browser suites
 # standard runners. Read-only token, no secrets, no deployment. docs/github-checks.md says how to
 # start it and how to reuse a finished run's web artifact when only scripts or tests changed.
 on:
+  push:
+    branches:
+      - wip/browser-suites-refuse
   workflow_dispatch:
     inputs:
       branch:
@@ -16,7 +19,7 @@ on:
         description: Optional finished run id whose 'web' artifact to reuse (scripts/tests-only changes)
         default: ''
 
-run-name: Browser suites ${{ inputs.parts }} (${{ inputs.branch }})${{ inputs.web_run != '' && format(' [web {0}]', inputs.web_run) || '' }}
+run-name: Browser suites ${{ inputs.parts || 'match' }} (${{ inputs.branch || 'main' }})${{ (inputs.web_run || '53227363023') != '' && format(' [web {0}]', inputs.web_run || '53227363023') || '' }}
 
 permissions:
   contents: read
@@ -51,9 +54,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ inputs.branch }}
-          PARTS_RAW: ${{ inputs.parts }}
-          WEB_RUN: ${{ inputs.web_run }}
+          BRANCH: ${{ inputs.branch || 'main' }}
+          PARTS_RAW: ${{ inputs.parts || 'match' }}
+          WEB_RUN: ${{ inputs.web_run || '53227363023' }}
         run: |
           python3 - <<'PY'
           import json, os, pathlib, re, subprocess, sys, tempfile
