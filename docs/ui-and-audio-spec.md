@@ -623,6 +623,10 @@ The full explanation stays while the finger rests, then 50 ms for each character
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
+Once the Storm strikes or the lava rises, harm without an owner counts for anybody only if a spell was cast in that turn, by
+the rules above. In a Live Trial a fall without a rival is then one's own only within five seconds of an own cast. Whoever
+walks, passes or stands still neither hurts themselves nor earns a knockout by the weather.
+
 In both Live modes the summary and the cast log give a knockout to the last rival who hurt the victim within five
 seconds, by the simulation’s own rule (`play/credit.rs`, `sim::KNOCKOUT_CREDIT_TICKS`), whatever finished them: a falling
 piece, the tide or a fall. Damage nobody owns goes to the same rival, except the tide’s, else to nobody. A bystander’s
