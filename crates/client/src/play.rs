@@ -6109,8 +6109,8 @@ pub(crate) mod tests {
                 "post-match winner readout"
             );
             if map == 0 {
-                // Rematch (MF-P1-3): 1 click launches a fresh match immediately (same seats/map,
-                // new seed, bumped generation, fresh 120 HP, zero Not-Ready lobby detour).
+                // Wait out the unsolicited post-match button pause, then 1 click rematches (MF-P1-3).
+                c.tick(600);
                 let gen_before = with_net(|n| n.generation).unwrap_or(0);
                 let seed_before = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
                 click(&mut c, "btn.post.rematch");
@@ -8608,6 +8608,8 @@ pub(crate) mod tests {
                 survived("Morgana") + 5 < survived("Circe"),
                 "{mode:?}: {table}"
             );
+            assert_eq!(rematch(&c), ("New Room".to_owned(), false));
+            c.tick(600);
             assert_eq!(rematch(&c), ("New Room".to_owned(), true));
             NET.with(|n| *n.borrow_mut() = None);
         }
@@ -8682,6 +8684,7 @@ pub(crate) mod tests {
             val(&c, "readout.post.winner").unwrap(),
             "You gave up · the match goes on"
         );
+        c.tick(600);
         click(&mut c, "btn.post.rematch");
         for _ in 0..4 {
             now += 16;
