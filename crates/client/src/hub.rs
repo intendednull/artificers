@@ -792,4 +792,141 @@ mod tests {
         assert_eq!(nearest(me.pos.x, me.pos.y).unwrap().id, "simulator");
         assert!(nearest(232, 160).is_none());
     }
+
+    fn check_sky_geometry(
+        r: Rect,
+        tf: Vec2,
+        off: i32,
+        open: (f32, f32),
+    ) -> Result<(), &'static str> {
+        let e = 1e-3;
+        if tf.y.abs() > e || r.min.y.abs() > e || (r.max.y - HEIGHT).abs() > e {
+            return Err("vertical drift");
+        }
+        let half = r.width() * 0.5;
+        let (l, ri) = (tf.x - half + WIDTH * 0.5, tf.x + half + WIDTH * 0.5);
+        if l < -e || ri > WIDTH + e {
+            return Err("sky protrudes outside Lab");
+        }
+        if l > open.0 + e || ri < open.1 - e {
+            return Err("open window or doorway column uncovered");
+        }
+        let f = off as f32;
+        if (l - r.min.x - f).abs() > e || (ri - r.max.x - f).abs() > e {
+            return Err("crop and position disagree");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lab_parallax_geometry_holds_across_walk_reversals_and_rejects_2px_shift() {
+        let (arch, floor) = (art::architecture(), art::foundation());
+        let (mut lo, mut hi) = (art::W, 0);
+        for i in 0..art::W * art::H {
+            if arch[i * 4 + 3] < 255 && floor[i * 4 + 3] < 255 {
+                lo = lo.min(i % art::W);
+                hi = hi.max(i % art::W + 1);
+            }
+        }
+        assert!(lo < hi);
+        let open_x = (lo as f32, hi as f32);
+
+        let lab = Lab {
+            level: ui::docs::LevelDoc::empty().to_level_data(),
+            sand: sim::MatId(0),
+            state: Status {
+                active: true,
+                lab_loaded: true,
+                ..default()
+            },
+            practice_target: default(),
+            skin: None,
+            shared: false,
+            shared_skins: Vec::new(),
+            art_revision: 0,
+            skin_doc: None,
+            last_request: 0,
+            practice: false,
+            arrived: false,
+            through_door: false,
+            door: Door::default(),
+            frozen: false,
+            visible: true,
+            ui_only: false,
+        };
+        let mut app = App::new();
+        app.insert_resource(crate::config::Config::defaults())
+            .insert_resource(Time::<Real>::default())
+            .insert_resource(Actors::default())
+            .insert_resource(crate::input::LocalInput::default())
+            .insert_resource(SimClock::default())
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<CellMaterial>>()
+            .insert_resource(lab)
+            .add_systems(Startup, decorate)
+            .add_systems(Update, present);
+        app.update();
+
+        // Walk left to west wall (+5), reverse right to east doorway (-5), reverse left (+2),
+        // and reverse back to spawn (0).
+        let (mut seen, mut rev, mut last_off, mut last_dir) = (0u16, 0usize, 0i32, 0i32);
+        let mut x = i32::from(SPAWN);
+        for (step, stop) in [(-2, 12), (2, 470), (-2, 145), (2, i32::from(SPAWN))] {
+            while (step < 0 && x >= stop) || (step > 0 && x <= stop) {
+                let off = ((f32::from(SPAWN) - x as f32) * 0.025)
+                    .round()
+                    .clamp(-5., 5.) as i32;
+                app.world_mut().resource_mut::<Lab>().state.feet = Some((x, 235));
+                app.update();
+
+                let (mut saw_sky, mut frames) = (false, 0usize);
+                let mut q = app
+                    .world_mut()
+                    .query::<(&Part, &Visibility, &Sprite, &Transform)>();
+                for (part, vis, sp, tf) in q.iter(app.world()) {
+                    let pos = tf.translation.truncate();
+                    if matches!(part, Part::Sky) {
+                        assert_eq!(*vis, Visibility::Visible);
+                        check_sky_geometry(sp.rect.unwrap(), pos, off, open_x)
+                            .unwrap_or_else(|e| panic!("x={x} offset={off}: {e}"));
+                        saw_sky = true;
+                    } else if matches!(part, Part::Frame) {
+                        assert_eq!(
+                            (*vis, sp.rect, pos),
+                            (Visibility::Visible, None, Vec2::ZERO)
+                        );
+                        frames += 1;
+                    }
+                }
+                assert!(saw_sky && frames == 2);
+                let dir = (off - last_off).signum();
+                if dir != 0 {
+                    rev += usize::from(last_dir != 0 && dir != last_dir);
+                    last_dir = dir;
+                }
+                last_off = off;
+                seen |= 1 << (off + 5);
+                x += step;
+            }
+        }
+        assert!(
+            seen == (1 << 11) - 1 && rev >= 2,
+            "seen={seen:#b} rev={rev}"
+        );
+
+        // Counter-check: a ±2 px shift in transform or crop fails check_sky_geometry.
+        for off in [-5i32, 0, 5] {
+            let f = off as f32;
+            let l = (-f).max(0.);
+            let rect = Rect::new(l, 0., l + WIDTH - f.abs(), HEIGHT);
+            let tf = Vec2::new(f * 0.5, 0.);
+            check_sky_geometry(rect, tf, off, open_x).expect("unshifted passes");
+            for s in [-2.0f32, 2.0] {
+                assert!(check_sky_geometry(rect, tf + Vec2::X * s, off, open_x).is_err());
+                let lo_r = (rect.min.x + s).clamp(0., WIDTH - 1.);
+                let bad = Rect::new(lo_r, 0., (rect.max.x + s).clamp(1., WIDTH), HEIGHT);
+                assert!(bad == rect || check_sky_geometry(bad, tf, off, open_x).is_err());
+            }
+        }
+    }
 }
