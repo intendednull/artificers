@@ -4475,9 +4475,8 @@ fn spawn_hud_actions_compact(
         let alpha = if n.enabled { 0.88 } else { 0.30 };
         let fill = t
             .metal
-            .plate(if armed {
-                Finish::ApexSelected
-            } else if n.enabled {
+            // Plain when armed, too: the border that runs out has to stand out.
+            .plate(if n.enabled {
                 Finish::Card
             } else {
                 Finish::Cooling

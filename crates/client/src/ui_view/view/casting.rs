@@ -77,9 +77,9 @@ const LIGHT_SECS: f32 = 0.9;
 
 fn light(left: f32, steady: bool) -> f32 {
     if steady {
-        0.22
+        0.14
     } else {
-        0.45 * (left / LIGHT_SECS).clamp(0., 1.)
+        0.26 * (left / LIGHT_SECS).clamp(0., 1.)
     }
 }
 
