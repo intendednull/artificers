@@ -393,6 +393,9 @@ pub fn button_meaning<'a>(id: &QaId, node: &'a UiNode) -> Option<&'a str> {
     match id.as_str() {
         // Live member count ("Party" -> "Party (2)") does not change the button's action.
         "btn.party.open" => None,
+        // Adding a seat always adds the next cycled seat type; team cycling is reversible in place.
+        "btn.lobby.add_bot" => None,
+        s if s.starts_with("btn.lobby.team.") => None,
         // "Return to Lab" -> "Back to Lab" is a wording tweak with the exact same action.
         "btn.post.main_menu" => Some("lab"),
         _ => Some(node.label.as_str()),
