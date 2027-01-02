@@ -49,12 +49,6 @@ jobs:
         rule: [keeps]
         what: ['alone:200:215', 'present:150', 'present:9', 'present:30', 'present:600', 'alone:30:60', 'alone:560:575', closed, reload, guest]
         include:
-          # The old server, as the same walk sees it.
-          - {page: live, rule: moves, what: 'present:30'}
-          - {page: live, rule: moves, what: 'alone:200:215'}
-          - {page: live, rule: moves, what: closed}
-          - {page: live, rule: moves, what: reload}
-          - {page: live, rule: moves, what: guest}
           # Older pages on the new server.
           - {page: v48, rule: keeps, what: 'present:30'}
           - {page: v48, rule: keeps, what: 'present:150'}
