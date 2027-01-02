@@ -15,6 +15,14 @@ pub enum Sign {
 }
 
 impl UiModel {
+    /// Whether the player may still need to be shown what spare points are for.
+    pub fn set_newcomer(&mut self, newcomer: bool) {
+        if self.newcomer != newcomer {
+            self.newcomer = newcomer;
+            self.bump_view();
+        }
+    }
+
     /// The signs over the arch (Practice) and the anvil (Try combos). The device remembers them.
     pub fn set_lab_signs(&mut self, signs: [Sign; 2]) {
         if self.lab_signs != signs {

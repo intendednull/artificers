@@ -188,6 +188,33 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
     cov
 }
 
+/// The one rune that a new book suggests to somebody new, taken and given back.
+fn new_book(layout: LayoutMode) -> Coverage {
+    use ui::ids::*;
+    let mut cat = ui::Catalog::stub();
+    let set = content::load(&content::builtin::files()).unwrap();
+    cat.tables = std::sync::Arc::new(content::compile(&set).unwrap());
+    cat.presets = content::spellbooks(&set, &cat.tables).unwrap();
+    let mut shell = ui::shell::HeadlessShell::with_catalog(std::sync::Arc::new(cat));
+    shell.set_layout(layout);
+    shell.model.set_newcomer(true);
+    let mut cov = Coverage::default();
+    for id in [
+        STATION_HUB_CRAFTING,
+        BTN_CRAFT_ADD_BOOK,
+        BTN_CRAFT_SUGGEST,
+        BTN_CRAFT_CLEAR_SPELL,
+        BTN_CRAFT_SUGGEST,
+    ] {
+        let snap = shell.snapshot_arc();
+        cov.observe(&snap);
+        assert!(snap.nodes[&id.id()].enabled, "{}", id.id());
+        shell.act(ui::UiAction::Click(id.id()));
+        cov.activated.insert(id.id());
+    }
+    cov
+}
+
 /// Every place in the longest list of books, beside the editor and in the full list.
 fn long_codex(layout: LayoutMode) -> Coverage {
     use ui::ids::*;
@@ -377,6 +404,7 @@ fn suites_pass_headless() {
     cov.merge(&watching(LayoutMode::Desktop));
     cov.merge(&a_decided_trial(LayoutMode::Desktop));
     cov.merge(&long_codex(LayoutMode::Desktop));
+    cov.merge(&new_book(LayoutMode::Desktop));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         let r = walk::run_suite(suite);
@@ -432,6 +460,7 @@ fn mobile_suites_pass_headless() {
     cov.merge(&watching(LayoutMode::CompactTouch));
     cov.merge(&a_decided_trial(LayoutMode::CompactTouch));
     cov.merge(&long_codex(LayoutMode::CompactTouch));
+    cov.merge(&new_book(LayoutMode::CompactTouch));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         assert_eq!(

@@ -53,6 +53,7 @@ pub(super) fn keep(
         }
         *signs = Some(now);
         model.set_lab_signs(now);
+        model.set_newcomer(first_visit::newcomer());
     });
 }
 

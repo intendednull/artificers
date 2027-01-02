@@ -915,6 +915,10 @@ fn sync(
                 .and_then(|_| model.rune_menu()),
             opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
+            suggested: (snap.nodes.get(&ui::ids::BTN_CRAFT_SUGGEST.id()))
+                .and_then(|n| n.target.clone()),
+            to_spend: (snap.nodes.get(&ui::ids::METER_CRAFT_BOOK_BUDGET.id()))
+                .and_then(|n| Some(n.value.as_deref()?.split(' ').next()?.to_owned())),
             small_rail: snap.nodes.contains_key(&ui::ids::BTN_CRAFT_RAIL_NEXT.id())
                 || (snap.nodes.keys())
                     .filter(|id| id.as_str().starts_with("slot.craft.rune."))
