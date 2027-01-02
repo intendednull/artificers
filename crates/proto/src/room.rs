@@ -308,6 +308,8 @@ pub(crate) struct Conn {
     /// One completed outfit waiting for EnterSeat. An unannounced upload never
     /// enters shared history and never generates traffic to other connections.
     pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
+    /// How often rows had moved when it got its `Welcome`: it has never seen the lobby before that.
+    pub(crate) moves_seen: u64,
     /// Which of [`RoomCore::told`] this connection has, from its `Welcome` or since. 0: none.
     pub(crate) lobby: u64,
 }
@@ -390,6 +392,8 @@ struct Moved {
     at: u64,
     index: u8,
     came: bool,
+    /// [`RoomCore::moves`] with this one.
+    n: u64,
     /// The admin who kicked: they expect the rows to move.
     by: Option<ConnId>,
 }
@@ -408,6 +412,8 @@ pub struct RoomCore {
     maker: Option<SeatToken>,
     /// Who was host until the maker came back, and when that was.
     was_host: Option<(ConnId, u64)>,
+    /// Lobby: how often rows have moved.
+    moves: u64,
     /// Lobby: when somebody came in the last time.
     arrived: u64,
     /// Lobby: since when arrivals have put off freeing seats.
@@ -455,6 +461,7 @@ impl RoomCore {
             creator: None,
             maker: None,
             was_host: None,
+            moves: 0,
             arrived: 0,
             put_off: None,
             ticket: None,
@@ -822,6 +829,7 @@ impl RoomCore {
             asked: Vec::new(),
             maker: body.creator.clone(),
             was_host: None,
+            moves: 0,
             arrived: now,
             put_off: None,
             creator: body.creator,
@@ -1479,6 +1487,7 @@ impl RoomCore {
             rejected_donors: Vec::new(),
             uploads: Vec::new(),
             staged_skin: None,
+            moves_seen: 0,
             lobby: 0,
         }
     }
@@ -1537,6 +1546,7 @@ impl RoomCore {
             return;
         }
         let mut conn = self.new_conn(now, from, role, name.clone());
+        let moves = self.moves;
         match role {
             Role::Spectator => {
                 let spectators = self
@@ -1639,12 +1649,19 @@ impl RoomCore {
             }
         }
         self.cfg.sim_id.get_or_insert(sim_id);
+        conn.moves_seen = self.moves;
         let pos = self.conns.partition_point(|c| c.id < from);
         self.conns.insert(pos, conn);
         self.fix_admin();
         self.settle_maker();
         self.arrived = now;
         self.arm_hash_wait(now);
+        // Rows have moved for the host, too. Whoever arrives hears of the slots from `welcome`.
+        if self.moves != moves
+            && let Some(to) = self.admin_conn().filter(|to| *to != from)
+        {
+            self.send_claims(to, out);
+        }
 
         self.welcome(now, from, pos, resume_seq, out);
     }
@@ -1789,6 +1806,10 @@ impl RoomCore {
             self.migrate_admin(Some(now));
             self.claims_to_new_admin(before, out);
         }
+        // Bots of a page that had given the role up. They would let it in again after a kick.
+        if lobby && self.cfg.kind == RoomKind::Relay {
+            self.adopt_lobby_bots(now);
+        }
         self.broadcast_lobby(out);
     }
 
@@ -1807,6 +1828,15 @@ impl RoomCore {
 
     fn is_makers(&self, s: &Seat) -> bool {
         self.maker.is_some() && s.token == self.maker && s.s.kind == SeatKind::Human
+    }
+
+    /// Somebody has been kicked, or left on purpose. If that was their last seat in the lobby, none
+    /// that it has freed lets them in again.
+    fn forget_if_gone(&mut self, token: Option<&SeatToken>) {
+        let here = |s: &Seat| s.token.as_ref() == token && s.s.kind == SeatKind::Human;
+        if token.is_some() && !self.seats.iter().any(here) {
+            self.parked.retain(|s| s.token.as_ref() != token);
+        }
     }
 
     /// Once the maker has no seat here any more, they have left for good: the host follows them.
@@ -1952,13 +1982,7 @@ impl RoomCore {
     /// Takes seat `i` (which must exist) out of the lobby. Later seats move up one, and if it
     /// was the admin's the first connected human becomes admin, or the first who is only away.
     fn remove_lobby_seat(&mut self, i: usize, now: u64, by: Option<ConnId>) -> Seat {
-        self.forget_moves(now);
-        self.moved.push(Moved {
-            at: now,
-            index: i as u8, // < MAX_SEATS
-            came: false,
-            by,
-        });
+        self.rows_moved(now, i, false, by);
         let removed = self.seats.remove(i);
         let admin = usize::from(self.admin.0);
         if admin > i {
@@ -1978,18 +2002,25 @@ impl RoomCore {
     fn put_back_lobby_seat(&mut self, seat: Seat, now: u64) {
         let i = usize::from(seat.row).min(self.seats.len());
         if i < self.seats.len() {
-            self.forget_moves(now);
-            self.moved.push(Moved {
-                at: now,
-                index: i as u8, // < MAX_SEATS
-                came: true,
-                by: None,
-            });
+            self.rows_moved(now, i, true, None);
             if usize::from(self.admin.0) >= i {
                 self.admin = SeatId(self.admin.0 + 1);
             }
         }
         self.seats.insert(i, seat);
+    }
+
+    /// Seat `i` has been taken out, or put in.
+    fn rows_moved(&mut self, now: u64, i: usize, came: bool, by: Option<ConnId>) {
+        self.forget_moves(now);
+        self.moves += 1;
+        self.moved.push(Moved {
+            at: now,
+            index: i as u8, // < MAX_SEATS
+            came,
+            n: self.moves,
+            by,
+        });
     }
 
     fn forget_moves(&mut self, now: u64) {
@@ -1999,9 +2030,17 @@ impl RoomCore {
 
     /// Row `seat` may be somebody else than the admin `from` saw when they pressed.
     fn row_just_moved(&self, from: ConnId, seat: SeatId) -> bool {
-        self.moved
-            .iter()
-            .any(|m| m.by != Some(from) && seat.0 >= m.index)
+        (self.moves_unseen(from).iter()).any(|m| m.by != Some(from) && seat.0 >= m.index)
+    }
+
+    /// The latest moves that `from` may not have known of when it sent something: none that happened
+    /// before it came in.
+    fn moves_unseen(&self, from: ConnId) -> &[Moved] {
+        let seen = self
+            .conn_index(from)
+            .map_or(0, |i| self.conns[i].moves_seen);
+        let first = self.moved.partition_point(|m| m.n <= seen);
+        &self.moved[first..]
     }
 
     /// Refuses a message about a seat of one's own; while rows move it is only out of date.
@@ -2014,25 +2053,31 @@ impl RoomCore {
     }
 
     /// The seat of its own that `from` means by `seat`: that one, or the one it has moved to.
-    /// `None` if there is none, or more than one could be meant.
+    /// Between a player and a bot it is the player, whose book and figure are at stake. `None` if
+    /// there is none, or more than one could be meant.
     fn own_seat(&self, from: ConnId, seat: SeatId) -> Option<SeatId> {
-        let mut meant = None;
+        let moved = self.moves_unseen(from);
+        let human = |s: SeatId| self.seats[usize::from(s.0)].s.kind == SeatKind::Human;
+        let mut meant: Option<SeatId> = None;
+        let mut unclear = false;
         // The sender had seen the moves before `seen`, and not those after.
-        for seen in 0..=self.moved.len() {
-            let now_at = self.moved[seen..].iter().try_fold(seat.0, |s, m| {
+        for seen in 0..=moved.len() {
+            let now_at = moved[seen..].iter().try_fold(seat.0, |s, m| {
                 if m.came {
                     return Some(if s >= m.index { s.saturating_add(1) } else { s });
                 }
                 (s != m.index).then(|| if s > m.index { s - 1 } else { s })
             });
             if let Some(s) = now_at.map(SeatId).filter(|s| self.owns(from, *s)) {
-                if meant.is_some_and(|m| m != s) {
-                    return None;
+                match meant {
+                    Some(m) if m == s => {}
+                    Some(m) if human(m) == human(s) => unclear = true,
+                    Some(m) if human(m) => {}
+                    _ => (meant, unclear) = (Some(s), false),
                 }
-                meant = Some(s);
             }
         }
-        meant
+        meant.filter(|_| !unclear)
     }
 
     /// `LeaveSeat` in the lobby: the player left for good, so the seat is free at once and
@@ -2049,7 +2094,8 @@ impl RoomCore {
         if !self.owns(from, seat) || self.seats[i].s.kind != SeatKind::Human {
             return err(out, from, ErrorCode::NotAdmin);
         }
-        self.remove_lobby_seat(i, now, None);
+        let removed = self.remove_lobby_seat(i, now, None);
+        self.forget_if_gone(removed.token.as_ref());
         let stays = self
             .seats
             .iter()
@@ -2483,6 +2529,7 @@ impl RoomCore {
                     return;
                 }
                 let removed = self.remove_lobby_seat(i, now, Some(from));
+                self.forget_if_gone(removed.token.as_ref());
                 if let Some(owner) = removed.s.owner
                     && !self.seats.iter().any(|s| {
                         s.s.owner == Some(owner)
