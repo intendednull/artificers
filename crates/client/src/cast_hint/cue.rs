@@ -24,7 +24,6 @@ const STROKE_CELLS: usize = 12;
 /// What this player still has to find out about casting.
 #[derive(Resource)]
 pub(crate) struct ThrowLesson {
-    newcomer: bool,
     far: bool,
     painted: bool,
     /// Whether the guide on screen is that of a throw. A beam or a drill has a fixed reach.
@@ -40,7 +39,6 @@ pub(crate) struct ThrowLesson {
 impl Default for ThrowLesson {
     fn default() -> Self {
         Self {
-            newcomer: crate::first_visit::newcomer(),
             far: device_knows(FAR_KEY),
             painted: device_knows(PAINTED_KEY),
             thrown: false,
@@ -54,7 +52,7 @@ impl Default for ThrowLesson {
 impl ThrowLesson {
     /// Whether the player may still take the short guide for the landing place.
     pub fn on(&self) -> bool {
-        self.newcomer && !self.far
+        crate::first_visit::newcomer() && !self.far
     }
 
     /// The first long throw may be luck. One that is longer than an earlier throw, or the second long one,
@@ -304,6 +302,18 @@ struct Card {
     face: Entity,
     frames: Vec<Handle<Image>>,
     since: f32,
+    /// Everything that is drawn, and how solid it is when nobody presses.
+    parts: Vec<(Entity, f32)>,
+    solid: f32,
+}
+
+/// How long the card takes to go while a finger or button is down, and to come back.
+const FADE_SECS: f32 = 0.15;
+
+/// The player is aiming a throw: the card lay over the flight of a high one.
+fn faded(solid: f32, pressed: bool, dt: f32) -> f32 {
+    let step = dt / FADE_SECS;
+    (solid + if pressed { -step } else { step }).clamp(0., 1.)
 }
 
 thread_local! {
@@ -329,17 +339,21 @@ fn spawn(
         .id();
     let amber = Color::srgb_u8(AMBER[0], AMBER[1], AMBER[2]);
     let ink = Color::srgb_u8(INK[0], INK[1], INK[2]);
+    let mut parts = Vec::new();
     for (z, color, size) in [
         (0., ink, half * 2. + 4.),
         (0.01, amber.with_alpha(0.75), half * 2. + 2.),
         (0.02, ink, half * 2.),
     ] {
-        commands.spawn((
-            Sprite::from_color(color, size),
-            Transform::from_xyz(0., 0., z),
-            layer(),
-            ChildOf(root),
-        ));
+        let part = commands
+            .spawn((
+                Sprite::from_color(color, size),
+                Transform::from_xyz(0., 0., z),
+                layer(),
+                ChildOf(root),
+            ))
+            .id();
+        parts.push((part, color.alpha()));
     }
     let picture = look.picture_size();
     let face = commands
@@ -353,8 +367,9 @@ fn spawn(
             ChildOf(root),
         ))
         .id();
+    parts.push((face, 1.));
     let left = -half.x + look.pad + PAD + picture.x;
-    commands.spawn((
+    let text = commands.spawn((
         Text2d::new(look.text.clone()),
         TextLayout::justify(Justify::Left),
         TextFont::from_font_size(look.font).with_font(font.clone()),
@@ -364,18 +379,20 @@ fn spawn(
         layer(),
         ChildOf(root),
     ));
+    parts.push((text.id(), 1.));
     if let Picture::Paint { .. } = look.picture {
         // The full ink, behind the name of the material.
         let name = look.text.lines().last().map_or(0, |l| l.chars().count());
         let x = left + name as f32 * look.font * 0.575 + PAD;
         let width = half.x - PAD - x;
         if width > 4. {
-            commands.spawn((
+            let bar = commands.spawn((
                 Sprite::from_color(amber, Vec2::new(width, 4.)),
                 Transform::from_xyz((x + width * 0.5).round(), (-look.font * 0.62).round(), 0.03),
                 layer(),
                 ChildOf(root),
             ));
+            parts.push((bar.id(), 1.));
         }
     }
     Card {
@@ -384,6 +401,8 @@ fn spawn(
         face,
         frames,
         since: 0.,
+        parts,
+        solid: 1.,
     }
 }
 
@@ -419,12 +438,12 @@ pub(super) fn show(
             &InheritedVisibility,
         )>,
     ),
-    mut sprites: Query<&mut Sprite>,
+    (mut sprites, mut colors): (Query<&mut Sprite>, Query<&mut TextColor>),
     // Reads `crate::play`'s thread-local match.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     // Returning players pay nothing for any of this.
-    if !lesson.newcomer || (lesson.far && lesson.painted) {
+    if !crate::first_visit::newcomer() || (lesson.far && lesson.painted) {
         PAINT_SHOWN.with(|p| p.set(false));
         if let Some(card) = shown.card.take() {
             commands.entity(card.root).despawn();
@@ -522,6 +541,18 @@ pub(super) fn show(
         && face.image != card.frames[frame]
     {
         face.image = card.frames[frame].clone();
+    }
+    let pressed = input.charge().is_some() || pointer.slingshot.is_some();
+    let solid = faded(card.solid, pressed, time.delta_secs());
+    if solid != card.solid {
+        card.solid = solid;
+        for &(part, alpha) in &card.parts {
+            if let Ok(mut sprite) = sprites.get_mut(part) {
+                sprite.color.set_alpha(alpha * solid);
+            } else if let Ok(mut color) = colors.get_mut(part) {
+                color.0.set_alpha(alpha * solid);
+            }
+        }
     }
     commands.entity(card.root).insert((
         Transform::from_translation(at.round().extend(Z)),
@@ -650,10 +681,25 @@ mod tests {
     }
 
     #[test]
-    fn a_returning_player_has_nothing_to_learn() {
+    fn after_five_matches_there_is_nothing_left_to_learn() {
         device_learns(CAST_KEY);
-        device_learns(crate::first_visit::PLAYED_KEY);
+        for _ in 0..5 {
+            crate::first_visit::count_match();
+        }
         assert!(!ThrowLesson::default().on());
+    }
+
+    #[test]
+    fn the_card_is_gone_while_a_finger_or_button_is_down() {
+        let mut solid = 1.;
+        for _ in 0..12 {
+            solid = faded(solid, true, 1. / 60.);
+        }
+        assert_eq!(solid, 0.);
+        for _ in 0..12 {
+            solid = faded(solid, false, 1. / 60.);
+        }
+        assert_eq!(solid, 1.);
     }
 
     #[test]

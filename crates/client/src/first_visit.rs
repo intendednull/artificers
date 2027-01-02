@@ -1,31 +1,38 @@
-//! Who sees the signs and hints of a first visit, and what this device has already learned.
+//! Who sees the signs and hints for somebody new, and what this device has already learned.
 //!
-//! Somebody who came back after a match sees none of them. Everything here is local to the device and
-//! never synced in profiles, like the control mode.
+//! Each goes once its player has done what it is about, and all of them after [`ENOUGH`] matches.
+//! Everything here is local to the device and never synced in profiles, like the control mode.
 use std::cell::Cell;
 
 /// Set after the first real cast.
 pub(crate) const CAST_KEY: &str = "artificers.has_cast.v1";
-/// Set after the first match this player sat in to its end.
-pub(crate) const PLAYED_KEY: &str = "artificers.played.v1";
-/// Set on a visit before the first cast. Whoever had cast without it knew the game before there were signs.
+/// How many matches this player sat in to their end.
+const MATCHES_KEY: &str = "artificers.matches.v1";
+/// Set on a visit before the first cast. Whoever had cast without it knew the game before there were
+/// signs, and nobody counted their matches.
 const MET_KEY: &str = "artificers.first_visit.v1";
+/// After so many matches nobody is new any more.
+const ENOUGH: u32 = 5;
 
 thread_local! {
-    /// Decided once, when the page opens: a first visit stays one to its end.
+    /// Read from the device once.
     static NEWCOMER: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-fn decide(played: bool, cast: bool, met: bool) -> bool {
-    !played && (met || !cast)
+fn decide(matches: u32, cast: bool, met: bool) -> bool {
+    matches < ENOUGH && (met || !cast)
 }
 
-/// Whether nobody has played a match on this device before this visit.
+fn matches() -> u32 {
+    read(MATCHES_KEY).and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// Whether this player may still need to be shown something.
 pub(crate) fn newcomer() -> bool {
     NEWCOMER.with(|n| {
         n.get().unwrap_or_else(|| {
             let cast = device_knows(CAST_KEY);
-            let new = decide(device_knows(PLAYED_KEY), cast, device_knows(MET_KEY));
+            let new = decide(matches(), cast, device_knows(MET_KEY));
             if new && !cast {
                 device_learns(MET_KEY);
             }
@@ -33,6 +40,14 @@ pub(crate) fn newcomer() -> bool {
             new
         })
     })
+}
+
+/// A match of this player has ended.
+pub(crate) fn count_match() {
+    let new = newcomer();
+    let played = matches().saturating_add(1);
+    write(MATCHES_KEY, &played.to_string());
+    NEWCOMER.with(|n| n.set(Some(new && played < ENOUGH)));
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -43,32 +58,39 @@ fn storage() -> Option<web_sys::Storage> {
 #[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     /// The desktop app keeps no device settings: what was learned holds until it closes.
-    static LEARNED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LEARNED: std::cell::RefCell<std::collections::BTreeMap<&'static str, String>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+fn read(key: &'static str) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        storage()?.get_item(key).ok()?
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        LEARNED.with_borrow(|l| l.get(key).cloned())
+    }
+}
+
+fn write(key: &'static str, value: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(s) = storage() {
+        let _ = s.set_item(key, value);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    LEARNED.with_borrow_mut(|l| {
+        l.insert(key, value.to_owned());
+    });
 }
 
 /// Whether this device has got past what a hint explains.
 pub(crate) fn device_knows(key: &'static str) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        storage().is_some_and(|s| s.get_item(key).is_ok_and(|v| v.is_some()))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        LEARNED.with_borrow(|l| l.contains(&key))
-    }
+    read(key).is_some()
 }
 
 pub(crate) fn device_learns(key: &'static str) {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(s) = storage() {
-        let _ = s.set_item(key, "1");
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    LEARNED.with_borrow_mut(|l| {
-        if !l.contains(&key) {
-            l.push(key);
-        }
-    });
+    write(key, "1");
 }
 
 #[cfg(test)]
@@ -76,22 +98,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_device_without_a_match_is_on_its_first_visit() {
-        assert!(decide(false, false, false), "the very first page");
-        assert!(decide(false, true, true), "cast in Practice, came back");
-        assert!(!decide(false, true, false), "played before the signs");
-        for (cast, met) in [(false, false), (true, false), (true, true)] {
-            assert!(!decide(true, cast, met), "a match was played");
-        }
+    fn nobody_is_new_after_five_matches_or_from_before_the_signs() {
+        assert!(decide(0, false, false), "the very first page");
+        assert!(decide(4, true, true), "the next day, after some matches");
+        assert!(!decide(5, true, true));
+        assert!(!decide(0, true, false), "played before the signs");
     }
 
     #[test]
-    fn a_first_visit_stays_one_until_the_page_is_opened_again() {
+    fn the_fifth_match_ends_it_at_once_and_for_good() {
+        let open_again = || NEWCOMER.with(|n| n.set(None));
         assert!(newcomer());
         device_learns(CAST_KEY);
-        device_learns(PLAYED_KEY);
-        assert!(newcomer(), "still the same visit");
-        NEWCOMER.with(|n| n.set(None));
-        assert!(!newcomer(), "the next visit");
+        for _ in 0..4 {
+            count_match();
+            assert!(newcomer());
+            open_again();
+            assert!(newcomer(), "still new the next day");
+        }
+        count_match();
+        assert!(!newcomer());
+        open_again();
+        assert!(!newcomer());
     }
 }

@@ -20,9 +20,10 @@ fn at_start(used: bool, newcomer: bool) -> LabSign {
 }
 
 /// `seen`: the player is now in Practice, or looks at the examples, by whichever way.
-fn after(signs: [LabSign; 2], seen: [bool; 2]) -> [LabSign; 2] {
+fn after(signs: [LabSign; 2], seen: [bool; 2], newcomer: bool) -> [LabSign; 2] {
     std::array::from_fn(|i| match signs[i] {
         LabSign::Words if seen[i] => LabSign::Icon,
+        LabSign::Words if !newcomer => LabSign::Gone,
         as_before => as_before,
     })
 }
@@ -44,9 +45,9 @@ pub(super) fn keep(
             matches!(model.screen(), Screen::Match { sandbox: true }),
             model.screen() == Screen::Spellcraft && model.combo().is_some(),
         ];
-        let now = after(before, seen);
+        let now = after(before, seen, first_visit::newcomer());
         for i in 0..2 {
-            if now[i] != before[i] {
+            if now[i] != before[i] && now[i] == LabSign::Icon {
                 device_learns(KEYS[i]);
             }
         }
@@ -106,17 +107,19 @@ mod tests {
     use LabSign::*;
 
     #[test]
-    fn a_sign_shrinks_after_its_first_use_and_returning_players_see_none() {
+    fn a_sign_shrinks_after_its_first_use_and_goes_unused_after_five_matches() {
         assert_eq!(at_start(false, true), Words);
         assert_eq!(at_start(false, false), Gone);
         for newcomer in [true, false] {
             assert_eq!(at_start(true, newcomer), Icon);
         }
-        assert_eq!(after([Words; 2], [false; 2]), [Words; 2]);
-        assert_eq!(after([Words; 2], [true, false]), [Icon, Words]);
-        assert_eq!(after([Icon, Words], [false, true]), [Icon; 2]);
-        assert_eq!(after([Icon; 2], [false; 2]), [Icon; 2], "for good");
-        assert_eq!(after([Gone; 2], [true; 2]), [Gone; 2]);
+        assert_eq!(after([Words; 2], [false; 2], true), [Words; 2]);
+        assert_eq!(after([Words; 2], [true, false], true), [Icon, Words]);
+        assert_eq!(after([Icon, Words], [false, true], true), [Icon; 2]);
+        assert_eq!(after([Icon; 2], [false; 2], true), [Icon; 2], "for good");
+        assert_eq!(after([Words; 2], [false; 2], false), [Gone; 2]);
+        assert_eq!(after([Icon, Words], [false; 2], false), [Icon, Gone]);
+        assert_eq!(after([Gone; 2], [true; 2], true), [Gone; 2]);
     }
 
     #[test]

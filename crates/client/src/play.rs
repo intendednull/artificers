@@ -5305,7 +5305,7 @@ impl SimService for ClientSim {
                     out.push(UiAction::LobbyChanged(Box::new(next)));
                 }
                 if n.local_human_seat().is_some() {
-                    crate::first_visit::device_learns(crate::first_visit::PLAYED_KEY);
+                    crate::first_visit::count_match();
                     if n.is_live_match() {
                         crate::first_visit::device_learns(crate::cast_hint::LIVE_DONE_KEY);
                     }
