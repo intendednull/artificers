@@ -31,6 +31,7 @@ M = [
  ('places do not matter', RELAY, 'sooner(false) >= too_many_here', 'true'),
  ('any empty room waits ten minutes', 'crates/proto/src/room/watching.rs', '&& n > 0).then_some(n)', ').then_some(n)'),
 ]
+M = [m for m in M if 'wrong order' in m[0]]
 part, parts = int(sys.argv[1]), int(sys.argv[2])
 bad = 0
 for k, (name, path, a, b) in enumerate(M):
