@@ -45,11 +45,16 @@
    }
   },
   {
-   "note": "Two bots on a four-seat map, so the idle player is knocked out soon."
+   "note": "One Easy bot and Sudden Death off so neither rival bots nor lava end the match before both knockouts."
   },
   {
    "do": "click",
-   "id": "btn.lobby.add_bot"
+   "id": "btn.lobby.toggle_rules"
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.sudden_death",
+   "option": "Off"
   },
   {
    "wait": {
@@ -57,13 +62,14 @@
    }
   },
   {
-   "do": "click",
-   "id": "btn.lobby.add_bot"
+   "expect": {
+    "node": "select.lobby.sudden_death",
+    "value": "Off"
+   }
   },
   {
-   "wait": {
-    "settled": true
-   }
+   "do": "click",
+   "id": "btn.lobby.toggle_rules"
   },
   {
    "do": "click",
@@ -94,16 +100,10 @@
    }
   },
   {
-   "note": "The player stands idle until a bot or, after Sudden Death at 90 s, the rising tide knocks them out: 2 s of knockout first, when a pick is not yet taken."
+   "note": "The player knocks itself out reliably: 2 s of knockout first, when a pick is not yet taken."
   },
   {
-   "wait": {
-    "until": {
-     "node": "hud.banner.turn",
-     "value": "Knocked out"
-    },
-    "timeout_ms": 360000
-   }
+   "do": "knock_out_self"
   },
   {
    "expect": {
@@ -183,13 +183,7 @@
    }
   },
   {
-   "wait": {
-    "until": {
-     "node": "hud.banner.turn",
-     "value": "Knocked out"
-    },
-    "timeout_ms": 360000
-   }
+   "do": "knock_out_self"
   },
   {
    "wait": {
