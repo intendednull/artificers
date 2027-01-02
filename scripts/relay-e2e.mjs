@@ -213,6 +213,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }, p.sid);
     }
 
+    if (process.env.HOST_AWAY) {
+      const { walkHostAway } = await import('./host-away-walk.mjs');
+      return walkHostAway({ what: process.env.HOST_AWAY, openPage, until, send, checkDeadline, log });
+    }
     const host = await openPage('host');
     const guest = await openPage('guest');
     log('both pages up');

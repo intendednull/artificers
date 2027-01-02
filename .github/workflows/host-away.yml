@@ -1,0 +1,52 @@
+name: A host who is away
+
+# Measures the lobby of an absent host on the web build of a finished release check. Only on this branch.
+on:
+  push:
+    branches: [wip/host-away]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  walk:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ['present:30', 'present:150', 'present:600', 'alone:30:60', 'alone:200:215', 'closed', 'reload']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 53284068709
+          github-token: ${{ github.token }}
+      - name: Walk
+        shell: bash
+        env:
+          HOST_AWAY: ${{ matrix.what }}
+          E2E_TIMEOUT_S: '1000'
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':88'
+        run: |
+          set -o pipefail
+          chmod +x out/relay
+          export RELAY_BIN=$PWD/out/relay
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          nix develop .#browser --command node scripts/ui-walk.mjs --e2e --dist out/dist | tee walk.txt
+          grep -E ' s (host|guest): |\[e2e' walk.txt >> "$GITHUB_STEP_SUMMARY"
