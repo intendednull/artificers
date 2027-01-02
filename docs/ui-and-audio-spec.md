@@ -623,6 +623,13 @@ The full explanation stays while the finger rests, then 50 ms for each character
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
+Once the Storm strikes or the lava rises, one rule holds for the summary, the cast log and the replay (`Claims` in
+`play/credit.rs`): a spell that hit or stained somebody keeps what follows from it, and what has no spell behind it is
+nobody's. In turns a status belongs to the spell whose hit began it, as long as it lasts, a fall or the lava to whoever hit
+the victim within five seconds, and the knockout to whoever's harm was fatal. The same goes for one's own spell, which is then
+self-damage. Digging away one's own floor counts only if the spell also hit its caster: the simulation doesn't tell
+who dug.
+
 In both Live modes the summary and the cast log give a knockout to the last rival who hurt the victim within five
 seconds, by the simulation’s own rule (`play/credit.rs`, `sim::KNOCKOUT_CREDIT_TICKS`), whatever finished them: a falling
 piece, the tide or a fall. Damage nobody owns goes to the same rival, except the tide’s, else to nobody. A bystander’s
