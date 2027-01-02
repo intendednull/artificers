@@ -3,7 +3,26 @@
 use super::{Modal, NodeExt, UiModel, View};
 use crate::{QaId, Role, UiEffect, UiNode, ids::*};
 
+/// A small sign in the Lab that shows a newcomer one of its two best things.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sign {
+    /// Somebody who knew the Lab before there were signs.
+    #[default]
+    Gone,
+    Words,
+    /// Once used, only its picture is left.
+    Icon,
+}
+
 impl UiModel {
+    /// The signs over the arch (Practice) and the anvil (Try combos). The device remembers them.
+    pub fn set_lab_signs(&mut self, signs: [Sign; 2]) {
+        if self.lab_signs != signs {
+            self.lab_signs = signs;
+            self.bump_view();
+        }
+    }
+
     pub fn lab_reset_generation(&self) -> u64 {
         self.lab_reset
     }
@@ -31,6 +50,12 @@ impl UiModel {
             "station.hub.customize" => return self.title_click("btn.title.wardrobe"),
             "station.hub.crafting" => return self.title_click("btn.title.spellcraft"),
             "station.hub.worlds" => return self.title_click("btn.title.world_canvas"),
+            "btn.hub.practice" => return self.title_click("btn.title.sandbox"),
+            "btn.hub.combos" => {
+                let mut effects = self.title_click("btn.title.spellcraft");
+                effects.extend(self.forge_click(&BTN_CRAFT_COMBOS.id()));
+                return effects;
+            }
             "btn.hub.back" => {}
             s => return self.title_click(s),
         }
@@ -52,6 +77,15 @@ impl UiModel {
             (STATION_HUB_WORLDS, "World Table"),
         ] {
             v.put(id, UiNode::new(Role::Button, name).val(hint));
+        }
+        for (id, name, sign) in [
+            (BTN_HUB_PRACTICE, "Practice", self.lab_signs[0]),
+            (BTN_HUB_COMBOS, "Try combos", self.lab_signs[1]),
+        ] {
+            if sign != Sign::Gone {
+                // Selected: the words are still written out.
+                v.put(id, UiNode::new(Role::Button, name).sel(sign == Sign::Words));
+            }
         }
     }
 
@@ -162,6 +196,38 @@ mod tests {
             assert_eq!(sh.snapshot().open_modals, [MODAL_HUB_SIMULATOR.id()]);
             sh.act(UiAction::Key("Enter".into()));
             assert_eq!(sh.model.screen(), Screen::LobbyRoom);
+        }
+    }
+
+    #[test]
+    fn the_signs_lead_straight_to_practice_and_the_examples() {
+        for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            for sign in [Sign::Words, Sign::Icon] {
+                let lab = || {
+                    let mut sh = HeadlessShell::stub();
+                    sh.set_layout(layout);
+                    assert!(!sh.snapshot().nodes.contains_key(&BTN_HUB_PRACTICE.id()));
+                    sh.model.set_lab_signs([sign; 2]);
+                    for id in [BTN_HUB_PRACTICE, BTN_HUB_COMBOS] {
+                        let n = &sh.snapshot().nodes[&id.id()];
+                        assert!(n.enabled && n.selected == (sign == Sign::Words));
+                    }
+                    sh
+                };
+                let mut sh = lab();
+                sh.act(UiAction::Click(BTN_HUB_PRACTICE.id()));
+                assert_eq!(sh.model.screen(), Screen::Match { sandbox: true });
+
+                let mut sh = lab();
+                let draft = sh.model.lab_book().clone();
+                sh.act(UiAction::Click(BTN_HUB_COMBOS.id()));
+                assert_eq!(sh.model.screen(), Screen::Spellcraft);
+                assert!(sh.model.combo().is_some());
+                sh.act(UiAction::Click(BTN_COMBO_BACK.id()));
+                assert_eq!(sh.model.screen(), Screen::Spellcraft);
+                assert!(sh.model.combo().is_none());
+                assert_eq!(sh.model.lab_book(), &draft);
+            }
         }
     }
 

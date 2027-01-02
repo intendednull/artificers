@@ -2,6 +2,7 @@
 //! walk sees the few states it happens to meet. This sees every one we name.
 mod figures;
 mod in_place;
+mod signs;
 
 use super::*;
 use crate::play::Mode;

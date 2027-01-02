@@ -22,6 +22,7 @@ mod element_clips;
 mod elements;
 #[cfg(target_arch = "wasm32")]
 mod feedback;
+mod first_visit;
 mod fonts;
 mod fuse;
 mod game;

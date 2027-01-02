@@ -7,6 +7,7 @@ pub(crate) use names::short as short_name;
 mod picture;
 mod presence;
 pub(crate) mod shared;
+pub(crate) mod signs;
 pub(crate) mod sluice;
 
 use crate::game::{Actors, GameSet, SimClock};
@@ -373,6 +374,7 @@ impl Plugin for LabPlugin {
             Update,
             (presence::animate, names::draw).chain().after(present),
         )
+        .add_systems(Update, signs::keep.after(present))
         .add_systems(
             Update,
             present.after(GameSet::Actors).before(GameSet::Sprites),
