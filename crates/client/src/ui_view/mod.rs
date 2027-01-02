@@ -572,9 +572,7 @@ fn sync(
             && c.open_select.as_ref().is_some_and(input::is_menu)
         {
             // Its button moves and its entries change.
-            c.open_select = None;
-            c.open_select_idx = None;
-            c.scroll_offsets.remove("dropdown");
+            c.close_dropdown();
         }
         if c.shell.model.combo().is_some() {
             // The page itself: a dialog on top has none of the row's buttons, and the page stays visible behind it.
@@ -639,12 +637,15 @@ fn sync(
         // The open map selector browses local documents. A level is sent
         // to the room only when the player commits a specific map.
         let map_id = ui::ids::SELECT_LOBBY_MAP.id();
-        // A list goes with its button, as when a turned phone has room for the tools behind More.
-        if (c.open_select.as_ref()).is_some_and(|id| !snap.nodes.get(id).is_some_and(|n| n.enabled))
-        {
-            c.open_select = None;
-            c.open_select_idx = None;
-            c.scroll_offsets.remove("dropdown");
+        // A list goes with its button (and its row target), as when a turned phone folds More or a
+        // lobby row shifts to another player.
+        if c.open_select.as_ref().is_some_and(|id| {
+            !snap
+                .nodes
+                .get(id)
+                .is_some_and(|n| n.enabled && n.target == c.open_select_target)
+        }) {
+            c.close_dropdown();
         }
         let choosing = c.open_select.as_ref() == Some(&map_id);
         let changed = canvases

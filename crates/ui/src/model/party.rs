@@ -1507,17 +1507,20 @@ impl UiModel {
                         if Some(m.id) == self.party.me {
                             continue;
                         }
+                        let target = format!("member:{}", m.id.0);
                         v.fam(
                             ids::BTN_PARTY_PROMOTE,
                             idx,
                             UiNode::new(Role::Button, format!("Promote {}", m.name))
                                 .on(m.online)
+                                .target(&target)
                                 .tip("Transfer party leadership to this member"),
                         );
                         v.fam(
                             ids::BTN_PARTY_KICK,
                             idx,
                             UiNode::new(Role::Button, format!("Kick {}", m.name))
+                                .target(&target)
                                 .tip("Remove member and rotate the party code & secret"),
                         );
                     }

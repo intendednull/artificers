@@ -157,9 +157,10 @@ fn apply_scroll_delta(
 pub struct Press {
     hit: Option<Hit>,
     watch_room: Option<proto::RoomCode>,
-    /// Semantic meaning of the pressed button when the press started; if it changes before
-    /// release, the press is cancelled instead of invoking the new action.
-    button_meaning: Option<String>,
+    /// Semantic identity `(action_meaning, target)` of the pressed control when the press
+    /// started; if it changes before release, the press is cancelled instead of invoking the new
+    /// action or acting on a different row's player.
+    control_meaning: Option<(String, Option<String>)>,
     rect: Rect,
     start: Vec2,
     /// Canvas stroke so far, in canvas pixels.
@@ -990,7 +991,7 @@ pub fn pointer_and_keys(
                 let mut tp = Press {
                     first_tap,
                     watch_room: watch_press(c, hit_under.as_ref().map(|(_, h)| h)),
-                    button_meaning: pressed_button_meaning(
+                    control_meaning: pressed_control_meaning(
                         &snap,
                         hit_under.as_ref().map(|(_, h)| h),
                     ),
@@ -1038,10 +1039,7 @@ pub fn pointer_and_keys(
                     || in_dropdown_scroll
                     || matches!((&tp.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
                 if !keep_open {
-                    if c.open_select.take().is_some() {
-                        c.scroll_offsets.remove("dropdown");
-                    }
-                    c.open_select_idx = None;
+                    c.close_dropdown();
                 }
                 let tapped_text_input =
                     matches!(&tp.hit, Some(Hit::Node(id)) if role_of(id) == Some(Role::TextInput));
@@ -1515,7 +1513,7 @@ pub fn pointer_and_keys(
                     }
                     *press = Press {
                         watch_room: watch_press(c, under.as_ref().map(|(_, h)| h)),
-                        button_meaning: pressed_button_meaning(
+                        control_meaning: pressed_control_meaning(
                             &snap,
                             under.as_ref().map(|(_, h)| h),
                         ),
@@ -1604,10 +1602,7 @@ pub fn pointer_and_keys(
                     Some(Hit::Option { .. } | Hit::ArenaPage { .. })
                 ) || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
                 if !keep_open {
-                    if c.open_select.take().is_some() {
-                        c.scroll_offsets.remove("dropdown");
-                    }
-                    c.open_select_idx = None;
+                    c.close_dropdown();
                 }
                 if !matches!((&press.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b) {
                     c.focus = None;
@@ -1964,9 +1959,7 @@ pub fn pointer_and_keys(
                 p.cancelled_mouse = true;
                 continue;
             }
-            if name == "Escape" && c.open_select.take().is_some() {
-                c.scroll_offsets.remove("dropdown");
-                c.open_select_idx = None;
+            if name == "Escape" && c.close_dropdown() {
                 c.synced = false;
                 continue;
             }
@@ -1978,6 +1971,14 @@ pub fn pointer_and_keys(
                     .is_some_and(|fid| !cur_snap.nodes.get(fid).is_some_and(is_focusable_node))
                 {
                     c.focus = None;
+                }
+                if c.open_select.as_ref().is_some_and(|id| {
+                    !cur_snap
+                        .nodes
+                        .get(id)
+                        .is_some_and(|n| n.enabled && n.target == c.open_select_target)
+                }) {
+                    c.close_dropdown();
                 }
                 if let Some(mut grid) = c.arena_grid
                     && let Some(sel) = c.open_select.as_ref()
@@ -1997,8 +1998,7 @@ pub fn pointer_and_keys(
                     ) {
                         let id = sel.clone();
                         let options = c.shell.model.options(&id);
-                        c.open_select = None;
-                        c.open_select_idx = None;
+                        c.close_dropdown();
                         c.synced = false;
                         if let Some((option, true)) = options.get(grid.cursor) {
                             c.act(UiAction::Select {
@@ -2026,10 +2026,7 @@ pub fn pointer_and_keys(
                         }
                     }
                     KeyCode::Tab => {
-                        if c.open_select.take().is_some() {
-                            c.scroll_offsets.remove("dropdown");
-                        }
-                        c.open_select_idx = None;
+                        c.close_dropdown();
                         let order = focusable_order(&cur_snap, &c.bounds);
                         let next = step_focus(&order, c.focus.as_ref(), shift);
                         c.move_focus(next);
@@ -2067,10 +2064,7 @@ pub fn pointer_and_keys(
                                 });
                                 c.cue(core::CUE_CLICK);
                             }
-                            if c.open_select.take().is_some() {
-                                c.scroll_offsets.remove("dropdown");
-                            }
-                            c.open_select_idx = None;
+                            c.close_dropdown();
                             c.synced = false;
                             continue;
                         }
@@ -2127,6 +2121,7 @@ pub fn pointer_and_keys(
                     KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
                         if let Some(sel_id) = c.open_select.take() {
                             let at = c.open_select_idx.take().filter(|_| is_menu(&sel_id));
+                            c.open_select_target = None;
                             let mut options = c.shell.model.options(&sel_id).into_iter();
                             if let Some((option, _)) = at.and_then(|i| options.nth(i)) {
                                 c.act(UiAction::Select { id: sel_id, option });
@@ -2149,9 +2144,7 @@ pub fn pointer_and_keys(
                                 }
                                 Role::Card if ev.repeat => {}
                                 Role::Select => {
-                                    c.scroll_offsets.remove("dropdown");
-                                    c.open_select = Some(fid);
-                                    c.open_select_idx = None;
+                                    c.open_dropdown(fid, node.target.clone());
                                     c.cue(core::CUE_CLICK);
                                 }
                                 Role::Slider => {
@@ -2263,13 +2256,18 @@ fn watch_press(c: &mut core::Core, hit: Option<&Hit>) -> Option<proto::RoomCode>
     }
 }
 
-/// Bind a button press to the meaning it had when the finger or mouse button went down.
-fn pressed_button_meaning(snap: &ui::UiSnapshot, hit: Option<&Hit>) -> Option<String> {
-    let Some(Hit::Node(id)) = hit else {
-        return None;
+/// Bind a control (or dropdown option) press to the meaning and target it had on press-down.
+fn pressed_control_meaning(
+    snap: &ui::UiSnapshot,
+    hit: Option<&Hit>,
+) -> Option<(String, Option<String>)> {
+    let id = match hit? {
+        Hit::Node(id) => id,
+        Hit::Option { select, .. } => select,
+        _ => return None,
     };
     let node = snap.nodes.get(id)?;
-    ui::model::button_meaning(id, node).map(str::to_owned)
+    ui::model::control_meaning(id, node).map(|(a, t)| (a.to_owned(), t.map(str::to_owned)))
 }
 
 /// The action a completed press means.
@@ -2291,9 +2289,10 @@ fn release_action(
         }
         Hit::ArenaPage { label, index } => {
             if !moved && release == Some(Hit::ArenaPage { label, index }) {
-                c.open_select_idx = index;
                 if index.is_none() {
-                    c.open_select = None;
+                    c.close_dropdown();
+                } else {
+                    c.open_select_idx = index;
                 }
                 c.cue(core::CUE_PAGE);
                 c.synced = false;
@@ -2301,10 +2300,16 @@ fn release_action(
             None
         }
         Hit::Option { select, option } => {
-            c.open_select = None;
-            c.open_select_idx = None;
-            c.scroll_offsets.remove("dropdown");
+            c.close_dropdown();
             c.synced = false;
+            if let Some((was_act, was_target)) = &press.control_meaning
+                && snap.nodes.get(&select).is_none_or(|n| {
+                    ui::model::control_meaning(&select, n)
+                        != Some((was_act.as_str(), was_target.as_deref()))
+                })
+            {
+                return None;
+            }
             (release
                 == Some(Hit::Option {
                     select: select.clone(),
@@ -2338,12 +2343,12 @@ fn release_action(
                 // `Role::Hold` nodes are driven by `UiAction::Hold` on press/release, never clicked.
                 return None;
             }
-            if role == Role::Button
-                && let Some(was) = &press.button_meaning
-                && snap
-                    .nodes
-                    .get(&id)
-                    .is_none_or(|n| ui::model::button_meaning(&id, n) != Some(was.as_str()))
+            if matches!(role, Role::Button | Role::Toggle | Role::Select)
+                && let Some((was_act, was_target)) = &press.control_meaning
+                && snap.nodes.get(&id).is_none_or(|n| {
+                    ui::model::control_meaning(&id, n)
+                        != Some((was_act.as_str(), was_target.as_deref()))
+                })
             {
                 return None;
             }
@@ -2395,13 +2400,12 @@ fn release_action(
                         None
                     }
                     Role::Select => {
-                        c.scroll_offsets.remove("dropdown");
-                        c.open_select_idx = None;
-                        c.open_select = if c.open_select.as_ref() == Some(&id) {
-                            None
+                        if c.open_select.as_ref() == Some(&id) {
+                            c.close_dropdown();
                         } else {
-                            Some(id)
-                        };
+                            let target = snap.nodes.get(&id).and_then(|n| n.target.clone());
+                            c.open_dropdown(id, target);
+                        }
                         c.synced = false;
                         None
                     }

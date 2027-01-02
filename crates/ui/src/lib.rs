@@ -219,6 +219,10 @@ pub struct UiNode {
     /// Optional two-tier tooltip / inspect payload (desktop hover card & mobile inspect strip).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<Tooltip>,
+    /// Optional identity of the person, seat, or row this control acts on; counted alongside
+    /// `label` when guarding against mid-press or recent meaning changes in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 impl UiNode {
@@ -233,7 +237,14 @@ impl UiNode {
             error_text: None,
             bounds: None,
             tooltip: None,
+            target: None,
         }
+    }
+
+    /// Identifies the person, seat, or row this control acts on (e.g. `"seat:2"`, `"member:5"`).
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
     }
 
     /// Attaches a Tier-1 tooltip whose title defaults to this node's label.

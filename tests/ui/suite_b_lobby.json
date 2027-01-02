@@ -124,6 +124,7 @@
     {"do": "click", "id": "btn.lobby.team.0"},
     {"do": "click", "id": "btn.lobby.team.2"},
     {"do": "click", "id": "btn.lobby.team.3"},
+    {"wait": {"until": {"node": "btn.lobby.team.4", "enabled": true}}},
     {"do": "click", "id": "btn.lobby.team.4"},
     {"do": "click", "id": "btn.lobby.team.5"},
 
@@ -254,6 +255,7 @@
     {"expect": {"node": "readout.lobby.llm_token.2", "value": "000000000000000000000000c1a10002"}},
     {"do": "click", "id": "btn.lobby.copy_llm_token.2"},
     {"expect": {"node": "toast.lobby.copied", "clipboard_contains": "000000000000000000000000c1a10002"}},
+    {"wait": {"until": {"node": "btn.lobby.kick.1", "enabled": true}}},
     {"do": "click", "id": "btn.lobby.kick.1"},
     {"expect": {"node": "readout.lobby.llm_token.1", "value": "000000000000000000000000c1a10001"}},
     {"do": "click", "id": "btn.lobby.copy_llm_token.1"},

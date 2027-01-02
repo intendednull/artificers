@@ -390,6 +390,70 @@ pub struct RoomState {
     pub(super) map_due_ms: u32,
     /// (Admin) claim tokens of LLM Harness Slot seats, as last announced by the room.
     pub(super) claim_tokens: Vec<(SeatId, String)>,
+    /// Stable local identity per row in `lobby.seats`, reconciled across `LobbyChanged` so
+    /// per-row controls notice when a different person or bot slides into the same index.
+    seat_keys: Vec<u64>,
+    next_seat_key: u64,
+}
+
+fn same_seat_identity(a: &LobbySeat, b: &LobbySeat) -> bool {
+    if a.kind != b.kind {
+        return false;
+    }
+    match a.kind {
+        SeatKind::Human => match (a.owner, b.owner) {
+            (Some(oa), Some(ob)) => oa == ob && a.name == b.name,
+            _ => a.name == b.name,
+        },
+        SeatKind::Bot(_) => a.owner == b.owner && a.name == b.name,
+    }
+}
+
+/// Preserves each surviving seat's local key when earlier rows are removed or new seats join at
+/// the end; if a seat's row shifts, the control at the old index sees a new key.
+fn reconcile_seat_keys(
+    old: &[LobbySeat],
+    old_keys: &[u64],
+    new: &[LobbySeat],
+    next_key: &mut u64,
+) -> Vec<u64> {
+    if old.len() == new.len()
+        && old_keys.len() == old.len()
+        && old.iter().zip(new).all(|(a, b)| {
+            a.kind == b.kind
+                && match (a.owner, b.owner) {
+                    (Some(oa), Some(ob)) => oa == ob,
+                    _ => a.name == b.name,
+                }
+        })
+    {
+        return old_keys.to_vec();
+    }
+    let mut out = Vec::with_capacity(new.len());
+    let mut cursor = 0usize;
+    for b in new {
+        let found = (cursor..old.len())
+            .find(|&i| {
+                same_seat_identity(&old[i], b)
+                    && old[i].team == b.team
+                    && old[i].spellbook == b.spellbook
+            })
+            .or_else(|| (cursor..old.len()).find(|&i| same_seat_identity(&old[i], b)));
+        if let Some(i) = found {
+            let k = old_keys.get(i).copied().unwrap_or_else(|| {
+                let k = *next_key;
+                *next_key += 1;
+                k
+            });
+            out.push(k);
+            cursor = i + 1;
+        } else {
+            let k = *next_key;
+            *next_key += 1;
+            out.push(k);
+        }
+    }
+    out
 }
 
 /// The host's page sends the map right after the room has opened, so it arrives a round trip later.
@@ -398,6 +462,10 @@ const MAP_DUE_MS: u32 = 5_000;
 impl RoomState {
     pub fn is_admin(&self) -> bool {
         self.seat == Some(self.lobby.admin)
+    }
+
+    fn seat_key(&self, i: usize) -> u64 {
+        self.seat_keys.get(i).copied().unwrap_or(i as u64)
     }
 
     /// An admin can choose a published opponent or give a local bot a
@@ -1125,6 +1193,8 @@ impl UiModel {
         } else {
             0
         };
+        let seat_keys: Vec<u64> = (0..lobby.seats.len() as u64).collect();
+        let next_seat_key = seat_keys.len() as u64;
         self.room = Some(RoomState {
             lobby,
             seat,
@@ -1136,6 +1206,8 @@ impl UiModel {
             bot_cycle: 0,
             map_due_ms,
             claim_tokens: Vec::new(),
+            seat_keys,
+            next_seat_key,
         });
         self.modals.clear();
         self.clear_errs("err.");
@@ -1189,6 +1261,12 @@ impl UiModel {
         if lobby.level.is_some() {
             room.map_due_ms = 0;
         }
+        room.seat_keys = reconcile_seat_keys(
+            &room.lobby.seats,
+            &room.seat_keys,
+            &lobby.seats,
+            &mut room.next_seat_key,
+        );
         // The level can change under us (a relay room picks it after we joined; the host
         // changes it). Always clear a stale title, even across admin migration.
         if lobby.level != room.lobby.level {
@@ -1547,12 +1625,14 @@ impl UiModel {
             } else {
                 base
             };
+            let row_target = format!("seat:{}", r.seat_key(i));
             v.fam(
                 ids::BTN_LOBBY_TEAM,
                 i,
                 UiNode::new(Role::Button, label)
                     .on(admin)
-                    .val(format!("Team {}", s.team.0 + 1)),
+                    .val(format!("Team {}", s.team.0 + 1))
+                    .target(&row_target),
             );
             let effective = s
                 .spellbook
@@ -1570,7 +1650,8 @@ impl UiModel {
                 i,
                 UiNode::new(Role::Select, "Spellbook")
                     .on(r.may_equip(SeatId(i as u8)))
-                    .val(book_label),
+                    .val(book_label)
+                    .target(&row_target),
             );
             let status = if s.ready { "Ready" } else { "Preparing" };
             v.fam(
@@ -1579,7 +1660,11 @@ impl UiModel {
                 UiNode::new(Role::Badge, status).sel(s.ready).val(status),
             );
             if admin && !mine {
-                v.fam(ids::BTN_LOBBY_KICK, i, UiNode::new(Role::Button, "Kick"));
+                v.fam(
+                    ids::BTN_LOBBY_KICK,
+                    i,
+                    UiNode::new(Role::Button, "Kick").target(&row_target),
+                );
             }
             if admin && let Some(token) = r.claim_token(SeatId(i as u8)) {
                 // TUNE(neon): copy.
@@ -1591,7 +1676,7 @@ impl UiModel {
                 v.fam(
                     ids::BTN_LOBBY_COPY_LLM_TOKEN,
                     i,
-                    UiNode::new(Role::Button, "Copy Token"),
+                    UiNode::new(Role::Button, "Copy Token").target(&row_target),
                 );
             }
         }
@@ -1800,14 +1885,15 @@ impl UiModel {
                 && sim::validate_spellbook(&self.cat.tables, book).is_ok()
         });
         let ready = r.my_seat().is_some_and(|s| s.ready);
-        v.put(
-            ids::BTN_LOBBY_TOGGLE_READY,
-            UiNode::new(Role::Toggle, "Ready")
-                .on(book_ok && r.seat.is_some())
-                .sel(ready)
-                .val(if ready { "Ready" } else { "Mark Ready" })
-                .tip("Choose your spellbook, then mark Ready. Select again to make changes."),
-        );
+        let mut ready_node = UiNode::new(Role::Toggle, "Ready")
+            .on(book_ok && r.seat.is_some())
+            .sel(ready)
+            .val(if ready { "Ready" } else { "Mark Ready" })
+            .tip("Choose your spellbook, then mark Ready. Select again to make changes.");
+        if let Some(seat) = r.seat {
+            ready_node = ready_node.target(format!("seat:{}", r.seat_key(usize::from(seat.0))));
+        }
+        v.put(ids::BTN_LOBBY_TOGGLE_READY, ready_node);
         if !book_ok {
             v.error(
                 ids::ERR_LOBBY_INVALID_SPELLBOOK,
@@ -3409,6 +3495,206 @@ mod tests {
             let _ = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
             let asked = opened(&mut m).map(|c| (c.hp, c.sudden_death.calamity));
             assert_eq!(asked, Some((77, Some(finale))), "{offered}");
+        }
+    }
+
+    #[test]
+    fn lobby_row_shift_pauses_per_row_controls_and_party_same_name_shift() {
+        use proto::{MemberId, PartyCode, PartyMember, PartyState, Presence};
+        use sim::{TeamId, TombstoneMask};
+
+        let seat = |name: &str, kind: SeatKind, team: u8, owner: Option<u16>| LobbySeat {
+            name: name.into(),
+            kind,
+            team: TeamId(team),
+            ready: false,
+            spellbook: None,
+            skin: None,
+            tombstone: TombstoneMask::SOLID,
+            owner: owner.map(ConnId),
+            level_ack: LevelAck::Ok,
+        };
+        let lobby = |seats: Vec<LobbySeat>| LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats,
+            started: false,
+        };
+
+        // 1) Lobby row shift: [Host, Alice, Bob, Carol] -> Alice leaves -> [Host, Bob, Carol].
+        // Row 1 (now Bob) and row 2 (now Carol) pause their per-row Kick and Team controls;
+        // row 0 (Host) does not pause. After 600 ms Kick on row 2 targets Carol.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 10);
+            let initial = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Alice", SeatKind::Human, 1, Some(2)),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+                seat("Carol", SeatKind::Human, 3, Some(4)),
+            ]);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(initial),
+                seat: Some(SeatId(0)),
+            });
+            let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+            let team2 = ids::BTN_LOBBY_TEAM.at(2).unwrap();
+            let team0 = ids::BTN_LOBBY_TEAM.at(0).unwrap();
+            assert!(m.view().nodes[&kick2].enabled);
+            assert_eq!(m.view().nodes[&kick2].label, "Kick");
+            assert_eq!(m.view().nodes[&team2].label, "Bob");
+
+            let after_leave = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+                seat("Carol", SeatKind::Human, 3, Some(4)),
+            ]);
+            m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            let v = m.view();
+            assert_eq!(v.nodes[&team2].label, "Carol");
+            assert!(
+                !v.nodes[&kick2].enabled,
+                "row 2 Kick must pause when Carol shifts into Bob's row"
+            );
+            assert!(
+                !v.nodes[&team2].enabled,
+                "row 2 Team must pause when Carol shifts into Bob's row"
+            );
+            assert!(
+                v.nodes[&team0].enabled,
+                "row 0 Team did not move and must stay enabled"
+            );
+
+            assert!(m.update(UiAction::Click(kick2.clone())).is_empty());
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(!m.view().nodes[&kick2].enabled);
+            assert!(m.update(UiAction::Click(kick2.clone())).is_empty());
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(m.view().nodes[&kick2].enabled);
+            let out = m.update(UiAction::Click(kick2.clone()));
+            assert!(
+                out.iter()
+                    .any(|e| matches!(e, UiEffect::Lobby(LobbyOp::Kick(SeatId(2))))),
+                "Kick on row 2 after pause must kick Carol (seat 2): {out:?}"
+            );
+        }
+
+        // 2) Two identically named bots shifting up when Alice leaves still pause row 2 Kick.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 11);
+            let initial = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Alice", SeatKind::Human, 1, Some(2)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 2, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 3, Some(1)),
+            ]);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(initial),
+                seat: Some(SeatId(0)),
+            });
+            let kick2 = ids::BTN_LOBBY_KICK.at(2).unwrap();
+            assert!(m.view().nodes[&kick2].enabled);
+
+            let after_leave = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 2, Some(1)),
+                seat("Easy Bot", SeatKind::Bot(BotKind::Easy), 3, Some(1)),
+            ]);
+            m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            assert!(
+                !m.view().nodes[&kick2].enabled,
+                "row 2 Kick must pause even when two bots share the same name"
+            );
+        }
+
+        // 3) Per-row spellbook select whose occupant changes while remaining enabled pauses and
+        // rejects UiAction::Select during the pause.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 12);
+            let initial = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Alice", SeatKind::Human, 1, None),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+            ]);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(initial),
+                seat: Some(SeatId(1)),
+            });
+            let sel1 = ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap();
+            assert!(m.view().nodes[&sel1].enabled);
+            let opt = m.options(&sel1)[1].0.clone();
+
+            let after_leave = lobby(vec![
+                seat("Host", SeatKind::Human, 0, Some(1)),
+                seat("Bob", SeatKind::Human, 2, Some(3)),
+            ]);
+            m.update(UiAction::LobbyChanged(Box::new(after_leave)));
+            assert!(
+                !m.view().nodes[&sel1].enabled,
+                "select.lobby.spellbook.1 must pause when Bob shifts into row 1"
+            );
+            let out = m.update(UiAction::Select {
+                id: sel1.clone(),
+                option: opt,
+            });
+            assert!(
+                !out.iter()
+                    .any(|e| matches!(e, UiEffect::Lobby(LobbyOp::SetSpellbook { .. }))),
+                "select during pause must not choose for Bob: {out:?}"
+            );
+        }
+
+        // 4) Party list with two friends sharing the exact same display name ("Guest"):
+        // when member 2 leaves and member 3 slides into row 1, Promote/Kick still pause.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 13);
+            let party_of = |members: &[(u16, &str)]| PartyState {
+                code: PartyCode("23456789ABCDE".into()),
+                leader: MemberId(1),
+                members: members
+                    .iter()
+                    .map(|&(id, name)| PartyMember {
+                        id: MemberId(id),
+                        name: name.into(),
+                        online: true,
+                        presence: Presence::InLab,
+                    })
+                    .collect(),
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game: None,
+                watchable: false,
+                live_watch: None,
+            };
+            m.update(UiAction::Party(crate::PartyUiEvent::Welcome {
+                member_id: MemberId(1),
+                state: Box::new(party_of(&[(1, "Ada"), (2, "Guest"), (3, "Guest")])),
+            }));
+            m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+            m.update(UiAction::Click(ids::BTN_PARTY_OPEN.id()));
+            let promote1 = ids::BTN_PARTY_PROMOTE.at(1).unwrap();
+            let kick1 = ids::BTN_PARTY_KICK.at(1).unwrap();
+            assert!(m.view().nodes[&promote1].enabled && m.view().nodes[&kick1].enabled);
+
+            m.update(UiAction::Party(crate::PartyUiEvent::State(Box::new(
+                party_of(&[(1, "Ada"), (3, "Guest")]),
+            ))));
+            assert!(
+                !m.view().nodes[&promote1].enabled && !m.view().nodes[&kick1].enabled,
+                "same-name party member shift must still pause Promote/Kick via target"
+            );
+            m.update(UiAction::Tick { dt_ms: 600 });
+            assert!(m.view().nodes[&promote1].enabled && m.view().nodes[&kick1].enabled);
+            let out = m.update(UiAction::Click(kick1));
+            assert!(
+                out.iter()
+                    .any(|e| matches!(e, UiEffect::Party(crate::PartyOp::Kick(MemberId(3))))),
+                "party kick after pause must target member 3: {out:?}"
+            );
         }
     }
 }

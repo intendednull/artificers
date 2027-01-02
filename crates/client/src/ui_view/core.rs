@@ -179,6 +179,8 @@ pub struct Core {
     pub synced: bool,
     /// The select whose dropdown is open, if any (view state, exposed for walkers).
     pub open_select: Option<QaId>,
+    /// Target (`UiNode::target`) of `open_select` when opened, so a row shift closes it.
+    pub open_select_target: Option<String>,
     /// Highlighted option index inside `open_select` during keyboard navigation.
     pub open_select_idx: Option<usize>,
     pub(super) arena_grid: Option<super::view::arena_picker::Grid>,
@@ -280,6 +282,7 @@ impl Core {
             canvas_sizes: BTreeMap::new(),
             synced: false,
             open_select: None,
+            open_select_target: None,
             open_select_idx: None,
             arena_grid: None,
             solo_fights: BTreeMap::new(),
@@ -517,9 +520,7 @@ impl Core {
                 .contains_key(&ui::ids::SELECT_CRAFT_MAT_PARAM.id())
             && (chooses_liquid || self.shell.model.rune_menu().is_some())
         {
-            self.open_select = Some(ui::ids::SELECT_CRAFT_MAT_PARAM.id());
-            self.open_select_idx = None;
-            self.scroll_offsets.remove("dropdown");
+            self.open_dropdown(ui::ids::SELECT_CRAFT_MAT_PARAM.id(), None);
             self.synced = false;
         }
         #[cfg(target_arch = "wasm32")]
@@ -836,11 +837,31 @@ impl Core {
         self.after_swap();
     }
 
+    /// Opens a dropdown and remembers the select's row target so a shift closes it.
+    pub fn open_dropdown(&mut self, id: QaId, target: Option<String>) {
+        self.scroll_offsets.remove("dropdown");
+        self.open_select = Some(id);
+        self.open_select_target = target;
+        self.open_select_idx = None;
+    }
+
+    /// Closes any open dropdown and resets its highlight and scroll state.
+    pub fn close_dropdown(&mut self) -> bool {
+        let was = self.open_select.take().is_some();
+        if was {
+            self.scroll_offsets.remove("dropdown");
+        }
+        self.open_select_target = None;
+        self.open_select_idx = None;
+        was
+    }
+
     fn after_swap(&mut self) {
         #[cfg(target_arch = "wasm32")]
         crate::replay::cancel_picker();
         self.generation += 1;
         self.open_select = None;
+        self.open_select_target = None;
         self.open_select_idx = None;
         self.arena_grid = None;
         self.solo_fights.clear();
