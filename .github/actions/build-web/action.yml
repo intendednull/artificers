@@ -2,9 +2,6 @@ name: Build web page and relay
 description: Build the shipped web page, check its wasm size, build the relay and upload the web artifact
 
 inputs:
-  ref:
-    description: Optional commit or branch to check out before building (empty keeps the current checkout)
-    default: ''
   save-cache:
     description: Whether to save the Rust build cache (main release checks only)
     default: 'false'
@@ -12,11 +9,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: inputs.ref != ''
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ inputs.ref }}
-        persist-credentials: false
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: release-web

@@ -171,19 +171,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.target_sha }}
           persist-credentials: false
-      - uses: ./.github/actions/shell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.ci-actions/.github/actions/shell
         with:
           shell: default
-      - uses: ./.github/actions/build-web
+      - uses: ./.ci-actions/.github/actions/build-web
         with:
-          ref: ${{ needs.plan.outputs.target_sha }}
           save-cache: 'false'
 
   suites:
     name: Suite ${{ matrix.part }}
     needs: [plan, web]
-    if: ${{ !failure() && !cancelled() && needs.plan.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -193,13 +198,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.target_sha }}
           persist-credentials: false
-      - uses: ./.github/actions/shell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.ci-actions/.github/actions/shell
         with:
           shell: browser
           browser: true
-      - uses: ./.github/actions/run-suite
+      - uses: ./.ci-actions/.github/actions/run-suite
         with:
           part: ${{ matrix.part }}
-          ref: ${{ needs.plan.outputs.target_sha }}
           web-run: ${{ needs.plan.outputs.web_run }}
