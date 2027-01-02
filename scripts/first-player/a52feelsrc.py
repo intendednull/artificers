@@ -1,0 +1,3 @@
+"""What a52feel and a52anvil write down about windows."""
+OPENED="""(() => { const O = window.__opened = []; let where = '', open = null; setInterval(() => { let s; try { s = window.__artificers_ui.snapshot(); } catch (e) { return; } if (!s) return; const now = performance.now(), w = s.active_screen + ' ' + (s.open_modals ?? []).join();
+if (w !== where) { open = {to: w, from: where, at: now, rest: {}}; where = w; for (const [k, n] of Object.entries(s.nodes)) if (k.startsWith('btn.') && !n.enabled) open.rest[k] = null; O.push(open); } else if (open && now - open.at < 2500) for (const k of Object.keys(open.rest)) if (open.rest[k] === null && s.nodes[k]?.enabled) open.rest[k] = Math.round(now - open.at); }, 25); })()"""
