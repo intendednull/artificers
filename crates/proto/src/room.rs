@@ -71,8 +71,7 @@ pub const BLOB_CHUNK: usize = 60 * 1024;
 /// Inputs for the next turn held until its turn starts: everything a page may send before it waits for the room.
 /// With fewer, the rest was lost whenever another page's turn hash came seconds late, as while it catches up
 /// after a reload. The sender took the turn for finished, and everybody waited for its deadline.
-const MAX_EARLY_INPUTS: usize =
-    crate::lockstep::MAX_UNCONFIRMED_TICKS.div_ceil(crate::lockstep::BATCH_TICKS) + 20;
+const MAX_EARLY_INPUTS: usize = 64;
 /// Turn-hash records kept for late desync detection.
 const HASH_TURNS_KEPT: u32 = 4;
 /// Interactive ticks per turn when the action timer is unlimited (bounds the log).
