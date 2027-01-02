@@ -83,7 +83,7 @@ function diag(s) {
 export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H, live = false, arena, finalTide = false, ownBody = false, hiddenPage = false, newcomer = false, stallProxy = null, lostPicture, phone = false }) {
   // Live Trial (--live): no turns, a host-owned bot, one mid-match socket drop, natural end.
   const full = live || process.argv.includes('--full');
-  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full || lostPicture ? 600 : 240));
+  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (lostPicture === 'out' ? 840 : full || lostPicture ? 600 : 240));
   const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
   // Opt-in live backlog measurement. Keep the normal single-drop walk
   // unchanged. A guest in the log window can replay missed bundles.

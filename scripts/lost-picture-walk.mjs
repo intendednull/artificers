@@ -177,13 +177,13 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
   }, 120_000);
 
   /** A new common checkpoint after `after`, with the same hash on both pages. */
-  const agree = (after) => until('equal worlds on both pages', async () => {
+  const agree = (after, ms = 90_000) => until('equal worlds on both pages', async () => {
     if (!live) for (const p of [A, B]) await pass(p);
     const pair = await both();
     if (!pair.every((g) => at(g) > after) || at(pair[0]) !== at(pair[1])) return false;
     assert.equal(last(pair[0]), last(pair[1]), 'the two pages show different worlds');
     return at(pair[0]);
-  }, 90_000);
+  }, ms);
 
   async function pointer(p, type, x, y) {
     if (p.touch) {
@@ -304,10 +304,10 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
       return [0, 1, 2].map((k) => Number(nodes[`hud.artificer.${k}.hp`]?.value));
     };
     const hp = async () => (await health())[seat];
-    const power = Number(process.env.OUT_POWER ?? 0.3);
-    const acted = new Map();
+    const acted = new Map(), casts = new Map();
     let last = '';
-    // The player casts at their own feet and the other one at the player, each the heaviest spell that is ready.
+    // The player casts at their own feet and the other one at the player. Each turn another
+    // spell, the heavy ones first: a plan with one that still cools down is accepted, but nothing comes of it.
     const turnOf3 = async (p) => {
       const g = await p.game('state');
       if (!myTurn(g) || acted.get(p.name) === g.turn) return;
@@ -317,10 +317,13 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
         aim = (o.artificers ?? []).find((w) => w.seat === seat && w.rel?.bearing_deg != null)?.rel.bearing_deg + 8;
         if (!Number.isFinite(aim)) aim = 172;
       }
-      for (const slot of [6, 5, 2, 4, 3, 0, 1]) {
-        const r = await p.game('act', { steps: [{ cast: { slot, aim_deg: aim, power: p === B ? 0.8 : power, retreat: 'stay' } }] });
+      const order = [6, 5, 2, 4, 3, 0], from = casts.get(p.name) ?? 0;
+      for (let k = 0; k < order.length; k++) {
+        const slot = order[(from + k) % order.length];
+        const r = await p.game('act', { steps: [{ cast: { slot, aim_deg: aim, power: p === B ? 0.8 : 0.9, retreat: 'stay' } }] });
         if (r.error) continue;
         acted.set(p.name, g.turn);
+        casts.set(p.name, from + k + 1);
         last = `${p.name} slot ${slot}`;
         return;
       }
@@ -351,8 +354,10 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     assert.deepEqual(drivers.flat().sort(), before[0].bot_seats, 'one of the two pages drives each bot');
     report.out.bots_with = drivers[0].length ? 'the player who returned' : 'the other player';
     assert.equal(await hp(), 0);
-    // Through the turns of everybody who is left.
-    await agree(Math.max(...before.map(at)) + 3);
+    // Through the turns of the two who are left. A turn can take 25 seconds on a slow runner.
+    const since = Date.now();
+    await agree(Math.max(...before.map(at)) + 2, 150_000);
+    report.out.two_turns_s = secs(Date.now() - since);
     await shot(A, 'out-goes-on');
   } else if (part === 'forever') {
     const [a] = await both();
