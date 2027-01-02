@@ -3289,7 +3289,7 @@ mod tests {
                 m.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
             } else {
                 let rules = super::RoomRules::Mode(0);
-                m.create_room("Ada".into(), MatchMode::Duel, transport, rules);
+                m.create_room("Ada".into(), sim::MatchMode::Duel, transport, rules);
             }
             let mut lobby = two_player_lobby();
             lobby.started = false;

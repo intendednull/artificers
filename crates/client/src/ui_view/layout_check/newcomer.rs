@@ -414,13 +414,14 @@ fn a_phones_spell_text_turns_faint_over_a_player_and_comes_back() {
             )>();
             std::iter::once(plate)
                 .chain(children.query(world).iter_descendants(plate))
-                .filter_map(|e| inks.get(world, e).ok())
-                .flat_map(|(t, b, i)| {
-                    [
-                        t.map_or(0., |t| t.0.alpha()),
-                        b.map_or(0., |b| b.0.alpha()),
-                        i.map_or(0., |i| i.color.alpha()),
-                    ]
+                .flat_map(|e| {
+                    inks.get(world, e).map_or([0.; 3], |(t, b, i)| {
+                        [
+                            t.map_or(0., |t| t.0.alpha()),
+                            b.map_or(0., |b| b.0.alpha()),
+                            i.map_or(0., |i| i.color.alpha()),
+                        ]
+                    })
                 })
                 .collect()
         };
