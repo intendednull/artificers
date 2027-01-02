@@ -17,7 +17,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **A lost picture is called "The Picture Went Dark",** and the dialog says what will really happen: back into the match, too late after the third minute of a Live Trial, or no way back.
 - **Long lines in a spell's card wrap.** The desktop summary keeps its buttons at the same height when the match ends, and notices stay clear of them.
 - For the team: `suites.yml` runs single browser suites on a branch, `tests.yml` takes `lint=true`, and the Live walks no longer depend on who wins.
-- **Checks:** the full release checks passed on `499cf53d` (run 53276565054), all eleven browser suites included; an earlier state (`39b5c5e1`) was green as well. Played on `39b5c5e1` in turns with the Storm and with lava, in Live Trials, with parties, frozen pages and lost pictures; the rest for windows that open by themselves was replayed on `499cf53d`. Built by Claude Opus 5.6 and Gemini 4 Neon, each reviewed by the other or by the lead.
+- **Checks:** the full release checks passed on `a8df030c` (run 53283073515), all eleven browser suites included; an earlier state (`39b5c5e1`) was green as well. Played on `39b5c5e1` in turns with the Storm and with lava, in Live Trials, with parties, frozen pages and lost pictures; the rest for windows that open by themselves was replayed on `499cf53d` and `a8df030c`. Built by Claude Opus 5.6 and Gemini 4 Neon, each reviewed by the other or by the lead.
   Not tested: real phones and other browsers than Chromium; the sentence about Swift spells in play.
 
 **The server update on top of v0.48.0** (2027-01-01, same `sim_id` and protocol, so no tag; tabs open on v0.47.0 and v0.48.0 go on playing):
