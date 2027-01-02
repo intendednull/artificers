@@ -323,3 +323,148 @@ fn practice_calls_the_player_by_name() {
     assert!(names.contains(&"Pim".to_owned()), "{names:?}");
     assert!(!names.contains(&"Artificer".to_owned()), "{names:?}");
 }
+
+const PHONES: [(f32, f32, f32); 7] = [
+    (568., 320., 0.),
+    (640., 360., 59.),
+    (667., 375., 44.),
+    (800., 360., 0.),
+    (844., 390., 59.),
+    (915., 412., 0.),
+    (932., 430., 59.),
+];
+
+fn duel_on_a_phone(size: Vec2, side: f32) -> App {
+    let safe = SafeAreaInsets {
+        left: side,
+        right: side,
+        bottom: if side > 0. { 21. } else { 0. },
+        ..default()
+    };
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.safe_area = safe;
+    let mut facts = c.shell.model.hud_facts().clone();
+    facts.phase = Some(sim::TurnPhase::Action);
+    (c.shell.model).update(UiAction::HudFacts(Box::new(facts)));
+    core::with(|slot| *slot = c);
+    let mut app = phone(size, safe);
+    for _ in 0..3 {
+        app.update();
+    }
+    app
+}
+
+/// The camera counts on these two edges (`camera::phone_room`).
+#[test]
+fn the_camera_knows_where_a_phones_turn_display_and_spell_bar_are() {
+    for (w, h, side) in PHONES {
+        let size = Vec2::new(w, h);
+        let _app = duel_on_a_phone(size, side);
+        let (room, bounds) = core::with(|c| (crate::camera::phone_room(c, size), c.bounds.clone()));
+        let at = format!("{w}x{h} cut {side}: {room:?}");
+        let mut spells = 0;
+        for (id, b) in &bounds {
+            if id.as_str().starts_with("btn.hud.spell.") {
+                spells += 1;
+                let gap = b.y as f32 - (h - room.bottom);
+                assert!((0. ..=6.).contains(&gap), "{at} {id:?} {b:?}");
+            }
+            if matches!(
+                id.as_str(),
+                "hud.banner.turn" | "hud.timer.turn" | "hud.wind.vane"
+            ) {
+                assert!((b.y + b.h) as f32 <= room.top, "{at} {id:?} {b:?}");
+            }
+        }
+        assert_eq!(spells, sim::SLOTS, "{at}");
+    }
+}
+
+/// A player behind the spell's text shows through it. It is back the moment they are clear of it, and somebody who
+/// stands right at its edge does not make it flicker.
+#[test]
+fn a_phones_spell_text_turns_faint_over_a_player_and_comes_back() {
+    use crate::game::{Actors, stand_ins};
+    for (w, h, side) in PHONES {
+        let size = Vec2::new(w, h);
+        let mut app = duel_on_a_phone(size, side);
+        let at = format!("{w}x{h} cut {side}");
+        let mut actors = Actors::default();
+        actors.size = (w as u16, h as u16);
+        app.insert_resource(crate::camera::CameraRig::for_test(Vec2::ZERO, 1., size))
+            .insert_resource(actors);
+        app.update();
+        let plates = |app: &mut App| -> Vec<(Entity, Rect)> {
+            let world = app.world_mut();
+            (world.query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform), With<super::roster::OverArena>>())
+                .iter(world)
+                .map(|(e, node, xf)| (e, rect_of(node, xf)))
+                .collect()
+        };
+        let strength = |app: &mut App, plate: Entity| -> Vec<f32> {
+            let world = app.world_mut();
+            let mut children = world.query::<&Children>();
+            let mut inks = world.query::<(
+                Option<&TextColor>,
+                Option<&BackgroundColor>,
+                Option<&ImageNode>,
+            )>();
+            std::iter::once(plate)
+                .chain(children.query(world).iter_descendants(plate))
+                .flat_map(|e| {
+                    inks.get(world, e).map_or([0.; 3], |(t, b, i)| {
+                        [
+                            t.map_or(0., |t| t.0.alpha()),
+                            b.map_or(0., |b| b.0.alpha()),
+                            i.map_or(0., |i| i.color.alpha()),
+                        ]
+                    })
+                })
+                .collect()
+        };
+        let all = plates(&mut app);
+        assert_eq!(all.len(), 2, "{at}: the gauge and the text");
+        for (plate, rect) in all {
+            let before = strength(&mut app, plate);
+            assert!(before.contains(&1.), "{at}: {before:?}");
+            let stand = |app: &mut App, y: f32| {
+                let feet = (rect.center().x as u16, y as u16);
+                app.world_mut().resource_mut::<Actors>().artificers = stand_ins(&[feet]);
+                for _ in 0..2 {
+                    app.update();
+                }
+            };
+            stand(&mut app, rect.center().y + 6.);
+            let faint = strength(&mut app, plate);
+            for (a, b) in faint.iter().zip(&before) {
+                assert!(
+                    (a - b * 0.3).abs() < 0.01,
+                    "{at}: {before:?} became {faint:?}"
+                );
+            }
+            // The body ends 18 above its middle, and the middle is 6 above the feet.
+            let touching = rect.max.y + 18. + 6.;
+            stand(&mut app, touching + 3.);
+            assert_eq!(
+                strength(&mut app, plate),
+                faint,
+                "{at}: flickers at the edge"
+            );
+            stand(&mut app, touching + 9.);
+            assert_eq!(
+                strength(&mut app, plate),
+                before,
+                "{at}: does not come back"
+            );
+            stand(&mut app, touching + 3.);
+            assert_eq!(
+                strength(&mut app, plate),
+                before,
+                "{at}: flickers at the edge"
+            );
+        }
+    }
+}
