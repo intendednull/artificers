@@ -1,7 +1,8 @@
 // Tabs of one browser share the stored seat, and one that loads must not take it from the one that plays. The playing
 // page holds a Web Lock named after its seat. The browser lets go of it when the tab closes, reloads or crashes, and
 // nobody has to ask a tab that is hidden or hangs. Without Web Locks every page may take the seat.
-const locks = globalThis.navigator?.locks;
+// The first browsers with locks could not limit the wait for one.
+const locks = globalThis.AbortSignal?.timeout && globalThis.navigator?.locks;
 let wanted = '', letGo = null;
 /** 0 = may take the stored seat, 1 = another tab plays in it, 2 = not known yet. */
 let answer = 0;

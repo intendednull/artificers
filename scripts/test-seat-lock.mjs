@@ -55,6 +55,10 @@ const withNavigator = async (value) => {
 assert.equal(await withNavigator({}), 0);
 assert.equal(await withNavigator({ locks: { request: async () => { throw new DOMException('no', 'SecurityError'); } } }), 0);
 Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
+const limit = AbortSignal.timeout;
+AbortSignal.timeout = undefined;
+assert.equal((await page()).answer, 0, 'locks without a limit to the wait');
+AbortSignal.timeout = limit;
 localStorage.getItem = () => { throw Error('denied'); };
 assert.equal((await page()).answer, 0);
 console.log('One tab per seat: idle, reloaded, reopened and lockless tabs');
