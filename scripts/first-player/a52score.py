@@ -19,6 +19,6 @@ def bots():
     begin(2); auto(mara,None); auto(nina,'pass'); auto(mara,'cast'); end(900); got=[weigh(p,S+'-nina-never-casts',('Nina',)) for p in ALL]; got[0][0]==got[1][0] or mara.problem('the two pages count differently '+json.dumps([got[0][0],got[1][0]])); agree(S+'-bots',*ALL); (nina.send(op='scroll',at={'x':284,'y':200},dy=130),nina.send(op='scroll',at={'x':284,'y':200},dy=130),nina.shot('phone-scrolled'),nina.film('log-held-bots',2600,300,dict(op='hold',id='panel.post.cast_log',force=True,ms=2200))); both((do,replayed,mara,S+'-bots',got[0][1]),(do,replayed,nina,S+'-bots',got[1][1]))
 def one():
     begin(0); auto(mara,'cast'); auto(nina,'pass'); end(600); got=[weigh(p,S+'-only-mara-casts',('Nina',)) for p in ALL]; replayed(mara,S+'-only-mara',got[0][1])
-P=os.environ.get('PARTS52','bots,bots').split(',')
+P=os.environ.get('PARTS52','bots').split(',')
 for x in P: do(globals()[x])
 done(*ALL)

@@ -1374,6 +1374,18 @@ class QaSeat {
         return;
       }
 
+      case 'rapid': {
+        // The same place again and again at a fixed pace, as an impatient hand does. Nothing waits for the page.
+        const n = await this.requireNode(cmd.id, {requireEnabled: false}), p = centerOf(n.bounds), t0 = Date.now(), at = [];
+        if (!this.touch) await this.mouseEvent('mouseMoved', p);
+        for (let k = 0; k < Number(cmd.times); k++) {
+          await sleep(Math.max(0, k * Number(cmd.gap ?? 400) - (Date.now() - t0))); at.push(Date.now() - t0); const pt = {id: this.nextTouchId++, x: p.x, y: p.y};
+          await (this.touch ? this.touchDispatch('touchStart', [pt]) : this.mouseEvent('mousePressed', p, {button: 'left'})); await sleep(Number(cmd.held ?? 130));
+          await (this.touch ? this.touchDispatch('touchEnd', [pt]) : this.mouseEvent('mouseReleased', p, {button: 'left'}));
+        }
+        await sleep(1800); await writeFile(join(this.dir, 'eval.json'), JSON.stringify(at)); return;
+      }
+
       case 'pictures': {
         // Only looks: pictures of the page and words from it, whatever state it is in. `js` runs after the first picture.
         const dir = join(this.dir, 'film', String(cmd.name)); await mkdir(dir, {recursive: true}); const log = [], t0 = Date.now();
