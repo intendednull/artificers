@@ -6477,6 +6477,64 @@ pub(crate) mod tests {
         }
     }
 
+    /// A saved figure used to hand the first ready-made book to the player while a room opened, and the
+    /// lobby then took it for a choice. Every way into a match on this device brings the own book.
+    #[test]
+    fn the_own_book_reaches_every_match_after_saving_a_figure() {
+        let mine = || with_net(|n| n.books()).unwrap()[0].clone();
+        for painted in [false, true] {
+            for way in ["Quick Duel", "Save + Duel", "Practice"] {
+                let at = format!("{way}, painted {painted}");
+                let mut c = Core::with_mode(Mode::Real);
+                click(&mut c, "station.hub.crafting");
+                click(&mut c, "btn.craft.add_book");
+                c.act(UiAction::Type {
+                    id: ui::ids::INPUT_CRAFT_BOOK_NAME.id(),
+                    text: "Garden".into(),
+                });
+                click(&mut c, "btn.craft.save_back");
+                if painted {
+                    paint_robe(&mut c, "station.hub.customize");
+                }
+                let wanted = c.shell.model.lab_book().clone();
+                assert_eq!(wanted.name, "Garden");
+                match way {
+                    "Quick Duel" => quick_duel(&mut c, 0),
+                    "Save + Duel" => {
+                        click(&mut c, "station.hub.crafting");
+                        click(&mut c, "btn.craft.duel");
+                        c.tick(16);
+                        click(&mut c, "btn.lobby.toggle_ready");
+                        click(&mut c, "btn.lobby.start_match");
+                        c.tick(16);
+                    }
+                    _ => {
+                        click(&mut c, "station.hub.simulator");
+                        click(&mut c, "btn.title.sandbox");
+                        c.tick(32);
+                    }
+                }
+                assert_eq!(mine(), wanted, "{at}");
+                if way == "Quick Duel" {
+                    click(&mut c, "btn.hud.pause");
+                    click(&mut c, "btn.pause.forfeit");
+                    click(&mut c, "btn.forfeit.confirm");
+                    for _ in 0..200 {
+                        c.tick(16);
+                        if modals(&c).iter().any(|m| m == "modal.post_match") {
+                            break;
+                        }
+                    }
+                    click(&mut c, "btn.post.rematch");
+                    c.tick(16);
+                    assert_eq!(screen(&c), "screen.match_hud");
+                    assert_eq!(mine(), wanted, "{at}, rematch");
+                }
+                c.shell.rooms.leave();
+            }
+        }
+    }
+
     #[test]
     fn painted_skin_reaches_trial_lab() {
         let mut c = Core::with_mode(Mode::Real);
