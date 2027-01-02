@@ -102,7 +102,7 @@ fn main() {
             };
             let all: Vec<[usize; 4]> = std::thread::scope(|s| {
                 let n = std::thread::available_parallelism().map_or(1, |n| n.get());
-                let threads: Vec<_> = (0..n).map(|_| s.spawn(&play)).collect();
+                let threads: Vec<_> = (0..n).map(|_| s.spawn(play)).collect();
                 (threads.into_iter())
                     .flat_map(|t| t.join().expect("a match panicked"))
                     .collect()
