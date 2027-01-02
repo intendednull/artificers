@@ -25,19 +25,27 @@ try:
     shot('lab-one-used'); expect('one sign is an icon',spelled('btn.hub.practice') and not spelled('btn.hub.combos') and len(signs())==2,signs=signs())
     p.click('btn.hub.practice'); wait(2500); shot('practice'); expect('Practice is open','match_hud' in p.ui()[0]['screen'])
     p.click('btn.practice.return_lab'); wait(1800); shot('lab-both-used'); expect('both are icons',len(signs())==2 and not spelled('btn.hub.practice'),signs=signs())
-    p.click('station.hub.crafting'); wait(900); p.click('btn.craft.add_book'); wait(600); shot('new-book')
+    p.click('station.hub.crafting'); wait(900); 
+    for _ in range(4):
+        if p.nodes()['btn.craft.add_book']['bounds'].count(',')==3: break
+        p.send(op='scroll',at='btn.craft.try_swap',dy=60)   # the list of books on a low phone
+    p.click('btn.craft.add_book'); wait(600)
+    if p.touch: p.send(op='scroll',at='slot.craft.rune.0',dy=-200)
+    wait(300); shot('new-book')
     u=p.nodes(); expect('a new book suggests one rune','btn.craft.suggest' in u,node=u.get('btn.craft.suggest'))
     p.click('btn.craft.suggest'); wait(700); u=shot('new-book-taken'); expect('it is gone, and can be undone','btn.craft.suggest' not in u and 'Undo' in json.dumps(u.get('btn.craft.clear_spell',u.get('select.craft.more',{}))),undo=u.get('btn.craft.clear_spell'))
-    p.click('btn.craft.cancel'); wait(900)
+    p.click('btn.craft.cancel'); wait(300)
+    if 'btn.discard.confirm' in p.nodes(): p.click('btn.discard.confirm')
+    wait(900)
     p.click('station.hub.simulator'); wait(300); p.click('btn.title.quick_duel'); wait(600)
     if 'btn.lobby.start_match' in p.nodes():
         if 'disabled' in p.nodes()['btn.lobby.start_match']['flags']: p.click('btn.lobby.toggle_ready')
         p.click('btn.lobby.start_match')
     turn(); shot('turn-1-how',500); tell('visitor','hint',hint=hint())
-    throw(.3,'weak'); turn(); wait(500)
+    p.cast(0,'weak',power=.3,ms=1400,every=200,deg=66); wait(300); turn(); wait(500)
     shot('turn-2-farther',200); h=hint(); expect('the card says how to throw farther','farther' in json.dumps(h),hint=h)
     p.click('btn.hud.spell.2'); g=p.game(); a,b,_,_=p.aim(); q=1 if b[0]>a[0] else -1
-    if not p.touch: p.send(op='hover',x=round(a[0]+q*200),y=round(a[1]-150))
+    if not p.touch: p.send(op='hover',x=round(a[0]+q*200),y=round(a[1]-330))
     wait(300); shot('open-throw',0); p.film('glimpse',3600,120)
     p.click('btn.hud.spell.1'); wait(500); shot('paint',200); h=hint(); expect('the card says drag to paint','Drag to paint' in json.dumps(h),hint=h)
     p.film('paint-card',1700,200)
