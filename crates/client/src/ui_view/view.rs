@@ -743,7 +743,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
 }
 
 /// Visual preview for `readout.share.code`: preserves short codes verbatim and truncates long
-/// codes to `max_chars` + `… (<N> chars)`. The snapshot and clipboard copy always hold the full
+/// codes to `max_chars` + `... (<N> chars)` (the code font has no `…`). The snapshot and clipboard copy always hold the full
 /// intact code.
 pub fn preview_share_code(v: &str, max_chars: usize) -> String {
     let total = v.chars().count();
@@ -751,7 +751,7 @@ pub fn preview_share_code(v: &str, max_chars: usize) -> String {
         return v.to_owned();
     }
     let head: String = v.chars().take(max_chars).collect();
-    format!("{head}… ({total} chars)")
+    format!("{head}... ({total} chars)")
 }
 
 /// `first4…last4` of a long token (the copy button copies all of it).
@@ -10858,7 +10858,7 @@ mod tests {
         assert_eq!(long.len(), 9_000);
         let preview = preview_share_code(&long, 220);
         assert!(preview.starts_with("arl1.aaaa"));
-        assert!(preview.ends_with("… (9000 chars)"));
+        assert!(preview.is_ascii() && preview.ends_with("... (9000 chars)"));
         assert!(preview.chars().count() < 250);
 
         let id = QaId::parse("readout.share.code").unwrap();
