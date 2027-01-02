@@ -68,9 +68,10 @@ cyan `#3EEAD8`). One screen, floor along the bottom, the Artificer spawns beside
 | Runic Anvil | `station.hub.crafting` | Spellcraft and the icon painter |
 | Arcane Mirror | `station.hub.customize` | Wardrobe |
 | World Table | `station.hub.worlds` | World Canvas and saved maps |
+| Doorway on the right | `station.hub.practice` | Practice |
 
 The Lab has no persistent menu buttons or floating station labels. Its only permanent
-targets are the four objects above. The player name and save status are readouts.
+targets are the four objects and the doorway above. The player name and save status are readouts.
 A party launch may temporarily offer Follow and Cancel.
 
 For somebody new two small signs hang there as well: **Practice** with a dummy over the doorway

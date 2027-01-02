@@ -52,6 +52,7 @@ export function assertLabHome(s, inParty = false) {
   const preview = s.nodes[PROFILE];
   assert(preview?.enabled === false && preview.value, 'Lab profile must be a read-only preview');
   const stations = STATIONS.map(([name]) => 'station.hub.' + name);
+  stations.push('station.hub.practice');
   for (const id of stations) assert(s.nodes[id]?.enabled, 'Missing Lab station ' + id);
   for (const [id, n] of Object.entries(s.nodes)) {
     if (stations.includes(id)) continue;

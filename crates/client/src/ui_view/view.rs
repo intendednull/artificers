@@ -4233,10 +4233,33 @@ fn spell_caption_text(spell: &UiNode, short: Option<&str>, compact: bool, usable
     caption
 }
 
-/// The spell or Swift in hand.
-pub(super) fn in_hand(snap: &UiSnapshot) -> Option<(&QaId, &UiNode)> {
-    (snap.nodes.iter())
-        .find(|(id, n)| n.selected && (id.as_str().starts_with("btn.hud.spell.") || is_swift(id)))
+/// The spell in hand, or Swift while its line is true: Swift stays selected after the turn.
+pub(super) fn in_hand<'a>(
+    snap: &'a UiSnapshot,
+    hud: &ui::HudFacts,
+) -> Option<(&'a QaId, &'a UiNode)> {
+    (snap.nodes.iter()).find(|(id, n)| {
+        let spell = id.as_str().starts_with("btn.hud.spell.");
+        n.selected && (spell || (is_swift(id) && turn_goes_on(hud)))
+    })
+}
+
+/// Nothing has ended the time to act: no cast, pass, clock or knockout. Whose turn it is has been asked
+/// before ([`BuildCtx::my_turn`]).
+fn turn_goes_on(hud: &ui::HudFacts) -> bool {
+    let down = |w: &ui::HudArtificer| {
+        let mine = if hud.live.is_some() {
+            w.is_local
+        } else {
+            w.is_active
+        };
+        mine && w.hp == 0
+    };
+    match hud.phase {
+        Some(sim::TurnPhase::Sandbox) => true,
+        Some(sim::TurnPhase::Action) => !hud.artificers.iter().any(down),
+        _ => false,
+    }
 }
 
 fn is_swift(id: &QaId) -> bool {
@@ -4298,6 +4321,9 @@ fn spawn_spell_caption(
             Visibility::Hidden
         },
     ));
+    if compact {
+        plate.insert(super::roster::OverArena::default());
+    }
     let caption_plate = plate.id();
     let mut stats_container = Entity::PLACEHOLDER;
     let mut caption_text = Entity::PLACEHOLDER;
@@ -6846,7 +6872,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         }),
                         flex_wrap: if settings_footer
                             || name == "alert"
-                            || (scrolls && !wrap_row_body)
+                            || (name == "body" && !wrap_row_body)
                         {
                             FlexWrap::NoWrap
                         } else {
@@ -9575,7 +9601,7 @@ fn readout<'a>(
     ) || n.value.as_ref().is_some_and(|v| v.len() > 48)
         // A complaint on one line fills the map editor's toolbar, and pushes Feedback off the page
         // when the Party button beside it shows who is online.
-        || is_canvas_validator && !ctx.compact() && n.error_text.is_some();
+        || is_canvas_validator && !ctx.compact() && n.value.as_deref() != Some("pass");
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {
@@ -10276,7 +10302,7 @@ pub(super) fn refresh(
     }
 
     // 3. Power gauge + selected-spell caption plate above the dock.
-    let selected_spell = in_hand(snap);
+    let selected_spell = in_hand(snap, hud);
     let sel_id = selected_spell.map(|(id, _)| id);
     for mut bar in q.selection_bars.iter_mut() {
         if bar.last_selected.as_ref() == sel_id {

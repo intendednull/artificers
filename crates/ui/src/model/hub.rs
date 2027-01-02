@@ -64,6 +64,8 @@ impl UiModel {
                 effects.extend(self.forge_click(&BTN_CRAFT_COMBOS.id()));
                 return effects;
             }
+            // The doorway on the right, for whoever presses it instead of walking through.
+            "station.hub.practice" => return self.title_click("btn.title.sandbox"),
             "btn.hub.back" => {}
             s => return self.title_click(s),
         }
@@ -83,6 +85,7 @@ impl UiModel {
             (STATION_HUB_CRAFTING, "Runic Anvil"),
             (STATION_HUB_SIMULATOR, "Runic Simulator"),
             (STATION_HUB_WORLDS, "World Table"),
+            (STATION_HUB_PRACTICE, "Practice"),
         ] {
             v.put(id, UiNode::new(Role::Button, name).val(hint));
         }
@@ -191,6 +194,7 @@ mod tests {
                     "btn.feedback.open",
                     "station.hub.crafting",
                     "station.hub.customize",
+                    "station.hub.practice",
                     "station.hub.simulator",
                     "station.hub.worlds"
                 ]

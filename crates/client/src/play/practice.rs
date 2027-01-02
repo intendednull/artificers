@@ -157,7 +157,7 @@ impl Net {
                 shared.displayed = 0;
                 self.skins = vec![self.saved_skin.get()];
                 if let Some(m) = &mut self.m {
-                    m.names = vec!["Artificer".into()];
+                    m.names = vec![sb.name.clone()];
                 }
                 self.reset_sandbox_sim(None, false);
             }

@@ -890,6 +890,9 @@ fn gauge(
             Visibility::Hidden
         },
     ));
+    if compact {
+        g_cmd.insert(crate::ui_view::roster::OverArena::default());
+    }
     let id_entity = g_cmd.id();
     g_cmd.with_children(|g| {
         g.spawn((
@@ -959,7 +962,7 @@ pub(super) fn gauges(
     live: Option<Layer>,
 ) {
     if ctx.my_turn {
-        let selected_spell = in_hand(snap);
+        let selected_spell = in_hand(snap, ctx.hud);
         // A Swift spell always has its full power.
         let shown = selected_spell.is_some_and(|(id, _)| !is_swift(id));
         let power_gauge = snap

@@ -77,7 +77,7 @@ pub trait SimService {
     fn start_match(&mut self, lobby: &LobbyState, local: Option<SeatId>);
     fn start_sandbox(&mut self);
     /// Starts a local sandbox with the full resolved [`sim::MatchStart`] (active spellbook, arena).
-    fn start_sandbox_local(&mut self, _start: &sim::MatchStart, _blobs: &[Vec<u8>]) {
+    fn start_sandbox_local(&mut self, _start: &sim::MatchStart, _blobs: &[Vec<u8>], _name: &str) {
         self.start_sandbox();
     }
     /// Applies a Trial Lab sandbox control (no cooldowns, paint material, spawn dummy, reset).
@@ -1496,8 +1496,8 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
                 self.sim.act(act);
                 q.extend(self.sim.tick(0));
             }
-            UiEffect::StartLocal { start, blobs } => {
-                self.sim.start_sandbox_local(&start, &blobs);
+            UiEffect::StartLocal { start, blobs, name } => {
+                self.sim.start_sandbox_local(&start, &blobs, &name);
                 q.extend(self.sim.tick(0));
             }
             UiEffect::Sandbox(op) => {
