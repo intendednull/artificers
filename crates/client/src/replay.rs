@@ -830,7 +830,7 @@ impl CastLogRecorder {
     pub(crate) fn knocked_out(&mut self, knockouts: &[(ArtificerId, SeatId)], tick: u32) {
         for &(victim, by) in knockouts {
             let piece = self.last_cast.take(victim).flatten();
-            let now = self.fallen.iter().find(|f| (f.0, f.1) == (victim, by));
+            let now = self.fallen.iter().find(|f| (f.0, f.1) == (victim, by) && f.2 == u32::MAX);
             let line = match (piece.filter(|p| p.0 == by), now) {
                 (Some((_, line)), _) => line,
                 (_, Some(&(.., line))) => Some(line),
