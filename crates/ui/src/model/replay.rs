@@ -271,13 +271,7 @@ impl UiModel {
                 .flat_map(|p| &p.rows)
                 .fold(0u32, |n, row| n.saturating_add(row.env_damage));
             let title = log_heading(&format!("Cast Log ({count})"), indirect, self.layout);
-            let scores = (self.hud.post.iter().flat_map(|p| &p.rows)).map(|r| u32::from(r.kos));
-            let lines =
-                (self.replay.post_cast_log.iter()).filter(|e| e.seat != CastLogEntry::STORM);
-            let lines = lines.map(|e| u32::from(e.knockouts));
-            let turns =
-                (self.room.as_ref()).is_none_or(|r| r.lobby.config.mode != sim::MatchMode::Live);
-            let missing = turns && scores.sum::<u32>() > lines.sum::<u32>();
+            let missing = (self.hud.post.as_ref()).is_some_and(|p| p.knockout_without_line);
             v.put(
                 ids::PANEL_POST_CAST_LOG,
                 UiNode::new(Role::Panel, title)
@@ -802,6 +796,7 @@ mod tests {
             highlight: None,
             cast_log: entries.clone(),
             has_replay: false,
+            knockout_without_line: false,
         };
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
         m.screen = Screen::Match { sandbox: false };
@@ -843,6 +838,7 @@ mod tests {
             highlight: None,
             cast_log: vec![cast.clone()],
             has_replay: false,
+            knockout_without_line: false,
         })));
         let view = m.view();
         let stats = view.nodes[&ids::LIST_POST_STATS.id()]
@@ -867,8 +863,7 @@ mod tests {
             view.nodes[id].tooltip.as_ref().unwrap().summary.clone()
         };
         let swift = "A Swift spell has no line here";
-        let cast = |kos| sample_entry(60, 0, false, kos, 0);
-        for (cast_log, missing) in [(vec![cast(1)], false), (vec![cast(0)], true)] {
+        for missing in [false, true] {
             let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
             m.screen = Screen::Match { sandbox: false };
             let row = |kos| crate::PostMatchRow {
@@ -887,8 +882,9 @@ mod tests {
                 rows: vec![row(1), row(0)],
                 highlight: None,
                 why: None,
-                cast_log,
+                cast_log: vec![sample_entry(60, 0, false, u8::from(!missing), 0)],
                 has_replay: false,
+                knockout_without_line: missing,
             })));
             let post = tip(&m, &ids::PANEL_POST_CAST_LOG.id());
             assert_eq!(post.contains(swift), missing, "{post}");

@@ -282,6 +282,7 @@ fn a_decided_trial(layout: LayoutMode) -> Coverage {
         why: Some(why.into()),
         cast_log: Vec::new(),
         has_replay: false,
+        knockout_without_line: false,
     })));
     let end = m.view();
     cov.observe(&end);

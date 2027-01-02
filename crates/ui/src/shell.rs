@@ -1068,6 +1068,7 @@ impl SimService for ScriptedSim {
             highlight: Some("Graceful Exit: conceded with dignity".into()),
             cast_log,
             has_replay: true,
+            knockout_without_line: false,
         }))]
     }
 
