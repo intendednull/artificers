@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # A finished run of this workflow whose web build still fits, or empty to build.
-  WEB_RUN: '53271307756'
+  WEB_RUN: '53267153784'
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_BUILD_JOBS: '4'
@@ -67,6 +67,8 @@ jobs:
       max-parallel: 3
       matrix:
         include:
+          - {group: tabs-races, try: ten-1, repeat: 10}
+          - {group: tabs-races, try: ten-2, repeat: 10}
           - {group: tabs-races, try: 1}
           - {group: tabs-races, try: 2}
           - {group: tabs-races, try: 3}
@@ -95,6 +97,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           DISPLAY: ':92'
           GROUP: ${{ matrix.group }}
+          RACE_REPEAT: ${{ matrix.repeat }}
           IDLE_TAB: ${{ matrix.idle }}
         run: |
           chmod +x out/relay
