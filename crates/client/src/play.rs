@@ -4078,7 +4078,10 @@ impl ClientRooms {
     /// the same seat token so the surviving tab keeps its stored token).
     fn close_room_keeping_storage(&mut self) {
         #[cfg(target_arch = "wasm32")]
-        GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
+        {
+            GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
+            crate::seat_storage::let_go();
+        }
         if self.local {
             with_net(|n| {
                 n.session.leave();

@@ -210,6 +210,30 @@ async function room() {
       (await node('btn.lobby.team.1')) && /Relay/.test((await node('badge.lobby.transport')).value));
     await shot('joined-'+side);
   }
+  // Still in the host's window. A second tab of this browser must leave the seat alone, and a reload return to it.
+  // A page that is still loading has no answer yet.
+  const seated = () => js(`window.__artificers_ui?.snapshot().nodes['badge.lobby.room_code']?.value===arguments[0]`,code);
+  const second = (await wd('/window/new',{type:'tab'})).handle;
+  await wd('/window',{handle:second});
+  await wd('/url',{url:origin+'/index.html?bot_books=fixed'});
+  await until('second tab',()=>js(`window.__artificers_ui?.view().synced && !document.getElementById('artificers-loading')`),75000);
+  for (let k=0;k<15;k++) {
+    if (await seated()) throw Error('the second tab took the seat');
+    await sleep(200);
+  }
+  await shot('second-tab');
+  console.log('second tab in the Lab, Web Locks',await js('!!navigator.locks'));
+  await wd('/window',{handle:host});
+  await until('host still seated',seated,5000);
+  for (const bare of [false,true,false,true,false]) {
+    await js(`sessionStorage.${bare ? "setItem('walk.no_locks','1')" : "removeItem('walk.no_locks')"}`);
+    const old = await js('performance.timeOrigin');
+    await wd('/refresh',{});
+    const drawn = await until('host page',()=>js(`performance.timeOrigin!==arguments[0] && window.__artificers_ui?.view().synced && Math.round(performance.now())`,old),75000);
+    await until('host back after a reload',seated,75000);
+    console.log(bare?'without Web Locks':'with Web Locks','drawn ms',drawn,'host back ms',await js('Math.round(performance.now())'),
+      'asked and answered',JSON.stringify(await js('window.walkLocks ?? null')));
+  }
 }
 try {
   const start = await wd('',{capabilities:{alwaysMatch:caps[BROWSER]}});

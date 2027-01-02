@@ -73,6 +73,22 @@ pub fn parse_record(raw: &str, expected_origin: &str) -> ParseResult {
 #[cfg(target_arch = "wasm32")]
 mod web {
     use proto::SeatToken;
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(module = "/src/seat_lock.js")]
+    extern "C" {
+        fn seat_lock_hold(token: &str);
+        #[wasm_bindgen(js_name = seat_lock_release)]
+        pub fn let_go();
+        fn seat_lock_ask(token: &str) -> u8;
+    }
+
+    /// Whether this page may play in the seat of `token`, or another tab does. `None` while the browser has not
+    /// said, a second at most: ask again on the next frame.
+    pub fn may_take(token: &SeatToken) -> Option<bool> {
+        let answer = seat_lock_ask(&token.to_hex());
+        (answer < 2).then_some(answer == 0)
+    }
 
     use super::{GAVE_UP_KEY, ParseResult, STORAGE_KEY, format_record, parse_record};
 
@@ -91,6 +107,7 @@ mod web {
             let body = format_record(room, token, &origin);
             let _ = storage.set_item(STORAGE_KEY, &body);
         }
+        seat_lock_hold(&token.to_hex());
     }
 
     pub fn load() -> Option<(String, SeatToken)> {
@@ -111,6 +128,7 @@ mod web {
             let _ = storage.remove_item(STORAGE_KEY);
             let _ = storage.remove_item(GAVE_UP_KEY);
         }
+        let_go();
     }
 
     pub fn mark_gave_up(token: &SeatToken) {
@@ -127,7 +145,7 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{clear, gave_up, load, mark_gave_up, save};
+pub use web::{clear, gave_up, let_go, load, mark_gave_up, may_take, save};
 
 /// The stored seat that a starting page takes. None if this tab watched a match without a seat before its reload:
 /// then the stored one is another tab's, which would be thrown out.

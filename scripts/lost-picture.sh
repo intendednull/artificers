@@ -3,7 +3,7 @@
 # Needs a web build (trunk build, or DIST=<folder>) and starts its own local relays.
 #
 #   scripts/lost-picture.sh                    everything, about 40 minutes
-#   scripts/lost-picture.sh turns|live|watching   one group; they can run on separate machines
+#   scripts/lost-picture.sh turns|live|watching|tabs   one group; they can run on separate machines
 #   scripts/lost-picture.sh live-late          one match, by its name below
 #
 # Pictures and logs go to SHOTS (default target/lost-picture). See scripts/lost-picture-walk.mjs for what each part checks.
@@ -52,6 +52,9 @@ walk watching live "${watch[@]}" --live
 walk watching live-phone "${watch[@]}" --live "${phone[@]}"
 walk watching gave-up --watching --lost-picture gave-up
 walk watching gave-up-live-phone --watching --live --lost-picture gave-up "${phone[@]}"
+walk tabs turns --watching --lost-picture one-tab
+walk tabs races --watching --lost-picture tab-races
+walk tabs live-phone --watching --live --lost-picture one-tab "${phone[@]}"
 ((ran)) || { echo "Unknown case: $want"; exit 2; }
 echo "lost-picture: $((ran - failed)) of $ran passed"
 ((failed == 0))

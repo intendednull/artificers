@@ -9,14 +9,17 @@
 //   ui-walk.mjs --e2e --lost-picture out                    out of a match in turns, on the page that made the bots: still the own seat
 //   ui-walk.mjs --e2e --lost-picture late --live            after three minutes of a Live Trial the relay refuses a return
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
+//   ui-walk.mjs --watching --lost-picture one-tab [--live] ...    other tabs of the browser load while one plays: nobody takes its seat
+//   ui-walk.mjs --watching --lost-picture tab-races                 the same, each page stopped where the order of events matters
 //   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
 //
 // Only loopback relays. Room codes, seat tokens and invitations are never printed.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { acceptWelcome } from './welcome-e2e.mjs';
 import { join } from 'node:path';
 
-export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up'];
+export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up', 'one-tab', 'tab-races'];
 const COOLDOWN_MS = 120_000;
 const RESTORE_WINDOW_MS = 10_000;
 const RESTORE_AFTER_MS = 1_500;
@@ -458,11 +461,13 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
 }
 
 /** Two tabs of one browser in a party: one plays a friend, the other watches it and loses its picture. */
-export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log, gaveUp }) {
+export async function watchingTab({ host, player, tab, send, until, hit, phase, shot, frames, chargedShot, live, mouse, log, gaveUp, oneTab, races, pageUrl }) {
   const pic = pictures({ send, log, until: (what, check, ms) => until(what, check, ms) });
   const lobby = (s) => s.active_screen === 'screen.lobby_room';
   const players = [host, player];
   const all = (f) => Promise.all(players.map(f));
+  const race = races && tabRaces({ player, host, tab, send, until, log, phase, pageUrl });
+  const early = race && await race.stopped('early');
   phase('the friend plays one tab, the other tab stays out');
   await hit(host, 'station.hub.simulator');
   await hit(host, 'btn.title.quick_duel');
@@ -484,6 +489,8 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   await until('the match', async () => (await all((p) => p.game())).every((g) => g.running));
   const owns = (p) => p.eval("localStorage.getItem('artificers.seat.v1') !== null");
   await until('the seat in the shared storage', () => owns(tab));
+  if (race) return race.run(early);
+  if (oneTab) return otherTabs({ player, host, tab, send, until, log, phase, shot, live, pageUrl, pic });
   phase('watch the other tab');
   await hit(tab, 'btn.party.watch');
   const watching = () => until('the tab watching', async () => {
@@ -593,4 +600,309 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   await kept('after the player came back');
   await watching();
   console.log(`lost-picture: PASS ${JSON.stringify({ part: 'watching', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}`, dialog: texts[0] })}`);
+}
+
+// When each page asked for a lock and when the browser answered.
+const TIMES = `(() => {
+  const request = globalThis.LockManager?.prototype.request;
+  if (!request) return;
+  const times = window.__lockTimes = [], now = () => Math.round(performance.now());
+  LockManager.prototype.request = function (name, options, f) {
+    const asked = now();
+    return request.call(this, name, options, (lock) => { times.push([asked, now(), !!lock]); return f(lock); });
+  };
+})()`;
+
+/** One tab plays. Others of the same browser load in every way there is, and the seat stays where it is. */
+async function otherTabs({ player, host, tab, send, until, log, phase, shot, live, pageUrl, pic }) {
+  const report = { part: 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
+  const seat = (await player.game()).your_seats;
+  const reconnects = (await player.game()).reconnects;
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
+  const raw = async (p, tag) => shot.raw(p, tag, (await send('Page.captureScreenshot', { format: 'png' }, p.sid)).data);
+  const loaded = (p, old) => until(`${p.name} loaded`, async () => {
+    if (old && await pic.origin(p) === old) return false;
+    return p.eval(`!!window.__artificers_ui?.view()?.synced && !document.getElementById('artificers-loading') && Math.round(performance.now())`).catch(() => false);
+  }, 60_000);
+  async function open(name) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context }, '');
+    const { sessionId: sid } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
+    const p = { ...tab, name, sid, targetId, eval: (e) => send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true }, sid).then((r) => {
+      if (r.exceptionDetails) throw new Error('page error');
+      return r.result.value;
+    }) };
+    p.snap = () => p.eval('window.__artificers_ui.snapshot()');
+    p.game = () => p.eval('window.__artificers_game.state()');
+    await send('Page.enable', {}, sid);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, sid);
+    await send('Emulation.setDeviceMetricsOverride', { width: p.width, height: p.height, deviceScaleFactor: 1, mobile: p.touch }, sid);
+    const url = new URL(pageUrl);
+    if (p.touch) url.searchParams.set('layout', 'compact_touch');
+    await send('Page.navigate', { url: url.href }, sid);
+    return p;
+  }
+  // The newcomer is in the Lab and was told why, and the player never lost the connection.
+  async function leftAlone(p, old, why) {
+    const ms = await loaded(p, old);
+    let told = false;
+    for (const end = Date.now() + 5_000; Date.now() < end; await sleep(100)) {
+      const s = await p.snap();
+      assert.equal(s.active_screen, 'screen.title', `${why}: ${p.name} took the seat`);
+      told ||= Object.values(s.nodes).some((n) => n.label === 'Room is open in another tab');
+    }
+    const g = await player.game();
+    assert(g.running && g.reconnects === reconnects, `${why}: the player was thrown out ${g.reconnects - reconnects} times`);
+    assert.deepEqual(g.your_seats, seat, why);
+    // The word stands for a few seconds after the load.
+    assert(told || why === 'after the hang', `${why}: nobody said where the room is`);
+    report[why] = ms;
+    log(`${why}: the seat stays, the Lab after ${ms} ms`);
+  }
+  async function reload(p, script) {
+    const old = await pic.origin(p);
+    const { identifier } = script ? await send('Page.addScriptToEvaluateOnNewDocument', { source: script }, p.sid) : {};
+    await send('Page.reload', {}, p.sid);
+    return { old, clean: () => identifier && send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, p.sid) };
+  }
+  // Back in the match, in the same seat and in step with the other player.
+  async function seated(p, why, old) {
+    await loaded(p, old);
+    await until(`${why}: the seat`, async () => {
+      const [g, h] = [await p.game().catch(() => null), await host.game()];
+      if (!g?.running || g.catching_up) return false;
+      assert.deepEqual(g.your_seats, seat, why);
+      return live ? Math.abs(g.tick - h.tick) <= 45 : g.turn === h.turn;
+    }, 60_000);
+    const [now, lock] = await p.eval('[Math.round(performance.now()), window.__lockTimes ?? null]');
+    report[why] = now;
+    log(`${why}: in step ${now} ms after the load began, lock asked and answered at ${JSON.stringify(lock)} ms`);
+  }
+
+  phase('an idle tab in its own window is reloaded');
+  await leftAlone(tab, (await reload(tab)).old, 'two windows');
+  phase('a new tab in the same window, in front of the player');
+  await send('Page.bringToFront', {}, player.sid);
+  const next = await open('next');
+  await loaded(next);
+  report.player_was = await player.eval('document.visibilityState');
+  await leftAlone(next, null, 'one window');
+  await raw(next, 'one-tab-told');
+  // Without the membership in the party, which is not what this is about.
+  phase('a duplicated tab, with the session of the one that plays');
+  const copied = await player.eval('JSON.stringify(Object.entries(sessionStorage))');
+  await next.eval(`(() => { for (const [k, v] of ${copied}) if (!k.startsWith('artificers.party')) sessionStorage.setItem(k, v); })()`);
+  await leftAlone(next, (await reload(next)).old, 'duplicated');
+  phase('the playing tab hangs while another one loads');
+  const hangs = player.eval('(() => { const end = Date.now() + 5000; while (Date.now() < end); })()');
+  const hung = await reload(next);
+  const ms = await loaded(next, hung.old);
+  assert.equal((await next.snap()).active_screen, 'screen.title', 'took the seat of a tab that hangs');
+  await hangs;
+  report.hangs = ms;
+  await leftAlone(next, null, 'after the hang');
+
+  phase('the playing tab is reloaded and loses its picture');
+  await send('Page.bringToFront', {}, player.sid);
+  const WITHOUT = 'Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined })';
+  for (const k of ['', ' again']) {
+    await seated(player, `player reloads${k}`, (await reload(player)).old);
+    const bare = await reload(player, WITHOUT);
+    await seated(player, `without Web Locks${k}`, bare.old);
+    await bare.clean();
+  }
+  await seated(player, 'player reloads a third time', (await reload(player)).old);
+  const gone = await pic.lose(player, RESTORE_AFTER_MS);
+  await pic.reloaded(player, gone.doc);
+  await seated(player, 'picture lost', gone.doc);
+  report.picture_away_s = secs(Date.now() - gone.at);
+  await raw(player, 'one-tab-player');
+
+  phase('every tab is closed and the page opened anew');
+  // Nobody moves the mouse in them any more.
+  for (const p of [tab, player]) p.idle = true;
+  // The storage of this kind of profile may go with its last tab, so an empty one stays.
+  await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context }, '');
+  for (const p of [next, tab, player]) await send('Target.closeTarget', { targetId: p.targetId ?? (await send('Target.getTargetInfo', {}, p.sid)).targetInfo.targetId }, '');
+  const reopened = await open('reopened');
+  await loaded(reopened);
+  await sleep(1_500);
+  const found = await reopened.eval(`(async () => ({ screen: window.__artificers_ui.snapshot().active_screen, modals: window.__artificers_ui.snapshot().open_modals,
+    stored: localStorage.getItem('artificers.seat.v1') !== null, keys: localStorage.length, times: window.__lockTimes,
+    locks: (await navigator.locks.query()).held.length }))()`);
+  log(`the page opened anew found ${JSON.stringify(found)}`);
+  await seated(reopened, 'reopened');
+  await raw(reopened, 'one-tab-reopened');
+  console.log(`lost-picture: PASS ${JSON.stringify(report)}`);
+}
+
+/**
+ * Every order of events in which the wrong tab once got the seat, or the right one did not. A page is stopped when its
+ * scripts have run and its game is about to start, for as long as the case needs. All cases run, then the walk fails.
+ */
+function tabRaces({ player, host, tab, send, until, log, phase, pageUrl }) {
+  const STOP = `(() => {
+    const start = WebAssembly.instantiateStreaming;
+    WebAssembly.instantiateStreaming = (...a) => {
+      window.__stopped = true;
+      return new Promise((go) => { window.__go = go; }).then(() => start.apply(WebAssembly, a));
+    };
+  })()`;
+  const call = (sid) => async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sid);
+    if (r.exceptionDetails) throw new Error('page error');
+    return r.result.value;
+  };
+  const go = (p) => p.eval('(window.__go(), true)');
+  const atStop = (p) => until(`${p.name} stopped`, () => p.eval('!!window.__stopped').catch(() => false), 60_000);
+  const loaded = (p) => until(`${p.name} loaded`, () => p.eval(
+    "!!window.__artificers_ui?.view()?.synced && !document.getElementById('artificers-loading')").catch(() => false), 60_000);
+  async function stopped(name, hash = '') {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context, newWindow: true }, '');
+    const { sessionId: sid } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
+    const p = { name, sid, targetId, eval: call(sid) };
+    opened.add(p);
+    await send('Page.enable', {}, sid);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, sid);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: STOP }, sid);
+    await send('Page.navigate', { url: new URL(pageUrl).href + hash }, sid);
+    await atStop(p);
+    return p;
+  }
+  const opened = new Set();
+  const close = (p) => { opened.delete(p); return send('Target.closeTarget', { targetId: p.targetId }, '').catch(() => {}); };
+  const holders = () => tab.eval("navigator.locks.query().then((q) => q.held.filter((l) => l.name.startsWith('artificers.seat.')).length)");
+  // Somewhere else, and only then on: the cases are about what comes after the old page has gone.
+  async function leave() {
+    await send('Page.navigate', { url: 'about:blank' }, player.sid);
+    const from = Date.now();
+    while (await holders() && Date.now() - from < 5_000) await sleep(20);
+    log(`the player left, and ${await holders()} page still holds the seat after ${Date.now() - from} ms`);
+    return !await holders();
+  }
+  const enter = () => send('Page.navigate', { url: new URL(pageUrl).href }, player.sid);
+  async function withScript(source, f) {
+    const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source }, player.sid);
+    try { await f(); } finally { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, player.sid); }
+  }
+  const screen = (p) => p.eval('window.__artificers_ui.snapshot().active_screen');
+
+  async function run(early) {
+    const seat = (await player.game()).your_seats;
+    const failures = [];
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
+    const seated = async (why, ms = 25_000) => until(`${why}: the player in the seat`, async () => {
+      const g = await player.game().catch(() => null);
+      return g?.running && !g.catching_up && JSON.stringify(g.your_seats) === JSON.stringify(seat);
+    }, ms);
+    const alone = async (p, why) => {
+      const { reconnects } = await player.game();
+      await go(p);
+      await loaded(p);
+      for (const end = Date.now() + 4_000; Date.now() < end; await sleep(100)) {
+        assert.equal(await screen(p), 'screen.title', `${why}: the other tab took the seat`);
+        assert.equal((await player.game()).reconnects, reconnects, `${why}: the player was thrown out`);
+      }
+    };
+    async function check(why, f) {
+      phase(why);
+      try {
+        await f();
+        log(`RACE pass: ${why}`);
+      } catch (e) {
+        failures.push(why);
+        const found = await player.eval(`({ screen: window.__artificers_ui?.snapshot().active_screen, stored: localStorage.getItem('artificers.seat.v1') !== null,
+          watched: sessionStorage.getItem('artificers.watch.room') !== null, p2p: location.hash.startsWith('#p2p'), locks: window.__lockTimes,
+          told: Object.values(window.__artificers_ui?.snapshot().nodes ?? {}).some((n) => n.label === 'Room is open in another tab') })`).catch(() => null);
+        log(`RACE FAIL: ${why}: ${e.message}; the player's page: ${JSON.stringify(found)}, ${await holders()} holds the seat`);
+      }
+      // For the next case, whatever became of this one: the player alone in the seat.
+      for (const p of [...opened]) await close(p);
+      await tab.eval('window.__free?.()');
+      const g = await player.game().catch(() => null);
+      if (!g?.running || failures.at(-1) === why) { await leave(); await sleep(1_500); await enter(); await seated('between two cases', 60_000); }
+    }
+
+    await check('the player joined while another tab loaded', async () => {
+      await alone(early, 'joined');
+    });
+    const watched = ['a watching tab loads while the player reloads', '', "sessionStorage.setItem('artificers.watch.room', 'ABC234')"];
+    // RACE_REPEAT=10 plays only this one, so often.
+    const repeat = Number(process.env.RACE_REPEAT ?? 0);
+    for (const [why, hash, before] of repeat ? Array(repeat).fill(watched) : [
+      watched,
+      ['a direct invitation loads while the player reloads', '#p2p=none', ''],
+    ]) {
+      await check(why, async () => {
+        await leave();
+        const other = await stopped('other', hash);
+        try {
+          if (before) {
+            await other.eval(before);
+            await send('Page.reload', {}, other.sid);
+            await sleep(300);
+            await atStop(other);
+          }
+          await enter();
+          await seated(why);
+        } finally { await close(other); }
+      });
+    }
+    if (repeat) {
+      console.log(`lost-picture: the watching case: ${repeat - failures.filter((w) => w === watched[0]).length} of ${repeat} pass`);
+      assert.deepEqual(failures, []);
+      return;
+    }
+    await check('the player goes to another address and comes back', async () => {
+      assert(await leave(), 'the page that was left still holds the seat');
+      await enter();
+      await seated('came back');
+    });
+    await check('the old page needs three seconds to go', async () => {
+      // The idle tab stands for it: it is next in line for the lock and lets go of it when told.
+      const found = await tab.eval(`(async () => {
+        const name = (await navigator.locks.query()).held.map((l) => l.name).find((n) => n.startsWith('artificers.seat.'));
+        if (name) navigator.locks.request(name, () => new Promise((free) => { window.__free = free; }));
+        return !!name;
+      })()`);
+      assert(found, 'the player holds no lock');
+      await leave();
+      await until('the lock with the old page', () => tab.eval('!!window.__free'));
+      await withScript(STOP, async () => {
+        await enter();
+        await atStop(player);
+        await sleep(3_000);
+        await tab.eval('(window.__free(), true)');
+        await go(player);
+        await seated('slow to go');
+      });
+    });
+    await check('an invitation to a party is opened beside the player', async () => {
+      const code = (await host.snap()).nodes['badge.party.code']?.value ?? await host.eval("window.__artificers_ui.snapshot().nodes['readout.party.code']?.value")
+        ?? inviteOf();
+      assert(code, 'no party');
+      const guest = await stopped('guest', `#p=${code}`);
+      try {
+        await go(guest);
+        await acceptWelcome({ send, evaluate: (e, sid) => call(sid)(e), sid: guest.sid, party: 'returning' });
+        await until('the guest in the party', () => guest.eval("window.__artificers_party?.in_party && window.__artificers_party.state === 'connected'"), 20_000);
+      } finally { await close(guest); }
+    });
+    for (const [why, request] of [['never answer', 'new Promise(() => {})'], ['throw', "(() => { throw new Error('at once'); })()"]]) {
+      await check(`Web Locks that ${why}`, () => withScript(`LockManager.prototype.request = function () { return ${request}; }`, async () => {
+        await leave();
+        await sleep(500);
+        await enter();
+        const from = Date.now();
+        // A browser that never answers is given up after 150 frames, and a slow runner draws few.
+        await seated(why, 90_000);
+        log(`locks that ${why}: in the seat ${Date.now() - from} ms after the load began`);
+      }));
+    }
+    console.log(`lost-picture: races: ${8 - failures.length} of 8 pass`);
+    assert.deepEqual(failures, [], 'some orders of events give the seat to the wrong tab');
+    console.log('lost-picture: PASS {"part":"tab-races"}');
+  }
+  let invite = null;
+  const inviteOf = () => invite;
+  return { stopped: async (name) => { invite = (await host.snap()).nodes['badge.party.code']?.value ?? null; return stopped(name); }, run };
 }
