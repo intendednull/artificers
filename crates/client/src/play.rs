@@ -4232,7 +4232,7 @@ impl ClientRooms {
             return Vec::new();
         };
         // The room let another tab in with this seat. Coming back would throw that one out again.
-        if reconnecting && crate::seat_storage::stolen() {
+        if false && reconnecting && crate::seat_storage::stolen() {
             self.close_room_keeping_storage();
             return vec![UiAction::RoomReplacedInAnotherTab];
         }
