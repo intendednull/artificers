@@ -225,9 +225,15 @@ async function room() {
   console.log('second tab in the Lab, Web Locks',await js('!!navigator.locks'));
   await wd('/window',{handle:host});
   await until('host still seated',seated,5000);
-  await wd('/refresh',{});
-  await until('host back after a reload',seated,75000);
-  console.log('host back ms',await js('Math.round(performance.now())'));
+  for (const bare of [false,true,false,true,false]) {
+    await js(`sessionStorage.${bare ? "setItem('walk.no_locks','1')" : "removeItem('walk.no_locks')"}`);
+    const old = await js('performance.timeOrigin');
+    await wd('/refresh',{});
+    const drawn = await until('host page',()=>js(`performance.timeOrigin!==arguments[0] && window.__artificers_ui?.view().synced && Math.round(performance.now())`,old),75000);
+    await until('host back after a reload',seated,75000);
+    console.log(bare?'without Web Locks':'with Web Locks','drawn ms',drawn,'host back ms',await js('Math.round(performance.now())'),
+      'asked and answered',JSON.stringify(await js('window.walkLocks ?? null')));
+  }
 }
 try {
   const start = await wd('',{capabilities:{alwaysMatch:caps[BROWSER]}});

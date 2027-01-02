@@ -60,3 +60,20 @@ if (/Safari/.test(navigator.userAgent) && !/Chrome|Mobile/.test(navigator.userAg
     return canvas.toDataURL().split(',')[1];
   };
 }
+
+// When the page asked for a Web Lock and when the browser answered, or none at all for a comparison.
+(() => {
+  try {
+    if (sessionStorage.getItem('walk.no_locks')) {
+      Object.defineProperty(Navigator.prototype, 'locks', {get: () => undefined});
+      return;
+    }
+  } catch {}
+  const request = window.LockManager?.prototype.request;
+  if (!request) return;
+  const times = window.walkLocks = [], now = () => Math.round(performance.now());
+  LockManager.prototype.request = function(name, options, f) {
+    const asked = now();
+    return request.call(this, name, options, lock => { times.push([asked, now(), !!lock]); return f(lock); });
+  };
+})();
