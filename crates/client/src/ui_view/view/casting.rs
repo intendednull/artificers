@@ -68,6 +68,89 @@ pub struct HudSelectionBar {
     pub last_stats: Option<String>,
 }
 
+/// The light over a spell that is still there after a Swift spell.
+#[derive(Component)]
+pub struct StillYours;
+
+/// How long the light lasts.
+const LIGHT_SECS: f32 = 0.9;
+
+fn light(left: f32, steady: bool) -> f32 {
+    if steady {
+        0.14
+    } else {
+        0.26 * (left / LIGHT_SECS).clamp(0., 1.)
+    }
+}
+
+/// A Swift spell takes nothing from the turn, but only its own button changed. Light up the others for a
+/// moment. Nothing is done here at any other time.
+#[allow(clippy::too_many_arguments)]
+pub fn light_the_rest(
+    mut commands: Commands,
+    mut left: Local<f32>,
+    clock: Option<Res<crate::game::SimClock>>,
+    actors: Option<Res<crate::game::Actors>>,
+    time: Res<Time>,
+    cfg: Option<Res<crate::config::Config>>,
+    theme: Option<Res<Theme>>,
+    slots: Query<(Entity, &HudDockSlot)>,
+    mut lights: Query<(Entity, &mut BackgroundColor), With<StillYours>>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    let (Some(clock), Some(actors), Some(theme)) = (clock, actors, theme) else {
+        return;
+    };
+    let steady = cfg.is_some_and(|c| c.fx.reduced_flash);
+    if *left > 0. {
+        *left -= time.delta_secs();
+        for (e, mut color) in &mut lights {
+            if *left <= 0. {
+                commands.entity(e).despawn();
+            } else {
+                color.0 = theme.cyan.with_alpha(light(*left, steady));
+            }
+        }
+    }
+    let mine = |e: &sim::SimEvent| {
+        matches!(*e, sim::SimEvent::SwiftCast { artificer, .. }
+            if actors.local_seat.is_some()
+                && actors.artificers.iter().any(|w| w.id == artificer && w.seat == actors.local_seat))
+    };
+    if !clock.frame_events.iter().any(mine) {
+        return;
+    }
+    let ready: Vec<QaId> = super::super::core::with(|c| {
+        if c.shell.model.hud_facts().live.is_some() {
+            return Vec::new();
+        }
+        let snap = c.shell.snapshot_arc();
+        let on = |(id, n): (&QaId, &UiNode)| n.enabled.then(|| id.clone());
+        snap.nodes.iter().filter_map(on).collect()
+    });
+    for (e, _) in &lights {
+        commands.entity(e).despawn();
+    }
+    for (slot, _) in (slots.iter()).filter(|(_, s)| s.index.is_some() && ready.contains(&s.id)) {
+        let light = commands
+            .spawn((
+                StillYours,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.),
+                    top: Val::Px(0.),
+                    width: Val::Percent(100.),
+                    height: Val::Percent(100.),
+                    ..default()
+                },
+                BackgroundColor(theme.cyan.with_alpha(light(LIGHT_SECS, steady))),
+            ))
+            .id();
+        commands.entity(slot).add_child(light);
+        *left = LIGHT_SECS;
+    }
+}
+
 pub(super) struct SlotLook {
     pub alpha: f32,
     pub ready: bool,
@@ -876,11 +959,9 @@ pub(super) fn gauges(
     live: Option<Layer>,
 ) {
     if ctx.my_turn {
-        let selected_spell = snap
-            .nodes
-            .iter()
-            .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected);
-        let shown = selected_spell.is_some();
+        let selected_spell = in_hand(snap);
+        // A Swift spell always has its full power.
+        let shown = selected_spell.is_some_and(|(id, _)| !is_swift(id));
         let power_gauge = snap
             .nodes
             .contains_key(&ids::HUD_AIM_POWER.id())
