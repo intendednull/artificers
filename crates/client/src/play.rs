@@ -550,7 +550,7 @@ pub struct HumanFrame {
     pub buttons: u8,
     pub tap: crate::input::HoverTap,
     pub aim: u16,
-    /// Enter: end the turn now.
+    /// A scripted player ends the turn now. A real press goes through [`Net::pass_turn`].
     pub end_turn: bool,
     /// Charge-derived power for the next cast the model sends (world click release).
     pub power: Option<u8>,
@@ -1058,6 +1058,8 @@ pub struct Match {
     /// The seat follows an LLM's plan this turn (game bridge `act`).
     llm: Vec<Option<u32>>,
     pending: Option<Act>,
+    /// The turn and seat that the player wants to pass. Too late for that turn, it is for none.
+    pass: Option<(u32, SeatId)>,
     pub log: EventLog,
     /// Per-seat event-log cursor for "since your last observation".
     cursors: Vec<usize>,
@@ -1846,6 +1848,7 @@ impl Net {
             mind: None,
             llm: vec![None],
             pending: None,
+            pass: None,
             log: EventLog::for_match(&tables, &init),
             cursors: vec![0],
             calamity: None,
@@ -2645,6 +2648,7 @@ impl Net {
             mind: None,
             llm: vec![None; n],
             pending: None,
+            pass: None,
             log: EventLog::for_match(&self.tables, &init),
             cursors: vec![0; n],
             calamity,
@@ -3103,8 +3107,30 @@ impl Net {
         }
     }
 
+    /// A tap on Pass or its key. Input for a turn waits until that player's next local tick, here and in a
+    /// room: a pass in the last moment would otherwise end the next turn of this device as it begins.
+    pub(crate) fn pass_turn(&mut self) {
+        if self.sandbox.is_some() || self.is_live_match() || !self.human_turn() {
+            return;
+        }
+        let Some(turn) = self.sim().map(Sim::turn) else {
+            return;
+        };
+        if !matches!(turn.phase, TurnPhase::Action | TurnPhase::Retreat) {
+            return;
+        }
+        if let (Some(m), Some(seat)) = (&mut self.m, turn.active_seat) {
+            m.pass = Some((turn.turn, seat));
+        }
+        if turn.phase == TurnPhase::Action {
+            // Otherwise a pass and a clock that ran out looked the same.
+            self.show_callout(PASSED, 1_200);
+        }
+    }
+
     fn input_for(&mut self, seat: SeatId, human: &mut HumanFrame) -> TickInput {
         let i = usize::from(seat.0);
+        let turn = self.sim().map(|s| s.turn().turn);
         if self.human_seat(seat) {
             let m = self.m.as_mut().expect("checked");
             let mut act = m.pending.take();
@@ -3113,7 +3139,9 @@ impl Net {
             {
                 act = Some(Act::CastStroke { slot, stroke });
             }
-            if act.is_none() && std::mem::take(&mut human.end_turn) {
+            let passes = act.is_none()
+                && (m.pass.take()).is_some_and(|(of, who)| who == seat && Some(of) == turn);
+            if act.is_none() && (std::mem::take(&mut human.end_turn) || passes) {
                 act = Some(Act::EndTurn);
             }
             if let (Some(Act::Cast { power, .. }), Some(p)) = (&mut act, human.power.take()) {
@@ -5223,13 +5251,11 @@ impl SimService for ClientSim {
                 if waiting < proto::MAX_SEAT_QUEUE_TICKS {
                     sb.queue.push_back(act);
                 }
+            } else if act == Act::EndTurn {
+                n.pass_turn();
             } else if let Some(m) = &mut n.m {
-                let passes = act == Act::EndTurn;
                 m.pending = Some(act);
-                if passes && n.human_turn() {
-                    // Otherwise a pass and a clock that ran out looked the same.
-                    n.show_callout(PASSED, 1_200);
-                }
+                m.pass = None;
             }
         });
     }
@@ -5496,6 +5522,7 @@ fn forward_input(
             .map(|c| (c * 100.0).round().clamp(1.0, 100.0) as u8)
     });
     let mut cast = false;
+    let mut pass = false;
     set_human(|h| {
         h.buttons = input.buttons;
         h.tap.frame(input.buttons);
@@ -5505,7 +5532,7 @@ fn forward_input(
             h.stroke = Some(commit);
         }
         match pending {
-            Some(Act::EndTurn) => h.end_turn = true,
+            Some(Act::EndTurn) => pass = true,
             Some(Act::Cast { power, .. }) => {
                 h.power = Some(power);
                 cast = true;
@@ -5521,6 +5548,9 @@ fn forward_input(
             Some(Act::Sandbox(_) | Act::Respawn { .. }) | None => {}
         }
     });
+    if pass {
+        with_net(Net::pass_turn);
+    }
     if cast {
         let cell = windows
             .iter()
@@ -6318,8 +6348,8 @@ pub(crate) mod tests {
         assert_eq!(val(&c, id.as_str()).as_deref(), Some(label));
     }
 
-    #[test]
-    fn hot_seat_passes_control_between_local_humans() {
+    /// Two people on this device, in the first turn.
+    fn hot_seat() -> (Core, LobbyState) {
         let mut c = Core::with_mode(Mode::Real);
         click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
@@ -6339,6 +6369,96 @@ pub(crate) mod tests {
         click(&mut c, "btn.lobby.start_match");
         c.tick(16);
         assert_eq!(screen(&c), "screen.match_hud");
+        (c, l)
+    }
+
+    /// Until somebody here may act, and who that is.
+    fn next_action(c: &mut Core) -> sim::TurnView {
+        for _ in 0..6_000 {
+            c.tick(16);
+            let turn = with_net(|n| n.sim().unwrap().turn()).unwrap();
+            if turn.phase == TurnPhase::Action && with_net(|n| n.human_turn()).unwrap() {
+                return turn;
+            }
+        }
+        panic!("nobody's turn: {}", state());
+    }
+
+    #[test]
+    fn the_first_tap_on_pass_is_for_one_player_only() {
+        let (mut c, _) = hot_seat();
+        c.shell.model.set_layout(ui::LayoutMode::CompactTouch);
+        next_action(&mut c);
+        let pass = QaId::parse("btn.hud.touch.pass").unwrap();
+        let asks = |c: &Core| c.shell.snapshot().nodes[&pass].label == "Tap again";
+        c.act(UiAction::Click(pass.clone()));
+        assert!(asks(&c));
+        // The next player's turn, without any of the phases between.
+        let mut next = c.shell.model.hud_facts().clone();
+        next.turn += 1;
+        next.active_seat = Some(SeatId(1 - next.active_seat.unwrap().0));
+        c.act(UiAction::HudFacts(Box::new(next)));
+        assert!(c.shell.model.my_turn(), "the other one on this device");
+        assert!(!asks(&c));
+        c.act(UiAction::Click(pass.clone()));
+        assert!(asks(&c), "their first tap asks, too");
+    }
+
+    /// Whoever passes in the last moment passes that turn or none: not the friend's who sits beside them,
+    /// and not their own next one after a rival's.
+    #[test]
+    fn a_pass_that_comes_too_late_ends_no_other_turn() {
+        for alone in [false, true] {
+            let mut c = if alone {
+                let mut c = Core::with_mode(Mode::Real);
+                quick_duel(&mut c, 0);
+                c
+            } else {
+                hot_seat().0
+            };
+            let of = next_action(&mut c);
+            // Until the clock has run out. The button on screen doesn't know it yet.
+            for _ in 0..3_000 {
+                c.tick(16);
+                if with_net(|n| n.sim().unwrap().turn().phase) != Some(TurnPhase::Action) {
+                    break;
+                }
+            }
+            c.shell.sim.act(Act::EndTurn);
+            // And one pressed in time, but with no tick left to send it in.
+            with_net(|n| n.m.as_mut().unwrap().pass = Some((of.turn, of.active_seat.unwrap())));
+            let next = next_action(&mut c);
+            assert_ne!(next.turn, of.turn);
+            for _ in 0..30 {
+                c.tick(16);
+            }
+            let now = with_net(|n| n.sim().unwrap().turn()).unwrap();
+            assert_eq!(
+                (now.turn, now.phase),
+                (next.turn, TurnPhase::Action),
+                "alone {alone}: the next turn was passed"
+            );
+        }
+    }
+
+    /// Enter passes through the same door as the button.
+    #[test]
+    fn a_pass_in_time_passes_and_says_so() {
+        let (mut c, _) = hot_seat();
+        let of = next_action(&mut c);
+        with_net(Net::pass_turn);
+        c.tick(16);
+        assert_eq!(c.shell.model.hud_facts().callout.as_deref(), Some(PASSED));
+        for _ in 0..4 {
+            c.tick(16);
+        }
+        let now = with_net(|n| n.sim().unwrap().turn()).unwrap();
+        assert!(now.turn > of.turn || now.phase != TurnPhase::Action);
+    }
+
+    #[test]
+    fn hot_seat_passes_control_between_local_humans() {
+        let (mut c, l) = hot_seat();
         // Each human turn names the seat whose colour frames the HUD. End it with Enter.
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..4000 {

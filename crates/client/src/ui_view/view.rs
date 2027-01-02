@@ -4266,6 +4266,14 @@ fn is_swift(id: &QaId) -> bool {
     id.as_str() == "btn.hud.utility"
 }
 
+/// "Still your turn" is for a turn, which Practice and a Live Trial don't have, and for a Swift spell that
+/// is ready or was just used. One that still cools down from an earlier turn can't be cast.
+fn keeps_turn(hud: &ui::HudFacts) -> bool {
+    hud.live.is_none()
+        && hud.phase == Some(sim::TurnPhase::Action)
+        && (hud.swift_used || hud.swift_cooldown == 0)
+}
+
 /// What nobody told a new player: a Swift spell leaves the turn to them, and Gust Wave pushes.
 fn swift_caption(spell: &UiNode, turns: bool, compact: bool, usable_x: f32) -> String {
     let name = strip_key_prefix(&spell.label);
@@ -4304,7 +4312,7 @@ fn spawn_spell_caption(
     let shown = selected.is_some();
     let caption = selected.map_or_else(String::new, |(id, spell)| {
         if is_swift(id) {
-            swift_caption(spell, ctx.hud.live.is_none(), compact, usable_x)
+            swift_caption(spell, keeps_turn(ctx.hud), compact, usable_x)
         } else {
             spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
         }
@@ -4403,6 +4411,7 @@ fn spawn_spell_caption(
             stats_container,
             caption_text,
             last_selected: selected.map(|(id, _)| id.clone()),
+            last_keeps: keeps_turn(ctx.hud),
             last_stats: stats_opt.map(str::to_owned),
         });
     }
@@ -10305,9 +10314,12 @@ pub(super) fn refresh(
     let selected_spell = in_hand(snap, hud);
     let sel_id = selected_spell.map(|(id, _)| id);
     for mut bar in q.selection_bars.iter_mut() {
-        if bar.last_selected.as_ref() == sel_id {
+        // The line of a Swift spell changes with the turn, too.
+        let keeps = keeps_turn(hud);
+        if bar.last_selected.as_ref() == sel_id && bar.last_keeps == keeps {
             continue;
         }
+        bar.last_keeps = keeps;
         bar.last_selected = sel_id.cloned();
         let shown = selected_spell.is_some();
         if let Some(pg) = bar.power_gauge {
@@ -10319,7 +10331,7 @@ pub(super) fn refresh(
         if let Some((id, spell)) = selected_spell {
             let stats = cast_stats();
             let caption = if is_swift(id) {
-                swift_caption(spell, hud.live.is_none(), bar.compact, bar.usable_x)
+                swift_caption(spell, keeps_turn(hud), bar.compact, bar.usable_x)
             } else {
                 let short = short_cast();
                 spell_caption_text(spell, short.as_deref(), bar.compact, bar.usable_x)

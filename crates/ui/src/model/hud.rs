@@ -374,6 +374,8 @@ pub struct HudState {
     refused: Option<CastSelection>,
     /// Remaining ms on the 2-tap `Tap again` confirmation window (`CompactTouch`).
     pub(super) pass_confirm_ms: u32,
+    /// The turn and seat that the first tap was for. Another player's first tap must not pass.
+    pub(super) pass_of: (u32, Option<sim::SeatId>),
     /// True while the previous `HudFacts` update was already in our own `Action` phase.
     prev_my_action: bool,
 }
@@ -978,8 +980,14 @@ impl UiModel {
 
     pub(super) fn hud_facts_updated(&mut self) {
         let my_action = self.my_turn() && self.hud.facts.phase == Some(TurnPhase::Action);
-        if !my_action {
+        let turn = (self.hud.facts.turn, self.hud.facts.active_seat);
+        // The phases between two turns can be missed: on one device, one player's Action may be followed
+        // directly by the next one's.
+        if !my_action || self.hud.pass_of != turn {
             self.hud.pass_confirm_ms = 0;
+        }
+        if !my_action {
+            // Nothing to choose for.
         } else if !self.hud.prev_my_action
             && !self.hud.no_cooldowns
             && let Some(w) = self.armed_spell()
@@ -1139,6 +1147,7 @@ impl UiModel {
                 }];
             }
             self.hud.pass_confirm_ms = PASS_CONFIRM_MS;
+            self.hud.pass_of = (self.hud.facts.turn, self.hud.facts.active_seat);
             return Vec::new();
         }
         self.hud.pass_confirm_ms = 0;

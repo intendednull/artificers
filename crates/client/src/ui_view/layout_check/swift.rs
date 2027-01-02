@@ -112,3 +112,48 @@ fn the_line_goes_after_a_real_pass_and_when_time_is_up() {
         assert!(!says_it(&mut app), "{layout:?}, passes {passes}");
     }
 }
+
+/// Practice has no turns. And Gust Wave can still be in hand from the turn before, cooling down.
+#[test]
+fn the_line_promises_no_turn_where_there_is_none() {
+    let whole = |app: &mut App| {
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &InheritedVisibility)>();
+        (texts.iter(world)).any(|(t, seen)| seen.get() && t.0 == "Gust Wave · Push")
+    };
+    for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+        let mut app = in_hand(layout);
+        let ready = facts();
+        let mut later = ready.clone();
+        later.turn += 2;
+        later.swift_cooldown = 1;
+        core::with(|c| c.act(UiAction::HudFacts(Box::new(later))));
+        assert!(
+            !says_it(&mut app) && whole(&mut app),
+            "{layout:?}: cooling down"
+        );
+        // Just used, with the whole turn still ahead.
+        let mut used = ready.clone();
+        used.swift_cooldown = 2;
+        used.swift_used = true;
+        core::with(|c| c.act(UiAction::HudFacts(Box::new(used))));
+        assert!(says_it(&mut app), "{layout:?}: just used");
+
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.act(UiAction::Click(ids::STATION_HUB_PRACTICE.id()));
+        c.tick(16);
+        core::with(|slot| *slot = c);
+        let mut app = phone(Vec2::new(1000., 480.), default());
+        app.update();
+        core::with(|c| c.act(UiAction::Click(ids::BTN_HUD_UTILITY.id())));
+        assert!(
+            !says_it(&mut app) && whole(&mut app),
+            "{layout:?}: Practice"
+        );
+    }
+}
