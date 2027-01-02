@@ -572,6 +572,9 @@ pub(super) fn show(
     SAID.with(|s| s.replace(Some((card.look.text.clone(), area))));
 }
 
+/// What the card keeps clear around itself when it looks for a place, in pixels.
+const STEPS: f32 = 12.;
+
 /// Touching is not covering.
 fn on_somebody(at: Vec2, actors: &Actors, rig: &CameraRig, half: Vec2) -> bool {
     bodies(actors, rig, half).any(|r| at.cmpgt(r.min).all() && at.cmplt(r.max).all())
@@ -593,7 +596,15 @@ fn stand(
         |at: Vec2| still_free(at, half, rig, aim, hud) && !on_somebody(at, actors, rig, half);
     match stood {
         Some((of, at)) if of == (rig.center, rig.ppc) && free(at) => at,
-        _ => place(me, actors, rig, half, hud, aim, pulling),
+        _ => {
+            // With room to walk in, if there is any: right beside the player it would hop with each step.
+            let roomy = place(me, actors, rig, half + STEPS, hud, aim, pulling);
+            if free(roomy) {
+                roomy
+            } else {
+                place(me, actors, rig, half, hud, aim, pulling)
+            }
+        }
     }
 }
 
@@ -747,11 +758,9 @@ mod tests {
     #[test]
     fn on_the_smallest_phone_the_card_finds_room_and_stays_there() {
         let view = Vec2::new(568., 320.);
-        let mut actors = Actors {
-            size: (480, 270),
-            artificers: crate::game::stand_ins(&[(44, 159), (452, 159)]),
-            ..default()
-        };
+        let mut actors = Actors::default();
+        actors.size = (480, 270);
+        actors.artificers = crate::game::stand_ins(&[(44, 159), (452, 159)]);
         let rig = CameraRig::for_test(Vec2::ZERO, 1.1, view);
         // Scores, banner, buttons, stick, the spell's line, the row of spells and both actions.
         let hud = [
