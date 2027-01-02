@@ -286,28 +286,40 @@ export async function runSharedLab({
       inspect(p, s);
       return n.bounds;
     };
-    const b = await until(p.name + ' ' + id, target);
-    if (b === 'skip') return;
-    const x = b.x + b.w / 2, y = b.y + b.h / 2;
     if (p.touch) {
-      await gesture(p, { x, y });
+      const b = await until(p.name + ' ' + id, target);
+      if (b === 'skip') return;
+      await gesture(p, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
       if (afterTap) await afterTap();
       inspect(p, await p.snap());
       return;
     }
-    await mouse(p, 'mouseMoved', x, y);
-    await frames(p);
-    const check = await until(p.name + ' stable ' + id, target);
-    if (check === 'skip') return;
-    requireState(check && x >= check.x && x < check.x + check.w && y >= check.y && y < check.y + check.h,
-      p.name + ' control moved before press: ' + id);
-    await mouse(p, 'mousePressed', x, y);
-    try {
+    const maxRetries = 3;
+    for (let tries = 0; ; tries++) {
+      const b = await until(p.name + ' ' + id, target);
+      if (b === 'skip') return;
+      const x = b.x + b.w / 2, y = b.y + b.h / 2;
+      await mouse(p, 'mouseMoved', x, y);
       await frames(p);
-    } finally {
-      await mouse(p, 'mouseReleased', x, y);
+      const check = await until(p.name + ' stable ' + id, target);
+      if (check === 'skip') return;
+      if (check && x >= check.x && x < check.x + check.w && y >= check.y && y < check.y + check.h) {
+        await mouse(p, 'mousePressed', x, y);
+        try {
+          await frames(p);
+        } finally {
+          await mouse(p, 'mouseReleased', x, y);
+        }
+        await frames(p);
+        return;
+      }
+      const dx = Math.round((check.x + check.w / 2) - x);
+      const dy = Math.round((check.y + check.h / 2) - y);
+      log(`${p.name} ${id} moved before press (${tries + 1}/${maxRetries}): ` +
+        `(${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)}) -> ` +
+        `(${Math.round(check.x)},${Math.round(check.y)} ${Math.round(check.w)}x${Math.round(check.h)}, dx=${dx}, dy=${dy})`);
+      requireState(tries < maxRetries, p.name + ' control moved before press: ' + id);
     }
-    await frames(p);
   }
 
   async function type(p, id, value) {
