@@ -25,6 +25,10 @@ try:
     shot('lab-one-used'); expect('one sign is an icon',spelled('btn.hub.practice') and not spelled('btn.hub.combos') and len(signs())==2,signs=signs())
     p.click('btn.hub.practice'); wait(2500); shot('practice'); expect('Practice is open','match_hud' in p.ui()[0]['screen'])
     p.click('btn.practice.return_lab'); wait(1800); shot('lab-both-used'); expect('both are icons',len(signs())==2 and not spelled('btn.hub.practice'),signs=signs())
+    p.click('station.hub.crafting'); wait(900); p.click('btn.craft.add_book'); wait(600); shot('new-book')
+    u=p.nodes(); expect('a new book suggests one rune','btn.craft.suggest' in u,node=u.get('btn.craft.suggest'))
+    p.click('btn.craft.suggest'); wait(700); u=shot('new-book-taken'); expect('it is gone, and can be undone','btn.craft.suggest' not in u and 'Undo' in json.dumps(u.get('btn.craft.clear_spell',u.get('select.craft.more',{}))),undo=u.get('btn.craft.clear_spell'))
+    p.click('btn.craft.cancel'); wait(900)
     p.click('station.hub.simulator'); wait(300); p.click('btn.title.quick_duel'); wait(600)
     if 'btn.lobby.start_match' in p.nodes():
         if 'disabled' in p.nodes()['btn.lobby.start_match']['flags']: p.click('btn.lobby.toggle_ready')
@@ -43,13 +47,21 @@ try:
     turn(); p.click('btn.hud.spell.1'); wait(500); shot('paint-known',200); h=hint(); expect('no painting card after a stroke','Drag to paint' not in json.dumps(h),hint=h)
     throw(.95,'long',2400); turn(); wait(500); shot('after-long',200); h=hint(); expect('no card after a long throw','farther' not in json.dumps(h),hint=h)
     p.film('no-glimpse',3600,240)
+    turn(); p.click('btn.hud.utility'); g=p.game(); a,b,_,_=p.aim(); q=1 if b[0]>a[0] else -1
+    if not p.touch: p.send(op='hover',x=round(a[0]+q*160),y=round(a[1]-20))
+    shot('gust-aim',300); p.film('gust',1800,120,dict(op='drag',**{'from':[round(p.game()['view']['size'][0]*.5),150],'to':[round(p.game()['view']['size'][0]*.5-q*90),160],'steps':5,'step_ms':40}) if p.touch else dict(op='click_at',x=round(a[0]+q*160),y=round(a[1]-20),hold_ms=80))
+    u=p.nodes(); tell('visitor','after the gust',utility=u.get('btn.hud.utility'),spell=u.get('btn.hud.spell.0'))
+    if p.touch:
+        turn(); p.click('btn.hud.touch.pass'); u=shot('tap-again',500); expect('Pass asks for a second tap','Tap again' in json.dumps(u['btn.hud.touch.pass']))
+        p.click('btn.hud.touch.pass') if 'Tap again' in json.dumps(p.nodes()['btn.hud.touch.pass']) else p.click('btn.hud.touch.pass','btn.hud.touch.pass')
+        u=shot('passed',150); expect('it says Passed','Passed' in json.dumps(u.get('hud.toast.callout',{})),callout=u.get('hud.toast.callout'))
     p.click('btn.hud.pause'); p.click('btn.pause.forfeit')
     if 'btn.forfeit.confirm' in p.nodes(): p.click('btn.forfeit.confirm')
     p.until(lambda h,u:'btn.post.main_menu' in u,15); wait(900); p.click('btn.post.main_menu'); wait(900)
     p.send(op='reload',timeout_ms=120000); wait(1500)
     shot('next-day'); expect('the icons stay',len(signs())==2 and not spelled('btn.hub.practice'),signs=signs())
     # Somebody who played before there were signs.
-    p.send(op='eval',js="for (const k of Object.keys(localStorage)) if (/sign_|first_visit|played|threw_far|has_painted/.test(k)) localStorage.removeItem(k); localStorage.setItem('artificers.has_cast.v1','1'); 1")
+    p.send(op='eval',js="for (const k of Object.keys(localStorage)) if (/sign_|first_visit|matches|threw_far|has_painted/.test(k)) localStorage.removeItem(k); localStorage.setItem('artificers.has_cast.v1','1'); 1")
     p.send(op='reload',timeout_ms=120000); wait(1500); shot('returning'); expect('a returning player sees no signs',not signs(),signs=signs())
 except Exception as err:
     import traceback; traceback.print_exc(); p.problem(str(err)); shot('stuck')
