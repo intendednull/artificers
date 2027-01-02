@@ -73,6 +73,12 @@ The Lab has no persistent menu buttons or floating station labels. Its only perm
 targets are the four objects above. The player name and save status are readouts.
 A party launch may temporarily offer Follow and Cancel.
 
+On a first visit two small signs hang there as well: **Practice** with a dummy over the doorway
+(`btn.hub.practice`) and **Try combos** with paired runes over the Anvil (`btn.hub.combos`, straight to
+the examples). Pressing one, or getting there any other way, leaves only its picture for good. Somebody
+who has played a match on this device before sees no signs they never used. They give way to the "E"
+prompt of a station.
+
 ### 2.2 Ways to interact
 
 1. Approach an object. Within 32 cells its light strengthens and E opens it.
