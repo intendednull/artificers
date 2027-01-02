@@ -774,9 +774,6 @@ impl Core {
         if let Some((room, token)) = crate::seat_storage::load() {
             self.shell.rooms.asked_back = true;
             self.rejoin_stored(&room, token);
-        } else {
-            self.shell.model.set_seat_open(None);
-            self.act(UiAction::ReturnFailed { over: true });
         }
     }
 
