@@ -1,5 +1,7 @@
 //! What somebody who had never seen the game ran into on their first evening.
 use super::*;
+use bevy::input::ButtonState;
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::text::TextLayoutInfo;
 
 const DESKTOPS: [Vec2; 3] = [
@@ -131,4 +133,130 @@ fn every_pause_and_settings_page_stays_inside_its_window() {
         "{} faults, first:\n{first}",
         faults.len()
     );
+}
+
+/// The workshop on a desktop, with the real pointer.
+fn workshop(size: Vec2) -> App {
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::Desktop);
+    c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+    core::with(|slot| *slot = c);
+    let mut app = phone(size, default());
+    app.init_resource::<super::tooltip::TooltipState>()
+        .init_resource::<crate::input::InputGate>()
+        .add_systems(
+            PreUpdate,
+            super::input::pointer_and_keys.after(bevy::input::InputSystems),
+        );
+    for _ in 0..4 {
+        app.update();
+    }
+    app
+}
+
+fn point(app: &mut App, at: Vec2) -> Entity {
+    let world = app.world_mut();
+    let mut window = world.query_filtered::<(Entity, &mut Window), With<PrimaryWindow>>();
+    let (entity, mut window) = window.single_mut(world).unwrap();
+    window.set_cursor_position(Some(at));
+    app.update();
+    entity
+}
+
+fn press(app: &mut App, at: Vec2) {
+    let window = point(app, at);
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state,
+            window,
+        });
+        app.update();
+    }
+}
+
+/// Seek and Boomerang stand in the last row of the rune library at 1280 by 720. The edge of the library cuts a little
+/// off that row, and until now that made it deaf: no press, no explanation.
+#[test]
+fn a_rune_row_cut_by_the_edge_of_the_library_still_takes_a_double_click() {
+    let mut cut = 0;
+    for size in DESKTOPS {
+        let mut app = workshop(size);
+        let world = app.world_mut();
+        let library = (world.query::<(&ScrollClip, &ComputedNode, &UiGlobalTransform)>())
+            .iter(world)
+            .find(|(clip, ..)| clip.0 == "forge.library")
+            .map(|(_, node, xf)| rect_of(node, xf))
+            .unwrap();
+        let rows: Vec<(QaId, Rect)> = (world
+            .query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>())
+        .iter(world)
+        .filter(|(tag, ..)| tag.0.as_str().starts_with("card.craft.rune."))
+        .map(|(tag, node, xf)| (tag.0.clone(), rect_of(node, xf).intersect(library)))
+        .filter(|(id, seen)| {
+            seen.height() >= LEAST_ROW_PX && !core::with(|c| c.bounds.contains_key(id))
+        })
+        .collect();
+        for (id, seen) in rows {
+            cut += 1;
+            let hits = app.world().resource::<HitList>();
+            assert_eq!(
+                hits.at(seen.center()).map(|(_, h)| h.clone()),
+                Some(Hit::Node(id.clone())),
+                "{id:?} at {size}, in sight {seen:?}"
+            );
+            // Below the edge nothing of it may be left.
+            let under = Vec2::new(seen.center().x, library.max.y + 2.);
+            assert_ne!(
+                hits.at(under).map(|(_, h)| h.clone()),
+                Some(Hit::Node(id.clone())),
+                "{id:?} at {size}"
+            );
+        }
+        if size.x != 1280. {
+            continue;
+        }
+        let seek = QaId::parse("card.craft.rune.seek").unwrap();
+        let world = app.world_mut();
+        let at = (world.query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>())
+            .iter(world)
+            .find(|(tag, ..)| tag.0 == seek)
+            .map(|(_, node, xf)| rect_of(node, xf).intersect(library).center())
+            .unwrap();
+        press(&mut app, at);
+        press(&mut app, at);
+        let labels: Vec<String> = core::with(|c| {
+            (c.shell.snapshot_arc().nodes.iter())
+                .filter(|(id, _)| id.as_str().starts_with("slot.craft.rune."))
+                .map(|(_, n)| n.label.clone())
+                .collect()
+        });
+        assert!(labels.iter().any(|l| l == "Seek"), "{labels:?}");
+    }
+    assert!(cut > 0, "no screen cuts a row, so this checked nothing");
+}
+
+/// The newcomer's wheel came from a tool that turned it without moving the mouse there. The game scrolls what is under
+/// the pointer, and that still stood over the test cavern.
+#[test]
+fn the_wheel_moves_the_rune_library_under_the_pointer_and_nothing_else() {
+    let mut app = workshop(Vec2::new(1280., 720.));
+    let scrolled = || core::with(|c| c.scroll_offsets.get("forge.library").copied().unwrap_or(0.));
+    for (at, moves) in [
+        (Vec2::new(1100., 250.), false),
+        (Vec2::new(580., 600.), true),
+    ] {
+        let window = point(&mut app, at);
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Pixel,
+            x: 0.,
+            y: -250.,
+            window,
+            phase: bevy::input::touch::TouchPhase::Moved,
+        });
+        app.update();
+        assert_eq!(scrolled() > 0., moves, "pointer at {at}");
+    }
 }
