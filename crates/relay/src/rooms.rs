@@ -1111,6 +1111,14 @@ mod tests {
             });
             others.clear();
             assert!(!rooms.at_capacity(300));
+            // What the room doesn't use is there for others. The empty one beside it asks for a moment, too.
+            let all = 8 * MAX_TURN_LOG_BYTES;
+            let used = TURN_LOG_RESERVE + proto::history::PAGE_BYTES;
+            let free = || rooms.accounts.turn_logs(None).reserve(all) >= all - used;
+            assert!((0..500).any(|_| {
+                std::thread::sleep(Duration::from_millis(2));
+                free()
+            }));
         }
     }
 
