@@ -304,39 +304,31 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
       return [0, 1, 2].map((k) => Number(nodes[`hud.artificer.${k}.hp`]?.value));
     };
     const hp = async () => (await health())[seat];
-    const acted = new Map(), casts = new Map();
-    let last = '';
-    // The player casts at their own feet and the other one at the player. Each turn another
-    // spell, the heavy ones first: a plan with one that still cools down is accepted, but nothing comes of it.
-    const turnOf3 = async (p) => {
-      const g = await p.game('state');
-      if (!myTurn(g) || acted.get(p.name) === g.turn) return;
-      let aim = -90;
-      if (p === B) {
-        const o = await p.game('observe', 'brief');
-        aim = (o.artificers ?? []).find((w) => w.seat === seat && w.rel?.bearing_deg != null)?.rel.bearing_deg + 8;
-        if (!Number.isFinite(aim)) aim = 172;
-      }
-      const order = [6, 5, 2, 4, 3, 0], from = casts.get(p.name) ?? 0;
-      for (let k = 0; k < order.length; k++) {
-        const slot = order[(from + k) % order.length];
-        const r = await p.game('act', { steps: [{ cast: { slot, aim_deg: aim, power: p === B ? 0.8 : 0.9, retreat: 'stay' } }] });
+    let last = '', turn = -1, n = 0;
+    // The player casts at their own feet, in turn the three spells that hurt most there. A plan with one that still
+    // cools down is accepted and nothing comes of it. The other player passes: their shots wore the bot down first.
+    const castAtFeet = async () => {
+      const g = await A.game('state');
+      if (!myTurn(g) || turn === g.turn) return;
+      for (let k = 0; k < 3; k++) {
+        const slot = [5, 4, 2][n++ % 3];
+        const r = await A.game('act', { steps: [{ cast: { slot, aim_deg: -90, power: 0.9, retreat: 'stay' } }] });
         if (r.error) continue;
-        acted.set(p.name, g.turn);
-        casts.set(p.name, from + k + 1);
-        last = `${p.name} slot ${slot}`;
+        turn = g.turn;
+        last = `slot ${slot}`;
         return;
       }
-      await pass(p);
+      await pass(A);
     };
     let shown = '';
     await until('the player out of the match', async () => {
       const g = await A.game('state');
       const now = await health();
-      if (String(now) !== shown) { shown = String(now); log(`turn ${g.turn}: health ${shown}, last cast ${last}`); }
+      if (String(now) !== shown) { shown = String(now); log(`turn ${g.turn}: health ${shown}, own ${last}`); }
       assert(!g.outcome, `the match ended too early, in turn ${g.turn}, health ${shown}`);
       if (now[seat] === 0) return true;
-      for (const p of [A, B]) await turnOf3(p);
+      await castAtFeet();
+      await pass(B);
       return false;
     }, 420_000);
     await until('a turn of somebody else', async () => {

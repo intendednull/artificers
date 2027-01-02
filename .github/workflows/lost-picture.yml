@@ -64,13 +64,15 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         include:
-          - {group: watching-live, try: idle, idle: '1'}
           - {group: turns-out, try: 1}
           - {group: turns-out, try: 2}
           - {group: turns-out, try: 3}
+          - {group: turns-out, try: 4}
+          - {group: watching-live, try: idle, idle: '1'}
+          - {group: watching-turns, try: idle, idle: '1'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
