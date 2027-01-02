@@ -1,6 +1,7 @@
 // Measures what happens to a lobby while its host's page is hidden, closed or reloaded. Two real pages on two
 // local relays; another tab covers the host's, so the browser itself stops its frames. Only writes down what it
-// sees. Used by relay-e2e.mjs with HOST_AWAY=present:<s>|alone:<joins at s>:<back at s>|closed|reload.
+// sees. Used by relay-e2e.mjs with HOST_AWAY=present:<s>|alone:<joins at s>:<back at s>|closed|reload|guest:<s>.
+// HOST_RULE=keeps|moves also says whether that is what the new or the old server should do, and plays on into a match.
 import assert from 'node:assert/strict';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,11 +25,49 @@ export async function walkHostAway({what, openPage, until, send, checkDeadline, 
   let zero = Date.now();
   const at = () => ((Date.now() - zero) / 1000).toFixed(1).padStart(6);
   const last = {};
+  // When the other one first had the host's buttons, when somebody lost them, and when rows came and went.
+  const seen = [];
   async function look(p) {
     const now = brief(await p.snap());
-    if (last[p.name] !== now) console.log(`${at()} s ${p.name}: ${now}`);
+    const d = JSON.parse(now);
+    if (last[p.name] !== now) {
+      console.log(`${at()} s ${p.name}: ${now}`);
+      seen.push({at: (Date.now() - zero) / 1000, who: p.name, host: d.host_buttons, rows: d.rows.length, notes: d.notes});
+    }
     last[p.name] = now;
-    return JSON.parse(now);
+    return d;
+  }
+  const rule = process.env.HOST_RULE;
+  const keeps = rule === 'keeps';
+  /** The second at which `who` became host after the start of the measurement; null if never. */
+  const hostAt = (who) => seen.find((x) => x.at >= 0 && x.who === who && x.host)?.at ?? null;
+  const near = (x, want, what) => {
+    log(`${what}: ${x === null ? 'never' : x.toFixed(1) + ' s'}`);
+    if (!rule) return;
+    if (want === null) assert.equal(x, null, what);
+    else assert(x !== null && x > want - 3 && x < want + 6, `${what}: ${x}, not about ${want}`);
+  };
+  /** Both are there: who is host, and can they start the match? */
+  async function play() {
+    const [h, g] = [await look(host), await look(guest)];
+    assert(!(h.host_buttons && g.host_buttons), 'two hosts');
+    log(`host in the end: ${h.host_buttons ? 'the maker' : g.host_buttons ? 'the other one' : 'nobody'}`);
+    if (!rule) return;
+    assert.equal(h.host_buttons, keeps, 'the maker is host');
+    for (const p of [host, guest]) {
+      let s = await p.snap();
+      if (s.nodes['select.lobby.sudden_death']) {
+        await p.click('btn.lobby.toggle_rules');
+        s = await until(p, 'the rules closed', 10, (n) => !n.nodes['select.lobby.sudden_death']);
+      }
+      if (!s.nodes['btn.lobby.toggle_ready']?.selected) await p.click('btn.lobby.toggle_ready');
+    }
+    const starter = h.host_buttons ? host : guest;
+    await until(starter, 'start', 20, (s) => s.nodes['btn.lobby.start_match']?.enabled);
+    await starter.click('btn.lobby.start_match');
+    for (const p of [host, guest]) await until(p, 'the match', 30, (s) => s.active_screen === 'screen.match_hud');
+    log('the match starts on both pages');
+    console.log('host away: PASS');
   }
   async function watch(pages, secs, stop = () => false) {
     for (const end = Date.now() + secs * 1000; Date.now() < end; await sleep(200)) {
@@ -64,8 +103,22 @@ export async function walkHostAway({what, openPage, until, send, checkDeadline, 
   await look(host);
   await look(guest);
 
-  const {targetInfo} = await send('Target.getTargetInfo', {}, host.sid);
+  const gone = kind === 'guest' ? guest : host;
+  const stays = gone === host ? guest : host;
+  const {targetInfo} = await send('Target.getTargetInfo', {}, gone.sid);
+  seen.length = 0;
   zero = Date.now();
+  if (kind === 'guest') {
+    // A guest who isn't ready closes the tab. How long does the host wait?
+    await guest.click('btn.lobby.toggle_ready');
+    await until(host, 'not ready', 10, (s) => !s.nodes['badge.lobby.ready.1']?.selected);
+    zero = Date.now();
+    await send('Target.closeTarget', {targetId: targetInfo.targetId}, '');
+    await watch([stays], 150, (s) => s.rows.length === 1);
+    near((Date.now() - zero) / 1000, keeps ? 30 : 120, 'the seat is free');
+    if (rule) console.log('host away: PASS');
+    return 0;
+  }
   if (kind === 'closed') {
     log('the host closes the tab');
     await send('Target.closeTarget', {targetId: targetInfo.targetId}, '');
@@ -74,6 +127,9 @@ export async function walkHostAway({what, openPage, until, send, checkDeadline, 
       if (s.start_enabled && !pressed) { pressed = true; log('the other one presses Start Match'); void guest.click('btn.lobby.start_match'); }
       return s.rows.length === 1;
     });
+    near(hostAt('guest'), keeps ? 120 : 0, 'the other one is host');
+    near((Date.now() - zero) / 1000, 120, 'the seat is free');
+    if (rule) console.log('host away: PASS');
     return 0;
   }
   if (kind === 'reload') {
@@ -86,6 +142,8 @@ export async function walkHostAway({what, openPage, until, send, checkDeadline, 
       await sleep(200);
     }
     await watch([host, guest], 10);
+    near(hostAt('guest'), keeps ? null : 0, 'the other one is host');
+    await play();
     return 0;
   }
 
@@ -99,6 +157,12 @@ export async function walkHostAway({what, openPage, until, send, checkDeadline, 
     await wait(Number(a));
     log('a friend follows the link');
     await join();
+    if (rule && !(await look(guest)).rows.length) {
+      assert(!keeps && Number(a) > 160, 'the link leads nowhere');
+      log('the link leads nowhere');
+      console.log('host away: PASS');
+      return 0;
+    }
     await watch([guest], Number(b) - (Date.now() - zero) / 1000);
   } else {
     let changed = false;
@@ -120,6 +184,14 @@ export async function walkHostAway({what, openPage, until, send, checkDeadline, 
   await watch([host, guest], 15);
   await host.click('btn.lobby.toggle_rules').catch(() => {});
   await watch([host, guest], 2);
+  const away = Number(kind === 'alone' ? b : a);
+  const joined = kind === 'alone' ? Number(a) : 0;
+  const turn = keeps ? 120 : 10;
+  near(hostAt('guest'), away < turn ? null : Math.max(turn, joined), 'the other one is host');
+  const finale = val(await host.snap(), 'select.lobby.sudden_death');
+  log(`the finale is now ${finale}`);
+  if (rule && kind === 'present' && away > turn) assert.equal(finale, 'Off', 'what the other one changed stays');
+  await play();
   log(`sockets of the host: ${JSON.stringify(await host.eval('window.__closes'))}`);
   return 0;
 }
