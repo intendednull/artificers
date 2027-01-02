@@ -384,6 +384,80 @@ pub(super) fn tab_heading(parent: &mut ChildSpawnerCommands, t: &Theme, text: &s
         });
 }
 
+/// Four open corners: this is the card that is meant.
+pub(super) fn corners(card: &mut ChildSpawnerCommands, color: Color) {
+    for (right, bottom) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (on, off) = (Val::Px(1.), Val::Px(0.));
+        let edge = |here| if here { Val::Px(2.) } else { off };
+        card.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: if right { Val::Auto } else { on },
+                right: if right { on } else { Val::Auto },
+                top: if bottom { Val::Auto } else { on },
+                bottom: if bottom { on } else { Val::Auto },
+                width: Val::Px(12.),
+                height: Val::Px(12.),
+                border: UiRect::new(edge(!right), edge(right), edge(!bottom), edge(bottom)),
+                ..default()
+            },
+            BorderColor::all(color),
+        ));
+    }
+}
+
+/// "+ Explode / 3 pts", outlined: an offer, not a part of the spell.
+fn suggestion(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    layer: Option<Layer>,
+) {
+    let (t, compact) = (ctx.theme, ctx.compact());
+    let mut offer = row.spawn((
+        Node {
+            min_width: Val::Px(if compact { 74. } else { 112. }),
+            min_height: Val::Px(if compact { 44. } else { 48. }),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            align_self: AlignSelf::Center,
+            justify_content: JustifyContent::Center,
+            flex_shrink: 0.,
+            margin: UiRect::left(Val::Px(if compact { 0. } else { 12. })),
+            border: UiRect::all(Val::Px(1.5)),
+            ..default()
+        },
+        BackgroundColor(t.void.mix(&t.brass, 0.18)),
+        BorderColor::all(t.brass_bright),
+        BaseBorder::all(t.brass_bright),
+    ));
+    if let Some(layer) = layer {
+        offer.insert((QaTag(id.clone()), layer, Hit::Node(id.clone())));
+    }
+    offer.with_children(|b| {
+        for (text, px, color) in [
+            (
+                n.label.as_str(),
+                if compact { 12. } else { 15. },
+                t.brass_bright,
+            ),
+            (
+                n.value.as_deref().unwrap_or_default(),
+                if compact { 11. } else { 13. },
+                t.parchment,
+            ),
+        ] {
+            b.spawn((
+                Text::new(text),
+                TextLayout::no_wrap(),
+                t.body_font_px(px),
+                TextColor(color),
+            ));
+        }
+    });
+}
+
 pub(super) fn rail_hint(
     row: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -392,7 +466,29 @@ pub(super) fn rail_hint(
     count: usize,
 ) {
     let (t, compact) = (ctx.theme, ctx.compact());
+    let suggest = ui::ids::BTN_CRAFT_SUGGEST.id();
+    let suggest = items.iter().find(|(_, id, _)| **id == suggest);
+    if let Some((_, id, n)) = suggest {
+        suggestion(row, ctx, id, n, layer);
+    }
+    if suggest.is_some() && !compact {
+        // The meter itself stands in another part of the screen.
+        let left = ctx.to_spend.as_deref().unwrap_or_default();
+        row.spawn((
+            Text::new(format!("{left} pts to spend")),
+            TextLayout::no_wrap(),
+            t.body_font_px(15.),
+            TextColor(t.brass_bright),
+            Node {
+                align_self: AlignSelf::Center,
+                margin: UiRect::left(Val::Px(12.)),
+                ..default()
+            },
+        ));
+    }
     let text = match (compact, count) {
+        // A phone says it in the line below, and needs the room for the suggestion.
+        _ if compact && suggest.is_some() => "",
         (true, 1) => "Drag or double-tap an emitter",
         (false, 1) => "Drag or double-click an emitter",
         (true, _) => "Double-tap to add or remove",
@@ -411,7 +507,9 @@ pub(super) fn rail_hint(
         },
     ));
     let combos = ui::ids::BTN_CRAFT_RAIL_COMBOS.id();
-    if let Some((_, id, n)) = items.iter().find(|(_, id, _)| **id == combos) {
+    // The narrowest phones have room for one of the two, and the examples are in the top row, too.
+    let crowded = compact && suggest.is_some() && super::forge_row(ctx.usable_viewport().x) < 270.;
+    if let Some((_, id, n)) = (items.iter()).find(|(_, id, _)| **id == combos && !crowded) {
         row.spawn(Node {
             flex_shrink: 0.,
             align_self: AlignSelf::Center,

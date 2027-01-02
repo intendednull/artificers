@@ -31,7 +31,7 @@ pub(super) fn live_seconds(ticks: u16) -> String {
     }
 }
 
-/// How long the 2-tap `Pass?` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
+/// How long the 2-tap `Tap again` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
 pub const PASS_CONFIRM_MS: u32 = 1800;
 
 /// Effective per-shortcut waits after applying the Practice settings.
@@ -372,7 +372,7 @@ pub struct HudState {
     painting: Option<(i32, i32)>,
     /// Show a current reason for the failed selection until the player picks a ready action.
     refused: Option<CastSelection>,
-    /// Remaining ms on the 2-tap `Pass?` confirmation window (`CompactTouch`).
+    /// Remaining ms on the 2-tap `Tap again` confirmation window (`CompactTouch`).
     pub(super) pass_confirm_ms: u32,
     /// True while the previous `HudFacts` update was already in our own `Action` phase.
     prev_my_action: bool,
@@ -740,6 +740,11 @@ impl UiModel {
             ],
             keywords: kws.iter().map(|s| (*s).to_owned()).collect(),
         }
+    }
+
+    /// What is left of the time for the second tap on Pass, from 1 down to 0.
+    pub fn pass_left(&self) -> f32 {
+        self.hud.pass_confirm_ms as f32 / PASS_CONFIRM_MS as f32
     }
 
     pub fn camera_free(&self) -> bool {
@@ -1638,7 +1643,7 @@ impl UiModel {
                 let armed = can_pass && h.pass_confirm_ms > 0;
                 v.put(
                     ids::BTN_HUD_TOUCH_PASS,
-                    UiNode::new(Role::Button, if armed { "Pass?" } else { "Pass" })
+                    UiNode::new(Role::Button, if armed { "Tap again" } else { "Pass" })
                         .on(can_pass)
                         .sel(armed),
                 );
@@ -3290,7 +3295,7 @@ pub(super) mod tests {
         // First tap arms, emits no EndTurn.
         let eff = m.update(UiAction::Click(pass.clone()));
         assert!(eff.is_empty());
-        assert_eq!(m.view().nodes[&pass].label, "Pass?");
+        assert_eq!(m.view().nodes[&pass].label, "Tap again");
         assert!(m.view().nodes[&pass].selected);
 
         // Expires after 1800 ms.
@@ -3300,8 +3305,10 @@ pub(super) mod tests {
 
         // Two taps within window emits Act::EndTurn.
         assert!(m.update(UiAction::Click(pass.clone())).is_empty());
-        m.update(UiAction::Tick { dt_ms: 500 });
+        assert_eq!(m.pass_left(), 1.);
+        m.update(UiAction::Tick { dt_ms: 450 });
         assert!(m.view().nodes[&pass].selected);
+        assert_eq!(m.pass_left(), 0.75);
         let eff = m.update(UiAction::Click(pass.clone()));
         assert_eq!(
             eff,

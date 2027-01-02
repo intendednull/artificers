@@ -3687,8 +3687,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !opt.books && !testin
     await touchDispatch('touchEnd', [{ id: castId, x: anchor.x - 72, y: anchor.y + 28 }]);
     await waitLive((s) => s.nodes['hud.phase']?.value !== 'action', 'slingshot release cast (phase leaving action)', 5000);
 
-    // 4. Mobile Pass 2-tap isolation (P0B): tapping Pass arms Pass? without leaking aim to canvas,
-    //    and tapping Pass? passes the turn cleanly!
+    // 4. Mobile Pass 2-tap isolation (P0B): tapping Pass arms Tap again without leaking aim to canvas,
+    //    and tapping Tap again passes the turn cleanly!
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
@@ -3703,8 +3703,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !opt.books && !testin
     const beforePass = await evaluate('window.__artificers_game.state()');
     await touchTap(center(passReadySnap.nodes['btn.hud.touch.pass'].bounds));
     const passArmedSnap = await ui('snapshot');
-    if (!passArmedSnap.nodes['btn.hud.touch.pass']?.selected || !passArmedSnap.nodes['btn.hud.touch.pass']?.label.includes('Pass?')) {
-      throw new Error(`first Pass tap did not arm Pass? (${JSON.stringify(passArmedSnap.nodes['btn.hud.touch.pass'])})`);
+    if (!passArmedSnap.nodes['btn.hud.touch.pass']?.selected || !passArmedSnap.nodes['btn.hud.touch.pass']?.label.includes('Tap again')) {
+      throw new Error(`first Pass tap did not arm Tap again (${JSON.stringify(passArmedSnap.nodes['btn.hud.touch.pass'])})`);
     }
     if (passArmedSnap.nodes['hud.aim.angle']?.value !== angleBeforePass) {
       throw new Error(`tapping Pass leaked touch to canvas aim (${angleBeforePass} -> ${passArmedSnap.nodes['hud.aim.angle']?.value})`);

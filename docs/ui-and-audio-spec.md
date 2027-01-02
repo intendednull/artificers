@@ -281,7 +281,7 @@ a spell or outfit never equips an unsaved draft.
 | :--- | :--- | :---: | :--- | :--- |
 | `station.hub.simulator`, `btn.hub.simulator` | Buttons | E at portal | `modal.hub_simulator` offers Quick Duel, Practice, room creation and joining, Party, Replays and Lab options | `readout.sim.loadout` identifies the practice book |
 | `station.hub.crafting`, `station.hub.customize`, `station.hub.worlds` | Buttons | E nearby | Runic Anvil, Arcane Mirror and World Table open the three editors | Direct tap also works at a distance |
-| `btn.hub.practice`, `btn.hub.combos` | Buttons | None | First visit only: small signs over the doorway and the Anvil that lead to Practice and to the examples of Try combos | After the first use only the picture stays (`selected` is off) |
+| `btn.hub.practice`, `btn.hub.combos` | Buttons | None | For somebody new: small signs over the doorway and the Anvil that lead to Practice and to the examples of Try combos | After the first use only the picture stays (`selected` is off). Unused, a sign goes after five matches |
 | `btn.feedback.open` | Button | F8 | Private feedback from Lab options, pause or the result screen. Editors also accept F8 outside a text field. | Keep the draft in the browser form. Only Send transmits it. |
 | `btn.hub.menu` | Button | Esc | Lab options opens from the Simulator or Escape with sound, station shortcuts, Settings, Profile and `btn.hub.reset_lab` | Refreshes the workshop without changing saved data |
 | `btn.hub.back` | Button | Esc | Returns from either panel | No room created |
@@ -371,6 +371,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.move_left`, `btn.craft.move_right` | Buttons | `Left` / `Right` arrow | **< Move** and **Move >** step the selected rune, with its whole stack, one place along the rail | Shown while a rune is selected. Disabled at the ends |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
 | `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. The destination is the open book, or a new book if a ready-made one has no points left for the spell |
+| `btn.craft.suggest` | Button | None | Adds the one rune that an untouched new book suggests to somebody new (`target`: its card) | Nothing is spent without a press. `btn.craft.clear_spell` takes it back as "Undo rune" |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
 | `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell has only its first piece |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two casts | Both use the same launch settings. Personal comparisons also keep the same ingredients. |
@@ -566,7 +567,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
   - **Left-thumb Move Pad (`Role::Hold`):** `hold.hud.touch.left`, `hold.hud.touch.right`, `hold.hud.touch.hover` (supports slide-to-steer without lifting; dims off-turn).
   - **Open-Arena Pull-Back Slingshot Aim:** Single finger on `canvas.hud.world` pulls back to aim forward (`16 px` cancel deadzone; `16..=120 px` maps `5–100%` power), draws forward dotted trajectory arc & above-Artificer power readout (zero finger occlusion), shows **`btn.hud.touch.cancel_cast`** (`× Cancel`), and aborts cleanly into **2-Finger Pinch-Zoom & Pan** if a second finger touches down.
   - **Bottom-Center `5+2` Spell Bar:** All seven pills on one bar (`5 × 64 + 2 × 68 = 486 px`, every target `≥ 44×44` px; on narrow phones the 2 Ultimates stack cleanly above Swift) — short spell names without desktop key prefixes, element color stripe, and an hourglass with a turn count or seconds in Live.
-  - **Bottom-Right Action Cluster:** **`btn.hud.utility`** (`Swift`, `84×50` px) + **`btn.hud.touch.pass`** (`Pass` → `Pass?` 2-tap `1.8 s` safety confirm, `84×44` px).
+  - **Bottom-Right Action Cluster:** **`btn.hud.utility`** (`Swift`, `84×50` px) + **`btn.hud.touch.pass`** (`Pass` → `Tap again` 2-tap `1.8 s` safety confirm, `84×44` px).
     With less than 546 px between the cutouts both are 72 px wide and the gaps in the spell row shrink, so that all seven spells stay clear of Swift. They keep 44 px down to 522 px (640×360 with 59 px cutouts); on 568×320 with cutouts of 44 or 59 px they are 38 or 33 px wide and 50 px high.
   - **Tap-to-Inspect Everywhere:** No interaction depends on pointer hover.
 

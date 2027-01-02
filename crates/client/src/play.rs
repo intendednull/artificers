@@ -1226,6 +1226,8 @@ struct RecordedTickFlags {
 
 /// The first seconds of a Live Trial, for whoever has never finished one.
 const LIVE_BEGINS: &str = "Everyone plays at once";
+/// After a pass of one's own.
+pub(crate) const PASSED: &str = "Passed";
 pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 
 /// The callout one tick raises, and how long it shows in milliseconds. A frame that runs a
@@ -5201,7 +5203,12 @@ impl SimService for ClientSim {
                     sb.queue.push_back(act);
                 }
             } else if let Some(m) = &mut n.m {
+                let passes = act == Act::EndTurn;
                 m.pending = Some(act);
+                if passes && n.human_turn() {
+                    // Otherwise a pass and a clock that ran out looked the same.
+                    n.show_callout(PASSED, 1_200);
+                }
             }
         });
     }
@@ -5305,7 +5312,7 @@ impl SimService for ClientSim {
                     out.push(UiAction::LobbyChanged(Box::new(next)));
                 }
                 if n.local_human_seat().is_some() {
-                    crate::first_visit::device_learns(crate::first_visit::PLAYED_KEY);
+                    crate::first_visit::count_match();
                     if n.is_live_match() {
                         crate::first_visit::device_learns(crate::cast_hint::LIVE_DONE_KEY);
                     }
@@ -6087,6 +6094,37 @@ pub(crate) mod tests {
             assert_eq!(n.books()[1], roster[2].0);
         })
         .unwrap();
+    }
+
+    /// Two taps pass and say so. One tap alone had looked the same as a pass: the clock just ran out.
+    #[test]
+    fn a_pass_says_that_it_passed_and_a_single_tap_does_not() {
+        for taps in [1, 2] {
+            let mut c = Core::with_mode(Mode::Real);
+            quick_duel(&mut c, 0);
+            c.shell.model.set_layout(ui::LayoutMode::CompactTouch);
+            let action = |c: &Core| {
+                with_net(|n| n.human_turn()).unwrap()
+                    && c.shell.model.hud_facts().phase == Some(TurnPhase::Action)
+            };
+            for _ in 0..600 {
+                if action(&c) {
+                    break;
+                }
+                c.tick(16);
+            }
+            assert!(action(&c));
+            for _ in 0..taps {
+                click(&mut c, "btn.hud.touch.pass");
+            }
+            let mut told = false;
+            for _ in 0..40 {
+                c.tick(16);
+                told |= c.shell.model.hud_facts().callout.as_deref() == Some(PASSED);
+            }
+            assert_eq!(told, taps == 2);
+            assert_eq!(action(&c), taps == 1);
+        }
     }
 
     #[test]

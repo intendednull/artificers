@@ -107,7 +107,14 @@ impl Plugin for UiViewPlugin {
                     .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(Last, digits::draw)
-            .add_systems(Update, wardrobe_preview::animate.after(sync));
+            .add_systems(
+                Update,
+                (
+                    wardrobe_preview::animate.after(sync),
+                    view::run_out_pass.after(sync),
+                    view::light_the_rest.after(sync),
+                ),
+            );
     }
 }
 
@@ -909,6 +916,10 @@ fn sync(
                 .and_then(|_| model.rune_menu()),
             opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
+            suggested: (snap.nodes.get(&ui::ids::BTN_CRAFT_SUGGEST.id()))
+                .and_then(|n| n.target.clone()),
+            to_spend: (snap.nodes.get(&ui::ids::METER_CRAFT_BOOK_BUDGET.id()))
+                .and_then(|n| Some(n.value.as_deref()?.split(' ').next()?.to_owned())),
             small_rail: snap.nodes.contains_key(&ui::ids::BTN_CRAFT_RAIL_NEXT.id())
                 || (snap.nodes.keys())
                     .filter(|id| id.as_str().starts_with("slot.craft.rune."))

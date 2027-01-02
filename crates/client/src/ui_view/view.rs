@@ -8,6 +8,7 @@
 pub(super) mod arena_picker;
 pub(super) mod books;
 mod casting;
+pub(super) use casting::light_the_rest;
 pub(in crate::ui_view) mod combos;
 mod craft;
 mod hideout;
@@ -167,6 +168,10 @@ pub struct BuildCtx<'a> {
     pub rune_menu: Option<ui::RuneMenu>,
     pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
+    /// The card of the rune that a new book suggests.
+    pub suggested: Option<String>,
+    /// The points a new book still has, while it suggests one.
+    pub to_spend: Option<String>,
     /// A long spell: more and narrower cards on the rail.
     pub small_rail: bool,
     /// Desktop Runic Anvil adjustment controls (`tune_*`, `mat_param`, `shape`) are sharing the row.
@@ -4225,6 +4230,41 @@ fn spell_caption_text(spell: &UiNode, short: Option<&str>, compact: bool, usable
     caption
 }
 
+/// The spell or Swift in hand.
+pub(super) fn in_hand(snap: &UiSnapshot) -> Option<(&QaId, &UiNode)> {
+    (snap.nodes.iter())
+        .find(|(id, n)| n.selected && (id.as_str().starts_with("btn.hud.spell.") || is_swift(id)))
+}
+
+fn is_swift(id: &QaId) -> bool {
+    id.as_str() == "btn.hud.utility"
+}
+
+/// What nobody told a new player: a Swift spell leaves the turn to them, and Gust Wave pushes.
+fn swift_caption(spell: &UiNode, turns: bool, compact: bool, usable_x: f32) -> String {
+    let name = strip_key_prefix(&spell.label);
+    let mut parts = Vec::new();
+    if name == "Gust Wave" {
+        parts.push("Push");
+    }
+    if turns {
+        parts.push("still your turn");
+    }
+    let what = parts.join(" · ");
+    let whole = if what.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} · {what}")
+    };
+    let room = usable_x - 124. - 98. - 3. - 10.;
+    if compact && casting::name_width(&whole) > room && !what.is_empty() {
+        // Its name stands on the button.
+        what
+    } else {
+        whole
+    }
+}
+
 fn spawn_spell_caption(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -4236,8 +4276,12 @@ fn spawn_spell_caption(
     let compact = ctx.compact();
     let usable_x = ctx.usable_viewport().x;
     let shown = selected.is_some();
-    let caption = selected.map_or_else(String::new, |(_, spell)| {
-        spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
+    let caption = selected.map_or_else(String::new, |(id, spell)| {
+        if is_swift(id) {
+            swift_caption(spell, ctx.hud.live.is_none(), compact, usable_x)
+        } else {
+            spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
+        }
     });
     let stats_opt = selected.and(ctx.cast_stats.as_deref());
     let mut plate_node = spell_plate(compact);
@@ -4335,6 +4379,77 @@ fn spawn_spell_caption(
     }
 }
 
+/// One side of the border round "Tap again". Together they run out with the time for the second tap,
+/// clockwise from the top left corner.
+#[derive(Component)]
+pub(super) struct PassEdge(pub(super) usize);
+
+impl PassEdge {
+    /// Where each side begins on the way round, and its part of it, for a button about twice as wide as high.
+    const SIDES: [(f32, f32); 4] = [(0., 0.32), (0.32, 0.18), (0.5, 0.32), (0.82, 0.18)];
+    const THICK: f32 = 3.;
+
+    /// How much of a side is still there, from 0 to 1.
+    fn rest(side: usize, left: f32) -> f32 {
+        let (start, part) = Self::SIDES[side];
+        ((start + part - (1. - left)) / part).clamp(0., 1.)
+    }
+
+    fn node(side: usize, left: f32) -> Node {
+        let long = Val::Percent(Self::rest(side, left) * 100.);
+        let (zero, thick) = (Val::Px(0.), Val::Px(Self::THICK));
+        let node = Node {
+            position_type: PositionType::Absolute,
+            ..default()
+        };
+        // Each side goes away from the corner where the way round reaches it first.
+        match side {
+            0 => Node {
+                top: zero,
+                right: zero,
+                width: long,
+                height: thick,
+                ..node
+            },
+            1 => Node {
+                right: zero,
+                bottom: zero,
+                width: thick,
+                height: long,
+                ..node
+            },
+            2 => Node {
+                bottom: zero,
+                left: zero,
+                width: long,
+                height: thick,
+                ..node
+            },
+            _ => Node {
+                left: zero,
+                top: zero,
+                width: thick,
+                height: long,
+                ..node
+            },
+        }
+    }
+}
+
+/// Only while the button waits for its second tap are there sides to shorten.
+pub(super) fn run_out_pass(mut sides: Query<(&PassEdge, &mut Node)>) {
+    if sides.is_empty() {
+        return;
+    }
+    let left = super::core::with(|c| c.shell.model.pass_left());
+    for (side, mut node) in &mut sides {
+        let next = PassEdge::node(side.0, left);
+        if *node != next {
+            *node = next;
+        }
+    }
+}
+
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
 /// Both are narrower where the spells need the room ([`casting::PhoneBar`]).
 fn spawn_hud_actions_compact(
@@ -4366,7 +4481,7 @@ fn spawn_hud_actions_compact(
             })
             .with_color(Color::WHITE.with_alpha(alpha));
         let border = if armed {
-            t.amber
+            t.ink_border
         } else if n.enabled {
             t.ink_border
         } else {
@@ -4378,7 +4493,8 @@ fn spawn_hud_actions_compact(
                 height: Val::Px(44.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(if armed { 2.0 } else { 1.0 })),
+                // The running border of `PassEdge` takes this place while it waits for the second tap.
+                border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
             fill,
@@ -4394,9 +4510,19 @@ fn spawn_hud_actions_compact(
             }
         }
         e.with_children(|b| {
+            if armed {
+                for (side, _) in PassEdge::SIDES.iter().enumerate() {
+                    b.spawn((
+                        PassEdge(side),
+                        PassEdge::node(side, 1.),
+                        BackgroundColor(t.amber),
+                    ));
+                }
+            }
             b.spawn((
                 Text::new(n.label.clone()),
-                t.body_font_px(13.0),
+                // "Tap again" on the narrow button of a small phone.
+                t.body_font_px(if armed { 11.5 } else { 13.0 }),
                 TextColor(if armed {
                     t.amber
                 } else if n.enabled {
@@ -7884,7 +8010,9 @@ fn widget_styled(
             e.insert(Hit::Blocker);
         }
     }
-    let _ = t;
+    if ctx.suggested.as_deref() == Some(id.as_str()) {
+        e.with_children(|card| craft::corners(card, t.amber));
+    }
 }
 
 /// Pass the gold action from Mark Ready to Start Match as the room becomes ready.
@@ -10148,10 +10276,7 @@ pub(super) fn refresh(
     }
 
     // 3. Power gauge + selected-spell caption plate above the dock.
-    let selected_spell = snap
-        .nodes
-        .iter()
-        .find(|(id, n)| id.as_str().starts_with("btn.hud.spell.") && n.selected);
+    let selected_spell = in_hand(snap);
     let sel_id = selected_spell.map(|(id, _)| id);
     for mut bar in q.selection_bars.iter_mut() {
         if bar.last_selected.as_ref() == sel_id {
@@ -10160,13 +10285,19 @@ pub(super) fn refresh(
         bar.last_selected = sel_id.cloned();
         let shown = selected_spell.is_some();
         if let Some(pg) = bar.power_gauge {
-            set_shown(&mut q.nodes, &mut q.vis, pg, shown);
+            // A Swift spell always has its full power.
+            let charged = selected_spell.is_some_and(|(id, _)| !is_swift(id));
+            set_shown(&mut q.nodes, &mut q.vis, pg, charged);
         }
         set_shown(&mut q.nodes, &mut q.vis, bar.caption_plate, shown);
-        if let Some((_, spell)) = selected_spell {
+        if let Some((id, spell)) = selected_spell {
             let stats = cast_stats();
-            let short = short_cast();
-            let caption = spell_caption_text(spell, short.as_deref(), bar.compact, bar.usable_x);
+            let caption = if is_swift(id) {
+                swift_caption(spell, hud.live.is_none(), bar.compact, bar.usable_x)
+            } else {
+                let short = short_cast();
+                spell_caption_text(spell, short.as_deref(), bar.compact, bar.usable_x)
+            };
             set_text(&mut q.hud_texts, bar.caption_text, &caption);
             set_text_color(
                 &mut q.text_colors,
@@ -10284,6 +10415,26 @@ pub(super) fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swift_says_that_the_turn_goes_on_and_fits_every_phone() {
+        let gust = UiNode::new(Role::Button, "[Q] Gust Wave");
+        let blink = UiNode::new(Role::Button, "[Q] Blink Step");
+        for (node, turns, want) in [
+            (&gust, true, "Gust Wave · Push · still your turn"),
+            (&gust, false, "Gust Wave · Push"),
+            (&blink, true, "Blink Step · still your turn"),
+            (&blink, false, "Blink Step"),
+        ] {
+            assert_eq!(swift_caption(node, turns, false, 1280.), want);
+        }
+        for usable in [450., 480., 522., 568., 667., 844.] {
+            let said = swift_caption(&gust, true, true, usable);
+            assert!(said.contains("Push · still your turn"), "{usable}: {said}");
+            let room = usable - 124. - 98. - 3. - 10.;
+            assert!(casting::name_width(&said) <= room, "{usable}: {said}");
+        }
+    }
 
     #[test]
     fn the_list_puts_me_and_my_team_before_the_rivals() {
