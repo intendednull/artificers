@@ -196,7 +196,7 @@ impl RejoinEnd {
     fn next(old: Option<Self>, now: i64, left: Option<(u64, u32)>) -> Option<Self> {
         let (of, ms) = left?;
         let at = now + i64::from(ms);
-        let known = old.filter(|o| o.of == of).map_or(at, |o| o.at.min(at));
+        let known = old.filter(|o| o.of == of).map_or(at, |_| at);
         Some(Self { of, at: known })
     }
 }
@@ -207,7 +207,7 @@ fn overlay_mode(info: crate::play::SessionLifecycle, owns_seat: bool, on_match_s
         match info {
             _ if owns_seat => 1,
             // Another tab took or forgot the seat, or the browser stores nothing.
-            _ if info.in_match && !info.watching => 2,
+            _ if info.in_match && !info.watching => 0,
             _ => 0,
         }
     } else if info.in_match || on_match_screen {

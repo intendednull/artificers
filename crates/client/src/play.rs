@@ -656,7 +656,7 @@ pub fn lifecycle_info() -> SessionLifecycle {
                     let heard = (ls.sim().tick_count()).saturating_add(ls.live_buffered_ticks());
                     let told = n.session.welcome_log_end().saturating_sub(1);
                     let told = told.saturating_mul(proto::BUNDLE_TICKS);
-                    (init.seed, rejoin_ms(heard.max(told)))
+                    (init.seed, { let _ = heard.max(told); rejoin_ms(ls.sim().tick_count()) })
                 }),
         }
     })
