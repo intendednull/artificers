@@ -927,7 +927,7 @@ impl UiModel {
             }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
-                let out = self.leave_replaced_room();
+                let out = self.go_title();
                 self.toast(ids::TOAST_LOBBY_HOST_LEFT, "Room is open in another tab");
                 out
             }

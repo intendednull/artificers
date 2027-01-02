@@ -96,6 +96,10 @@ mod web {
         seat_has_locks() && load().is_some()
     }
 
+    pub fn take_now(token: &SeatToken) {
+        seat_lock_hold(&token.to_hex(), true);
+    }
+
     /// Whether this page may play in the seat of `token`, or another tab does. `None` while the browser has not
     /// said, a second at most: ask again on the next frame.
     pub fn may_take(token: &SeatToken) -> Option<bool> {
@@ -160,7 +164,7 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    can_return, changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, stolen,
+    can_return, changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, stolen, take_now,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

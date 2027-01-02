@@ -4255,7 +4255,7 @@ impl ClientRooms {
         };
         // The room has let another tab in with this seat. Whether this page plays, returns or only just comes, going
         // on would throw that one out again.
-        if crate::seat_storage::stolen() {
+        if reconnecting && crate::seat_storage::stolen() {
             self.close_room_keeping_storage();
             return vec![UiAction::RoomReplacedInAnotherTab];
         }
