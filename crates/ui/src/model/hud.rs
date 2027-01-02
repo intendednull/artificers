@@ -4487,4 +4487,249 @@ pub(super) mod tests {
         assert_cached_matches_uncached(&m, "no_cooldowns enabled");
         assert_eq!(m.hud_tooltip_cache_builds(), 8);
     }
+
+    #[test]
+    fn meaning_change_pauses_buttons_for_clicks_and_keys_until_elapsed() {
+        use proto::{MemberId, PartyCode, PartyMember, PartyState, Presence};
+
+        let rematch = ids::BTN_POST_REMATCH.id();
+        let menu = ids::BTN_POST_MAIN_MENU.id();
+        let post_modal = ids::MODAL_POST_MATCH.id();
+
+        let finished_facts = || crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(TeamId(1))),
+            rows: vec![crate::PostMatchRow {
+                name: "Morgana".into(),
+                team: TeamId(0),
+                survived_ticks: 600,
+                damage_dealt: 40,
+                env_damage: 0,
+                self_damage: 0,
+                kos: 0,
+                stolen: 0,
+            }],
+            highlight: Some("Heaviest Hand: Hecate · 100 damage".into()),
+            why: Some("0:10 · Hecate won the match".into()),
+            cast_log: vec![],
+            has_replay: true,
+            gave_up: false,
+        };
+
+        // 1) "Keep watching" -> "New Room" pauses `btn.post.rematch` for 600 ms,
+        // while `btn.post.main_menu` ("Return to Lab" -> "Back to Lab", same meaning) stays active.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(two_player_lobby()),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
+                gave_up: true,
+                why: None,
+                outcome: None,
+                rows: vec![],
+                highlight: None,
+                cast_log: vec![],
+                has_replay: false,
+            })));
+            let before = m.view();
+            assert_eq!(before.nodes[&rematch].label, "Keep watching");
+            assert!(before.nodes[&rematch].enabled);
+            assert_eq!(before.nodes[&menu].label, "Return to Lab");
+            assert!(before.nodes[&menu].enabled);
+
+            m.update(UiAction::MatchOver(Box::new(finished_facts())));
+            let after = m.view();
+            assert_eq!(after.nodes[&rematch].label, "New Room");
+            assert!(
+                !after.nodes[&rematch].enabled,
+                "meaning change must dim and disable btn.post.rematch"
+            );
+            assert_eq!(after.nodes[&menu].label, "Back to Lab");
+            assert!(
+                after.nodes[&menu].enabled,
+                "same-meaning wording tweak on btn.post.main_menu must not pause"
+            );
+
+            assert!(m.update(UiAction::Click(rematch.clone())).is_empty());
+            assert!(m.view().open_modals.contains(&post_modal));
+
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(!m.view().nodes[&rematch].enabled);
+            assert!(m.update(UiAction::Click(rematch.clone())).is_empty());
+            assert!(m.view().open_modals.contains(&post_modal));
+
+            m.update(UiAction::Tick { dt_ms: 299 });
+            assert!(!m.view().nodes[&rematch].enabled);
+
+            m.update(UiAction::Tick { dt_ms: 1 });
+            assert!(m.view().nodes[&rematch].enabled);
+            let out = m.update(UiAction::Click(rematch.clone()));
+            assert!(
+                out.iter()
+                    .any(|e| matches!(e, crate::UiEffect::CreateRoom { .. })),
+                "click after pause must create a new room: {out:?}"
+            );
+        }
+
+        // 2) "New Room" -> "Join Room" when a party teammate opens the next room on the summary.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 2);
+            let party_state = |game: Option<RoomCode>| PartyState {
+                code: PartyCode("23456789ABCDE".into()),
+                leader: MemberId(1),
+                members: vec![
+                    PartyMember {
+                        id: MemberId(1),
+                        name: "Mara".into(),
+                        online: true,
+                        presence: Presence::InLab,
+                    },
+                    PartyMember {
+                        id: MemberId(2),
+                        name: "Theo".into(),
+                        online: true,
+                        presence: Presence::InMatch,
+                    },
+                ],
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game,
+                watchable: false,
+                live_watch: None,
+            };
+            m.update(UiAction::Party(crate::PartyUiEvent::Welcome {
+                member_id: MemberId(2),
+                state: Box::new(party_state(None)),
+            }));
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(two_player_lobby()),
+                seat: Some(SeatId(1)),
+            });
+            m.update(UiAction::MatchOver(Box::new(finished_facts())));
+            assert_eq!(m.view().nodes[&rematch].label, "New Room");
+            assert!(m.view().nodes[&rematch].enabled);
+
+            m.update(UiAction::Party(crate::PartyUiEvent::State(Box::new(
+                party_state(Some(RoomCode("XYZ789".into()))),
+            ))));
+            assert_eq!(m.view().nodes[&rematch].label, "Join Room");
+            assert!(
+                !m.view().nodes[&rematch].enabled,
+                "New Room -> Join Room must pause btn.post.rematch"
+            );
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(m.update(UiAction::Click(rematch.clone())).is_empty());
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(m.view().nodes[&rematch].enabled);
+            let out = m.update(UiAction::Click(rematch.clone()));
+            assert!(
+                out.iter()
+                    .any(|e| matches!(e, crate::UiEffect::JoinRoom { .. })),
+                "click after pause must join teammate's room: {out:?}"
+            );
+        }
+
+        // 3) Party roster shift: Bob leaves, so slot 1 changes from Bob to Carol.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 3);
+            let members_of = |names: &[(u16, &str)]| PartyState {
+                code: PartyCode("23456789ABCDE".into()),
+                leader: MemberId(1),
+                members: names
+                    .iter()
+                    .map(|&(id, name)| PartyMember {
+                        id: MemberId(id),
+                        name: name.into(),
+                        online: true,
+                        presence: Presence::InLab,
+                    })
+                    .collect(),
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game: None,
+                watchable: false,
+                live_watch: None,
+            };
+            m.update(UiAction::Party(crate::PartyUiEvent::Welcome {
+                member_id: MemberId(1),
+                state: Box::new(members_of(&[(1, "Ada"), (2, "Bob"), (3, "Carol")])),
+            }));
+            m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+            m.update(UiAction::Click(ids::BTN_PARTY_OPEN.id()));
+            let promote = ids::BTN_PARTY_PROMOTE.at(1).unwrap();
+            let kick = ids::BTN_PARTY_KICK.at(1).unwrap();
+            assert_eq!(m.view().nodes[&promote].label, "Promote Bob");
+            assert_eq!(m.view().nodes[&kick].label, "Kick Bob");
+            assert!(m.view().nodes[&promote].enabled && m.view().nodes[&kick].enabled);
+
+            m.update(UiAction::Party(crate::PartyUiEvent::State(Box::new(
+                members_of(&[(1, "Ada"), (3, "Carol")]),
+            ))));
+            assert_eq!(m.view().nodes[&promote].label, "Promote Carol");
+            assert_eq!(m.view().nodes[&kick].label, "Kick Carol");
+            assert!(
+                !m.view().nodes[&promote].enabled && !m.view().nodes[&kick].enabled,
+                "roster shift must pause promote/kick buttons"
+            );
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(m.update(UiAction::Click(kick.clone())).is_empty());
+            m.update(UiAction::Tick { dt_ms: 300 });
+            assert!(m.view().nodes[&promote].enabled && m.view().nodes[&kick].enabled);
+            let out = m.update(UiAction::Click(kick.clone()));
+            assert!(
+                out.iter().any(|e| matches!(
+                    e,
+                    crate::UiEffect::Party(crate::PartyOp::Kick(MemberId(3)))
+                )),
+                "kick after pause must target Carol: {out:?}"
+            );
+        }
+
+        // 4) `btn.party.open` member count ("Party (1)" -> "Party (2)") is NOT falsely paused.
+        {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 4);
+            m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+            let open = ids::BTN_PARTY_OPEN.id();
+            assert_eq!(m.view().nodes[&open].label, "Party");
+            assert!(m.view().nodes[&open].enabled);
+            m.update(UiAction::Party(crate::PartyUiEvent::Welcome {
+                member_id: MemberId(1),
+                state: Box::new(PartyState {
+                    code: PartyCode("23456789ABCDE".into()),
+                    leader: MemberId(1),
+                    members: vec![
+                        PartyMember {
+                            id: MemberId(1),
+                            name: "Ada".into(),
+                            online: true,
+                            presence: Presence::InLab,
+                        },
+                        PartyMember {
+                            id: MemberId(2),
+                            name: "Bob".into(),
+                            online: true,
+                            presence: Presence::InLab,
+                        },
+                    ],
+                    open: true,
+                    members_can_launch: true,
+                    lab: None,
+                    practice: None,
+                    game: None,
+                    watchable: false,
+                    live_watch: None,
+                }),
+            }));
+            assert_eq!(m.view().nodes[&open].label, "Party (2)");
+            assert!(
+                m.view().nodes[&open].enabled,
+                "party pill count change must not pause btn.party.open"
+            );
+        }
+    }
 }
