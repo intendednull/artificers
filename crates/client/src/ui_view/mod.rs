@@ -95,6 +95,7 @@ impl Plugin for UiViewPlugin {
                     notices::place,
                     tooltip::place,
                     roster::clear_health,
+                    roster::clear_caption,
                     measure,
                     hover_style,
                     roster::see_through,
@@ -1260,6 +1261,9 @@ type MeasureTagsQuery<'w, 's> = Query<
     ),
 >;
 
+/// Less of a row than this is its border.
+const LEAST_ROW_PX: f32 = 6.;
+
 type ChangedLayoutQuery<'w, 's> = Query<
     'w,
     's,
@@ -1374,6 +1378,21 @@ fn measure(
         }
         false
     };
+    // What a row at the edge of a scrolled list still shows of itself can be pressed and explained.
+    let in_sight = |mut entity: Entity, whole: Rect| -> Option<Rect> {
+        let mut r = whole;
+        for _ in 0..16 {
+            let Ok(child_of) = parents.get(entity) else {
+                break;
+            };
+            entity = child_of.parent();
+            if let Some(clip) = clip_rects.get(&entity) {
+                r.min.y = r.min.y.max(clip.min.y);
+                r.max.y = r.max.y.min(clip.max.y);
+            }
+        }
+        (r == whole || r.height() >= LEAST_ROW_PX).then_some(r)
+    };
     core::with(|c| {
         let snap = c.shell.snapshot_arc();
         let mut bounds = BTreeMap::new();
@@ -1437,10 +1456,10 @@ fn measure(
                         .iter()
                         .find(|s| s.key == "modal.body")
                         .map_or(r, |s| r.intersect(s.rect))
-                } else if clipped_out(e, r) {
-                    continue;
-                } else {
+                } else if let Some(r) = in_sight(e, r) {
                     r
+                } else {
+                    continue;
                 };
                 if !r.is_empty() {
                     tip_list.push((r, layer.map_or(1, |l| l.0), tag.0.clone()));
@@ -1452,8 +1471,13 @@ fn measure(
             if node.size.x <= 0.0 {
                 continue;
             }
-            let r = logical(rect_of(node, xf));
-            if clipped_out(e, r) {
+            let whole = logical(rect_of(node, xf));
+            let Some(r) = in_sight(e, whole) else {
+                continue;
+            };
+            // Walks are told only of what stands there whole, as with `bounds`.
+            if clipped_out(e, whole) {
+                list.push((r, layer.map_or(1, |l| l.0), hit.clone()));
                 continue;
             }
             match hit {

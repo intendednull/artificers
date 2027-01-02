@@ -158,6 +158,82 @@ pub(super) fn clear_health(
     }
 }
 
+/// On a phone the power gauge and the spell's text lie over the bottom of the arena. Each turns faint while a player
+/// stands behind it, and is back as soon as nobody does.
+#[derive(Component, Default)]
+pub(super) struct OverArena {
+    faint: bool,
+}
+
+/// How much of them is left then: the player is plain to see, and the words can still be read.
+const FAINT: f32 = 0.3;
+
+/// The colours of one part before it turned faint: its text, its ground and its picture.
+#[derive(Component, Clone, Copy)]
+pub(super) struct Before([f32; 3]);
+
+type Inks<'a> = (
+    Option<&'a mut TextColor>,
+    Option<&'a mut BackgroundColor>,
+    Option<&'a mut ImageNode>,
+    Option<&'a Before>,
+);
+
+pub(super) fn clear_caption(
+    mut commands: Commands,
+    rig: Option<Res<CameraRig>>,
+    actors: Option<Res<Actors>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut plates: Query<(Entity, &mut OverArena, &ComputedNode, &UiGlobalTransform)>,
+    children: Query<&Children>,
+    mut inks: Query<Inks>,
+) {
+    let (Some(rig), Some(actors)) = (rig, actors) else {
+        return;
+    };
+    let scale = window.scale_factor();
+    for (plate, mut over, node, xf) in &mut plates {
+        let rect = super::rect_of(node, xf);
+        let here = Rect::from_corners(rect.min / scale, rect.max / scale);
+        // A few pixels of clearance keep a player at the edge from making it flicker.
+        let here = here.inflate(if over.faint { 5. } else { 0. });
+        let faint = node.size.x > 0.
+            && (actors.artificers.iter())
+                .any(|a| a.alive && behind(here, &rig, actors.size, a.pos, ARTIFICER));
+        if !faint && !over.faint {
+            continue;
+        }
+        over.faint = faint;
+        for e in std::iter::once(plate).chain(children.iter_descendants(plate)) {
+            let Ok((mut text, mut ground, mut picture, before)) = inks.get_mut(e) else {
+                continue;
+            };
+            let Before(was) = before.copied().unwrap_or_else(|| {
+                Before([
+                    text.as_ref().map_or(0., |t| t.0.alpha()),
+                    ground.as_ref().map_or(0., |g| g.0.alpha()),
+                    picture.as_ref().map_or(0., |p| p.color.alpha()),
+                ])
+            });
+            let now = was.map(|a| if faint { a * FAINT } else { a });
+            if let Some(t) = text.as_mut().filter(|t| t.0.alpha() != now[0]) {
+                t.0.set_alpha(now[0]);
+            }
+            if let Some(g) = ground.as_mut().filter(|g| g.0.alpha() != now[1]) {
+                g.0.set_alpha(now[1]);
+            }
+            if let Some(p) = picture.as_mut().filter(|p| p.color.alpha() != now[2]) {
+                p.color.set_alpha(now[2]);
+            }
+            match (faint, before) {
+                (true, None) => _ = commands.entity(e).insert(Before(was)),
+                (false, Some(_)) => _ = commands.entity(e).remove::<Before>(),
+                _ => {}
+            }
+        }
+    }
+}
+
 pub fn see_through(
     time: Res<Time<Real>>,
     rig: Option<Res<CameraRig>>,

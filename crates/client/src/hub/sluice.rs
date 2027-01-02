@@ -8,7 +8,7 @@ pub(crate) const TARGET: (u16, u16) = (218, 235);
 pub(crate) const ENTRY: (u16, u16) = (59, 171);
 
 /// The Lab's doorway, in Lab cells: left, right, top, bottom. The arch covers its corners.
-pub(super) const DOORWAY: [usize; 4] = [448, 510, 163, 236];
+pub(crate) const DOORWAY: [usize; 4] = [448, 510, 163, 236];
 /// How far off the view stands: Practice cells for each Lab cell.
 const FAR: f32 = 2.1;
 /// Practice cells at the middle of the view, by the broken waterwheel, and at the sill. The
