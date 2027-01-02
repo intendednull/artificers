@@ -17,7 +17,7 @@ use crate::lockstep::BATCH_TICKS;
 use crate::{
     BlobHash, BotKind, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbySeat, LobbyState,
     LogEntry, MAX_SEATS, MAX_SPECTATORS, MatchStart, PROTO_VERSION, Role, RoomCode, SeatKind,
-    SeatStart, SeatToken, Seq, ServerMsg, Turn, TurnHash, decode, decode_client, encode,
+    SeatStart, SeatToken, Seq, ServerMsg, Turn, TurnHash, decode, decode_client,
 };
 
 mod trials;
