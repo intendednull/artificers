@@ -160,7 +160,7 @@ pub struct Core {
     pub(crate) visit_after_rejoin: bool,
     /// The browser has not said yet whether another tab plays in the stored seat.
     #[cfg(target_arch = "wasm32")]
-    visit_waits: bool,
+    pub(crate) visit_waits: bool,
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
     pub mode: Mode,
@@ -313,35 +313,22 @@ impl Core {
     /// Only an interactive page boot runs this. Temporary QA resets and
     /// returns from an editor don't consume or create another invitation.
     pub(crate) fn begin_visit(&mut self) {
+        let named = self.named_profile();
         #[cfg(target_arch = "wasm32")]
-        {
-            self.visit_waits = crate::seat_storage::taken().is_none();
+        let invite = {
+            // Neither a tab that watched nor one with a direct invitation returns to a seat.
+            let stored = (crate::p2p_link::url_p2p_invite().is_none())
+                .then(|| crate::seat_storage::seat_to_take(crate::party::was_watching()))
+                .flatten();
+            // The one in the storage now: another tab may have taken a seat while this page loaded.
+            let may = (stored.as_ref()).map(|(_, token)| crate::seat_storage::may_take(token));
+            self.visit_waits = may == Some(None);
             if self.visit_waits {
                 return;
             }
-        }
-        let named = self.named_profile();
-        self.start_visit(named);
-    }
-
-    fn named_profile(&self) -> bool {
-        self.shell
-            .storage
-            .load(ui::model::keys::DISPLAY_NAME)
-            .and_then(|raw| String::from_utf8(raw).ok())
-            .is_some_and(|name| ui::model::usable_name(name.trim()))
-    }
-
-    fn start_visit(&mut self, named: bool) {
-        #[cfg(target_arch = "wasm32")]
-        let invite = {
             self.party_invite = crate::party::take_new_invite();
-            let taken = crate::seat_storage::taken() == Some(true);
-            if !taken
-                && crate::p2p_link::url_p2p_invite().is_none()
-                && let Some((room, token)) =
-                    crate::seat_storage::seat_to_take(crate::party::was_watching())
-            {
+            let free = may == Some(Some(true));
+            if let Some((room, token)) = stored.filter(|_| free) {
                 // Rejoining a match outranks an unrelated new invitation.
                 // The latter cannot opt a returning seat into another party.
                 self.visit_after_rejoin = !named || self.party_invite.is_some();
@@ -349,7 +336,7 @@ impl Core {
                 return;
             }
             crate::seat_storage::let_go();
-            if taken && named && self.party_invite.is_none() && !crate::party::was_watching() {
+            if may.is_some() && named && self.party_invite.is_none() {
                 // To the Lab, with a word about the seat.
                 self.act(UiAction::RoomReplacedInAnotherTab);
             }
@@ -367,6 +354,14 @@ impl Core {
             #[cfg(target_arch = "wasm32")]
             self.resume_entry();
         }
+    }
+
+    fn named_profile(&self) -> bool {
+        self.shell
+            .storage
+            .load(ui::model::keys::DISPLAY_NAME)
+            .and_then(|raw| String::from_utf8(raw).ok())
+            .is_some_and(|name| ui::model::usable_name(name.trim()))
     }
 
     /// Preserve the ordinary route priorities but wait for a deliberate

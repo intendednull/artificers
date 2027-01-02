@@ -3,8 +3,10 @@
 // nobody has to ask a tab that is hidden or hangs. Without Web Locks every page may take the seat.
 // The first browsers with locks could not limit the wait for one.
 const locks = globalThis.AbortSignal?.timeout && globalThis.navigator?.locks;
+// The page of a tab that was just closed or reloaded has had the time in which this one loaded, and this much more.
+const WAIT_MS = 500;
 let wanted = '', letGo = null;
-/** 0 = may take the stored seat, 1 = another tab plays in it, 2 = not known yet. */
+/** 0 = this page has the seat, 1 = another tab plays in it, 2 = the browser has not said yet. */
 let answer = 0;
 
 // The names of locks can be listed, so the token stays out of them.
@@ -18,16 +20,33 @@ function nameOf(token) {
 }
 
 /** Whether the lock is ours, as soon as that is clear. Kept until `letGo`. */
-function grab(name, options) {
+function grab(name, limited) {
   return new Promise((done) => {
     const keep = (lock) => {
       done(!!lock);
       // Nobody may want it any more by the time it comes.
       if (lock && wanted === name) return new Promise((release) => { letGo = release; });
     };
-    // A browser that forbids locks here is as good as one without.
-    locks.request(name, options, keep).catch((e) => done(!/^(Abort|Timeout)Error$/.test(e?.name)));
+    // A browser that forbids locks here, or never answers, is as good as one without.
+    try {
+      const options = limited ? { signal: AbortSignal.timeout(WAIT_MS) } : {};
+      locks.request(name, options, keep).catch((e) => done(!/^(Abort|Timeout)Error$/.test(e?.name)));
+      if (limited) setTimeout(done, 2 * WAIT_MS, true);
+    } catch { done(true); }
   });
+}
+
+/** For the very token that is about to be used, again on every frame until there is an answer. */
+export function seat_lock_ask(token) {
+  const name = nameOf(token);
+  if (!locks) return 0;
+  if (wanted !== name) {
+    seat_lock_release();
+    wanted = name;
+    answer = 2;
+    grab(name, true).then((ours) => { if (wanted === name) answer = ours ? 0 : 1; });
+  }
+  return answer;
 }
 
 export function seat_lock_hold(token) {
@@ -35,7 +54,7 @@ export function seat_lock_hold(token) {
   if (!locks || wanted === name) return;
   seat_lock_release();
   wanted = name;
-  grab(name, {});
+  grab(name, false);
 }
 
 export function seat_lock_release() {
@@ -43,17 +62,3 @@ export function seat_lock_release() {
   letGo?.();
   letGo = null;
 }
-
-export const seat_lock_answer = () => answer;
-
-// Asked as the scripts load, so that the answer is there before the game is.
-async function ask() {
-  try { wanted = nameOf(JSON.parse(localStorage.getItem('artificers.seat.v1')).token); } catch {}
-  if (!wanted || !locks) return;
-  answer = 2;
-  // The page of a tab that was just closed or reloaded may take a moment to go. Meanwhile the game is loading.
-  const ours = await grab(wanted, { signal: AbortSignal.timeout(1000) });
-  if (!ours) seat_lock_release();
-  answer = ours ? 0 : 1;
-}
-ask();

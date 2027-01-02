@@ -1,64 +1,90 @@
-// Each import is a page of one browser: they share `localStorage` and Node's own Web Locks.
+// Each import is a page of one browser with Node's own Web Locks.
 import assert from 'node:assert/strict';
-const SEAT = 'artificers.seat.v1';
-const stored = new Map();
-globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v) };
 const A = 'ab'.repeat(16), B = 'cd'.repeat(16);
-const store = (token) => localStorage.setItem(SEAT, JSON.stringify({ room: 'ABC234', token, origin: 'x' }));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
-async function page() {
+const page = async () => {
   const lock = await import('../crates/client/src/seat_lock.js?page=' + ++n);
+  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release };
+};
+/** As the game does: on every frame, for the token in the storage at that moment. */
+async function decide(p, token) {
   const from = performance.now();
-  while (lock.seat_lock_answer() === 2) await new Promise((r) => setTimeout(r, 5));
-  return { ms: performance.now() - from, answer: lock.seat_lock_answer(), hold: lock.seat_lock_hold, close: lock.seat_lock_release };
+  for (;;) {
+    const answer = p.ask(typeof token === 'function' ? token() : token);
+    if (answer !== 2) return { answer, ms: performance.now() - from };
+    assert(performance.now() - from < 3000, 'no answer at all');
+    await sleep(5);
+  }
 }
-const settle = () => new Promise((r) => setTimeout(r, 20));
 const names = async () => (await navigator.locks.query()).held.map((l) => l.name);
 
-const first = await page();
-assert.equal(first.answer, 0, 'nothing is stored');
-first.hold(A); store(A);
-await settle();
-assert(!(await names()).some((l) => l.includes(A)), 'the token is in no name');
+const player = await page();
+player.hold(A);
+await sleep(20);
+assert((await names()).length === 1 && !(await names())[0].includes(A), 'one lock, without the token in its name');
 const second = await page();
-assert.equal(second.answer, 1, 'an idle tab leaves the seat alone');
-assert(second.ms > 900 && second.ms < 2000, `it gave the lock a second: ${second.ms} ms`);
+let d = await decide(second, A);
+assert.equal(d.answer, 1, 'an idle tab leaves the seat alone');
+assert(d.ms > 400 && d.ms < 1000, `after ${d.ms} ms`);
+second.close();
+
+// A page that loads asks for nothing. One that watches or has a direct invitation is never in the way of a reload.
+// (Node lists a question that was given up as pending, so count them.)
+const pending = async () => (await navigator.locks.query()).pending.length;
+const before = await pending();
+await page();
+assert.equal((await names()).length, 1);
+assert.equal(await pending(), before);
+
+// The player changes rooms while another tab asks for the old seat: the answer counts for the new one.
+let stored = A;
+const third = await page();
+const asking = decide(third, () => stored);
+await sleep(100);
+player.close(); player.hold(B); stored = B;
+d = await asking;
+assert.equal(d.answer, 1, 'the seat of the room the player went to');
+third.close();
+await sleep(20);
+assert.equal((await names()).length, 1, 'nothing is left of the first question');
 
 // A reload, or a tab closed and opened again at once: the old page goes while the new one asks.
-setTimeout(first.close, 150);
+setTimeout(player.close, 200);
 const again = await page();
-assert.equal(again.answer, 0, 'back in the seat');
-assert(again.ms < 600, 'as soon as the old page has gone');
-assert.equal((await page()).answer, 1, 'and it holds the seat from the start');
-
-// Another seat in the same tab, which is the one that is stored now. Only that one is taken.
+d = await decide(again, B);
+assert.equal(d.answer, 0, 'back in the seat');
+assert(d.ms < 400, 'as soon as the old page has gone');
 again.hold(B);
-await settle();
-assert.equal((await page()).answer, 0, 'the old seat is free');
-store(B);
-assert.equal((await page()).answer, 1);
+assert.equal((await decide(await page(), B)).answer, 1, 'and it holds the seat');
+again.close(); again.hold(B); again.close(); again.hold(B);
+await sleep(20);
+assert.equal((await names()).length, 1, 'left and taken again in one frame');
 again.close();
-await settle();
-const reopened = await page();
-assert.equal(reopened.answer, 0, 'a browser that was closed comes back to the seat');
-assert(reopened.ms < 100, 'at once');
-reopened.close();
+await sleep(20);
+assert.equal((await names()).length, 0);
+d = await decide(await page(), B);
+assert(d.answer === 0 && d.ms < 100, 'a browser that was closed is back at once');
 
-// Browsers without locks, or that forbid them, and storage that cannot be read: as before.
+// Without locks, or with ones that refuse, throw or never answer, every page gets to its seat.
 const real = globalThis.navigator;
-const withNavigator = async (value) => {
-  Object.defineProperty(globalThis, 'navigator', { value, configurable: true });
-  const p = await page();
-  p.hold(B); p.close();
-  return p.answer;
+const requests = {
+  none: undefined,
+  refuse: async () => { throw new DOMException('no', 'SecurityError'); },
+  throw: () => { throw new Error('at once'); },
+  silent: () => new Promise(() => {}),
 };
-assert.equal(await withNavigator({}), 0);
-assert.equal(await withNavigator({ locks: { request: async () => { throw new DOMException('no', 'SecurityError'); } } }), 0);
+for (const [why, request] of Object.entries(requests)) {
+  Object.defineProperty(globalThis, 'navigator', { value: request ? { locks: { request } } : {}, configurable: true });
+  const p = await page();
+  assert.equal((await decide(p, A)).answer, 0, why);
+  p.hold(B);
+  p.close();
+}
 Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
 const limit = AbortSignal.timeout;
 AbortSignal.timeout = undefined;
-assert.equal((await page()).answer, 0, 'locks without a limit to the wait');
+assert.equal((await decide(await page(), B)).answer, 0, 'locks without a limit to the wait');
 AbortSignal.timeout = limit;
-localStorage.getItem = () => { throw Error('denied'); };
-assert.equal((await page()).answer, 0);
-console.log('One tab per seat: idle, reloaded, reopened and lockless tabs');
+console.log('One tab per seat: idle, changed, reloaded, reopened and lockless tabs');
+process.exit(0);

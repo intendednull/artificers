@@ -1196,7 +1196,8 @@ fn pump_party_into_ui(
             #[cfg(target_arch = "wasm32")]
             {
                 let start = crate::ui_view::core::with(|c| {
-                    if c.visit_after_rejoin
+                    if c.visit_waits
+                        || c.visit_after_rejoin
                         || c.shell.rooms.rejoining_seat()
                         || c.shell.model.waiting_for_name()
                     {
