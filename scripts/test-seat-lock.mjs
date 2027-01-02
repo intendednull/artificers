@@ -70,17 +70,43 @@ await sleep(20);
 const freeze = (ms) => { for (const end = performance.now() + ms; performance.now() < end;); };
 const frozen = await page();
 assert.equal(frozen.ask(A), 2);
-freeze(1500);
+freeze(800);
 assert.equal((await decide(frozen, A)).answer, 0, 'a free seat after a freeze');
 const late = await page();
 assert.equal(late.ask(A), 2);
-freeze(1500);
+freeze(800);
 assert.equal((await decide(late, A)).answer, 1, 'a taken one after a freeze');
 frozen.close();
 await sleep(20);
 
+// Frames far faster than the pauses between the questions: a tab that was told no must not count itself free.
+await sleep(20);
+const holder = await page();
+holder.hold(A);
+await sleep(20);
+const fast = await page();
+let asked = 0, said = fast.ask(A);
+await sleep(20); // the first no has come
+while ((said = fast.ask(A)) === 2) { asked++; await new Promise(setImmediate); }
+assert.equal(said, 1, `free after ${asked} frames`);
+assert(asked > 1000, `only ${asked} frames`);
+fast.close(); holder.close();
+await sleep(20);
+
+// The browser never says whether the lock is free, so the page takes the seat. It still has to hold the lock.
+const real = globalThis.navigator, ask = real.locks.request.bind(real.locks);
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: {
+  request: (name, options, f) => (options.ifAvailable ? new Promise(() => {}) : ask(name, options, f)) } } });
+const unsure = await page();
+assert.equal((await decide(unsure, A)).answer, 0);
+unsure.hold(A);
+Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
+await sleep(20);
+assert.equal((await names()).length, 1, 'the seat is taken and its lock is held');
+assert.equal((await decide(await page(), A)).answer, 1, 'so that the next tab leaves it alone');
+unsure.close();
+
 // Without locks, or with ones that refuse, throw or never answer, every page gets to its seat.
-const real = globalThis.navigator;
 const requests = {
   none: undefined,
   refuse: async () => { throw new DOMException('no', 'SecurityError'); },

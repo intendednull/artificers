@@ -4,7 +4,9 @@
 const locks = globalThis.navigator?.locks;
 let wanted = '', letGo = null;
 /** 0 = this page has the seat, 1 = another tab plays in it, 2 = the browser has not said yet. */
-let answer = 0, frames = 0;
+let answer = 0;
+/** Frames for which the browser has not answered at all. It counts no more once it has. */
+let silent = 0;
 
 // The names of locks can be listed, so the token stays out of them.
 function nameOf(token) {
@@ -34,7 +36,9 @@ function grab(name, options) {
 async function question(name) {
   for (let k = 0; k < 5 && wanted === name; k++) {
     if (k) await new Promise((next) => setTimeout(next, 100));
-    if (await grab(name, { ifAvailable: true })) return 0;
+    const ours = await grab(name, { ifAvailable: true });
+    if (wanted === name) silent = null;
+    if (ours) return 0;
   }
   return 1;
 }
@@ -47,15 +51,16 @@ export function seat_lock_ask(token) {
     seat_lock_release();
     wanted = name;
     answer = 2;
-    frames = 0;
+    silent = 0;
     question(name).then((a) => { if (wanted === name && answer === 2) answer = a; });
-  } else if (answer === 2 && ++frames > 150) answer = 0; // a browser that never says
+  } else if (answer === 2 && silent !== null && ++silent > 150) answer = 0; // a browser that never says
   return answer;
 }
 
 export function seat_lock_hold(token) {
   const name = nameOf(token);
-  if (!locks || wanted === name) return;
+  // Wanted is not held: a page that got no answer took the seat without the lock.
+  if (!locks || (wanted === name && letGo)) return;
   seat_lock_release();
   wanted = name;
   grab(name, {});
