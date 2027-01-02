@@ -62,7 +62,7 @@ pub const DEFAULT_MAX_ROOMS: usize = 300;
 /// Codes drawn before giving up on creation (collisions are ~1e-9 per draw at 300 rooms).
 const CODE_DRAWS: usize = 8;
 /// Largest accepted `/internal/adopt` payload (covers `MAX_ROOM_BLOB_BYTES` 8 MiB + log + overhead).
-const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
+pub(crate) const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
 /// Time limit for reading an incoming `/internal/adopt` body.
 const ADOPT_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 

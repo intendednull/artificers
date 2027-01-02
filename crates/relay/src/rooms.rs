@@ -579,11 +579,7 @@ async fn try_handoff(
     joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
 ) -> HandoffResult {
-    let weight = host
-        .room()
-        .file_bytes()
-        .saturating_add(host.room().history_bytes())
-        .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32;
+    let weight = handoff_weight(host.room());
     let Ok(_permit) = rooms.handoff_out.try_acquire_many(weight) else {
         return HandoffResult::Deferred;
     };
@@ -627,6 +623,14 @@ async fn try_handoff(
             HandoffResult::Fallback
         }
     }
+}
+
+/// What a move to another server is charged: everything large that a room stores.
+fn handoff_weight(room: &RoomCore) -> u32 {
+    (room.file_bytes())
+        .saturating_add(room.history_bytes())
+        .saturating_add(room.turn_bytes())
+        .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32
 }
 
 fn history_origin(ip: std::net::IpAddr) -> proto::history::Origin {
@@ -861,7 +865,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -962,12 +966,116 @@ mod tests {
         });
     }
 
+    fn hello(
+        code: &str,
+        token: Option<proto::SeatToken>,
+        resume_seq: Option<u32>,
+    ) -> proto::ClientMsg {
+        proto::ClientMsg::Hello {
+            proto: proto::PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode(code.into()),
+            token,
+            name: "Ada".into(),
+            role: proto::Role::Player,
+            resume_seq,
+        }
+    }
+
+    fn input(turn: u32, seat: proto::SeatId) -> proto::ClientMsg {
+        let aim = |aim| proto::TickInput {
+            aim,
+            ..Default::default()
+        };
+        proto::ClientMsg::Input {
+            seat,
+            turn,
+            frames: proto::Frames::encode(&[50_001, 50_002, 50_003, 50_004].map(aim)),
+        }
+    }
+
+    /// A match of two whose log has filled `bytes` in pages, but for the last twenty entries or so.
+    pub(crate) fn long_match(cfg: RoomConfig, bytes: usize) -> RoomCore {
+        use proto::{ClientMsg, ConnId, LobbyOp};
+        let code = cfg.room.0.clone();
+        let mut room = RoomCore::new(cfg);
+        let mut now = 0;
+        let mut say = |room: &mut RoomCore, conn: u16, msg| {
+            now += 20;
+            room.handle(now, ConnId(conn), msg, [conn as u8; 16]);
+        };
+        let level = proto::BlobHash(7);
+        for conn in [1, 2] {
+            say(&mut room, conn, hello(&code, None, None));
+        }
+        say(&mut room, 1, ClientMsg::Lobby(LobbyOp::SetLevel(level)));
+        for conn in [1, 2] {
+            say(&mut room, conn, ClientMsg::Lobby(LobbyOp::BlobOk(level)));
+            say(&mut room, conn, ClientMsg::Lobby(LobbyOp::SetReady(true)));
+        }
+        say(&mut room, 1, ClientMsg::Lobby(LobbyOp::Start));
+        let (mut sent, mut more) = (0, None);
+        while more != Some(0) {
+            let RoomPhase::Playing { turn, active } = room.phase() else {
+                panic!()
+            };
+            say(&mut room, u16::from(active.0) + 1, input(turn, active));
+            sent += 1;
+            if sent % 200 == 0 {
+                for conn in [1, 2] {
+                    let hash = proto::TurnHash {
+                        turn,
+                        tick: turn,
+                        hash: 7,
+                        next_seat: Some(proto::SeatId(1 - active.0)),
+                    };
+                    say(&mut room, conn, ClientMsg::TurnHash(hash));
+                }
+            }
+            more = match more {
+                Some(n) => Some(n - 1),
+                None if room.turn_bytes() < bytes => None,
+                None => {
+                    // An entry of a page has two bytes beside its own, and a page some for itself.
+                    let entry = proto::encode(&proto::LogEntry::Input {
+                        seat: active,
+                        turn,
+                        frames: match input(turn, active) {
+                            ClientMsg::Input { frames, .. } => frames,
+                            _ => panic!(),
+                        },
+                    });
+                    Some((proto::history::PAGE_BYTES - 1024) / (entry.len() + 2) - 20)
+                }
+            };
+        }
+        assert_eq!(room.turn_bytes(), bytes);
+        room
+    }
+
+    #[test]
+    fn a_long_match_weighs_as_much_as_it_carries_to_another_server() {
+        let cfg = RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay);
+        let room = long_match(cfg.clone(), proto::room::MAX_TURN_LOG_BYTES);
+        let bytes = room.export(0);
+        let weight = handoff_weight(&room) as usize;
+        assert!(
+            weight >= bytes.len() && weight < 2 * bytes.len(),
+            "{weight} for {}",
+            bytes.len()
+        );
+        // With as many files as a room may have, it is still small enough to be taken.
+        assert!(bytes.len() + proto::room::MAX_ROOM_BLOB_BYTES < crate::MAX_ADOPT_BODY);
+        let there = RoomCore::import(cfg, &bytes, 0).unwrap();
+        assert!(there.export(0) == bytes);
+    }
+
     /// A match that is on keeps its own part of the space for logs when others have the rest. Only one that
     /// outgrows that part ends, and everybody in it hears so. Until there is space again, no room opens.
     #[test]
     fn a_match_goes_on_in_its_own_space_when_the_rest_is_taken() {
         use proto::room::{MAX_TURN_LOG_BYTES, TURN_LOG_RESERVE};
-        use proto::{ClientMsg, ConnId, LobbyOp, ServerMsg};
+        use proto::{ClientMsg, ServerMsg};
         let code = "ABC123";
         for full in [true, false] {
             let rooms = Rooms::start(
@@ -977,71 +1085,7 @@ mod tests {
                 "m-test".into(),
             )
             .unwrap();
-            let hello = |token, resume_seq| ClientMsg::Hello {
-                proto: proto::PROTO_VERSION,
-                sim_id: 1,
-                room: RoomCode(code.into()),
-                token,
-                name: "Ada".into(),
-                role: proto::Role::Player,
-                resume_seq,
-            };
-            let mut room = RoomCore::new(rooms.room_config(code.into()));
-            let mut now = 0;
-            let mut say = |room: &mut RoomCore, conn: u16, msg| {
-                now += 20;
-                room.handle(now, ConnId(conn), msg, [conn as u8; 16]);
-                now
-            };
-            let level = proto::BlobHash(7);
-            for conn in [1, 2] {
-                say(&mut room, conn, hello(None, None));
-            }
-            say(&mut room, 1, ClientMsg::Lobby(LobbyOp::SetLevel(level)));
-            for conn in [1, 2] {
-                say(&mut room, conn, ClientMsg::Lobby(LobbyOp::BlobOk(level)));
-                say(&mut room, conn, ClientMsg::Lobby(LobbyOp::SetReady(true)));
-            }
-            say(&mut room, 1, ClientMsg::Lobby(LobbyOp::Start));
-            let aim = |aim| proto::TickInput {
-                aim,
-                ..Default::default()
-            };
-            let input = |turn, seat| ClientMsg::Input {
-                seat,
-                turn,
-                frames: proto::Frames::encode(&[50_001, 50_002, 50_003, 50_004].map(aim)),
-            };
-            // All of its own pages but for some twenty entries.
-            let (mut sent, mut more) = (0, None);
-            while more != Some(0) {
-                let RoomPhase::Playing { turn, active } = room.phase() else {
-                    panic!()
-                };
-                say(&mut room, u16::from(active.0) + 1, input(turn, active));
-                sent += 1;
-                if sent % 200 == 0 {
-                    for conn in [1, 2] {
-                        let hash = proto::TurnHash {
-                            turn,
-                            tick: turn,
-                            hash: 7,
-                            next_seat: Some(proto::SeatId(1 - active.0)),
-                        };
-                        say(&mut room, conn, ClientMsg::TurnHash(hash));
-                    }
-                }
-                more = match more {
-                    Some(n) => Some(n - 1),
-                    None if room.turn_bytes() < TURN_LOG_RESERVE => None,
-                    None => {
-                        // An entry of a page has two bytes beside its own, and a page some for itself.
-                        let entry = proto::encode(room.log().last().unwrap()).len() + 2;
-                        Some((proto::history::PAGE_BYTES - 1024) / entry - 20)
-                    }
-                };
-            }
-            assert_eq!(room.turn_bytes(), TURN_LOG_RESERVE);
+            let room = long_match(rooms.room_config(code.into()), TURN_LOG_RESERVE);
             let last = room.log().len() as u32 - 1;
             let RoomPhase::Playing { turn, active } = room.phase() else {
                 panic!()
@@ -1087,7 +1131,7 @@ mod tests {
                     assert!(socket.deliver(msg).await);
                 };
                 let token = proto::SeatToken([active.0 + 1; 16]);
-                say(&hello(Some(token), Some(last))).await;
+                say(&hello(code, Some(token), Some(last))).await;
                 let (mut logged, mut over) = (0, false);
                 for _ in 0..80 {
                     say(&input(turn, active)).await;

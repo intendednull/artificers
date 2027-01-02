@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The logs of all turn-based matches on a Machine, and of those from one address.
-const TURN_LOG_BYTES: usize = 32 << 20;
+pub(crate) const TURN_LOG_BYTES: usize = 32 << 20;
 const TURN_LOG_MIB_PER_ADDRESS: usize = 8;
 /// With less than this left there are no new rooms: it is for the matches that are on.
 const TURN_LOG_LOW: usize = 8 << 20;
