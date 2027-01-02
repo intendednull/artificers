@@ -85,10 +85,11 @@ async function click(id) {
   await point(b);
 }
 // Safari takes the picture of a tab away when it has been behind others. Its dialog then covers the game.
+const dark = () => js(`!!${lost} && getComputedStyle(${lost}).display!=='none'`);
 async function front(handle) {
   await wd('/window',{handle});
   await sleep(1500);
-  if (!await js(`!!${lost} && getComputedStyle(${lost}).display!=='none'`)) return;
+  if (!await dark()) return;
   const old = await js('performance.timeOrigin');
   const r = await js(lost+'.querySelector("button").getBoundingClientRect().toJSON()');
   await point({...r,w:r.width,h:r.height});
@@ -248,11 +249,16 @@ async function room() {
   // Each takes the seat from the other on purpose, and the other one stays out.
   const line = async () => !!(await node('btn.seat.return'))?.enabled;
   for (const [taker,loser] of [[second,host],[host,second]]) {
-    await front(taker);
-    await until('the line about the seat',line,15000);
-    await shot(taker===second ? 'way-back' : 'way-back-again');
-    await click('btn.seat.return');
-    await until('the seat in this tab',seated,20000);
+    // The picture can also go between the look and the press. Only then the press counts for nothing.
+    for (let tries=1; ; tries++) {
+      await front(taker);
+      await until('the line about the seat',line,15000);
+      if (tries===1) await shot(taker===second ? 'way-back' : 'way-back-again');
+      await click('btn.seat.return');
+      if (await until('the seat in this tab',async()=>await seated() ? 'seated' : await dark() && 'dark',20000)==='seated') break;
+      console.log('the press met the dialog of a lost picture');
+      if (tries===4) throw Error('the picture was lost at every press');
+    }
     await front(loser);
     await until('the other tab in the Lab',async()=>!await seated() && await line(),20000);
     await sleep(5000);

@@ -717,7 +717,7 @@ fn a_late_turn_hash_loses_nothing_of_the_next_turn() {
 /// A tab that stayed in the Lab beside the one that plays, or after it was closed.
 #[test]
 fn the_lab_offers_the_way_back_to_a_stored_seat() {
-    use crate::seat_storage::{CHANGED, save};
+    use crate::seat_storage::{CHANGED, TAKEN, save};
     use ui::ids::{BTN_SEAT_RETURN, PANEL_SEAT_OPEN, TOAST_LOBBY_HOST_LEFT};
     let shown = |t: &Table| {
         let snap = t.theo.shell.snapshot();
@@ -753,7 +753,7 @@ fn the_lab_offers_the_way_back_to_a_stored_seat() {
     CHANGED.set(true);
     t.run(1);
     assert_eq!(shown(&t), None);
-    save(&room, &token);
+    save(&room, &token, false);
     CHANGED.set(true);
     t.run(1);
     assert_eq!(shown(&t), Some(true));
@@ -765,7 +765,18 @@ fn the_lab_offers_the_way_back_to_a_stored_seat() {
     t.theo = Core::with_mode(Mode::Real);
     t.run(2);
 
+    // Forgotten a moment ago, and the line still stands.
+    crate::seat_storage::clear();
+    press(&mut t);
+    t.theo.tick(16);
+    assert_eq!(said(&t).as_deref(), Some("That game is over"));
+    assert_eq!(shown(&t), None);
+    save(&room, &token, false);
+    CHANGED.set(true);
+    t.run(1);
+
     // The server does not answer, and then the room has gone.
+    TAKEN.set(0);
     for (why, says, after) in [
         (
             Failure::GaveUp,
@@ -785,18 +796,22 @@ fn the_lab_offers_the_way_back_to_a_stored_seat() {
         t.theo.tick(16);
         t.theo.tick(16);
         assert_eq!((said(&t).as_deref(), shown(&t)), (Some(says), after));
+        assert!(!t.theo.shell.rooms.asked_back);
     }
+    assert_eq!(TAKEN.get(), 0, "the tab that plays keeps what it has");
     assert!(
         load().is_none(),
         "a seat in a room that has gone is forgotten"
     );
 
-    save(&room, &token);
+    save(&room, &token, false);
     CHANGED.set(true);
     t.run(1);
     press(&mut t);
     t.run(60);
     assert_eq!(shown(&t), None);
+    assert_eq!(TAKEN.get(), 1);
+    assert!(!t.theo.shell.rooms.asked_back);
     t.theo_sits_in_his_seat("played here");
     drop(first);
 }
@@ -809,15 +824,12 @@ fn a_page_whose_seat_was_taken_on_purpose_does_not_take_it_back() {
     let (room, token) = load().unwrap();
     // A page that is thrown out soon after it came gives up first. One that has played for a while does not.
     t.run(250);
-    STOLEN.set(true);
-    t.run(20);
-    assert_eq!(
-        screen(&t.theo),
-        "screen.match_hud",
-        "until the other page is in"
-    );
     let other = Net::connect_with_token(&room, "Theo", Some(token.clone()));
     t.others.push(other);
+    while t.others.last().unwrap().session.conn().is_none() {
+        t.run(1);
+    }
+    STOLEN.set(true);
     t.run(400);
     let owner = |t: &Table| {
         let lobby = t.others[0].session.lobby().unwrap();
@@ -833,6 +845,28 @@ fn a_page_whose_seat_was_taken_on_purpose_does_not_take_it_back() {
     let snap = t.theo.shell.snapshot();
     assert!(snap.nodes.contains_key(&ui::ids::PANEL_SEAT_OPEN.id()));
     STOLEN.set(false);
+}
+
+/// Two tabs take the seat at nearly the same time. The one that lost the lock stops wherever it is on its way.
+#[test]
+fn a_page_on_its_way_to_its_seat_gives_way_to_another_tab() {
+    use crate::seat_storage::STOLEN;
+    for frames in [0, 1, 2, 3, 5, 8, 60] {
+        let mut t = Table::new(DUEL_OF_THREE);
+        let (room, token) = load().unwrap();
+        with_net(|n| n.session.leave());
+        NET.with(|n| *n.borrow_mut() = None);
+        t.theo = Core::with_mode(Mode::Real);
+        t.run(2);
+        t.theo.rejoin_stored(&room, token);
+        t.run(frames);
+        STOLEN.set(true);
+        t.run(100);
+        STOLEN.set(false);
+        assert_eq!(screen(&t.theo), "screen.title", "after {frames} frames");
+        assert!(!t.theo.shell.rooms.rejoining_seat(), "{frames}");
+        assert!(load().is_some(), "the seat stays stored, {frames}");
+    }
 }
 
 /// How often a bot casts in the turn in which its page changes, against the same turn without.
