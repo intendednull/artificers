@@ -4055,6 +4055,7 @@ pub(super) mod tests {
 
     #[test]
     fn another_tab_that_plays_on_leaves_an_open_draft_alone() {
+        use crate::model::Screen;
         let toast = ids::TOAST_LOBBY_HOST_LEFT.id();
         for (open, screen) in [
             (ids::BTN_LOBBY_OPEN_CRAFT, Screen::Spellcraft),
@@ -4087,6 +4088,7 @@ pub(super) mod tests {
             } else {
                 assert_eq!(m.wardrobe.doc.epitaph, "Half done");
                 m.update(UiAction::Click(ids::BTN_WARDROBE_CANCEL.id()));
+                m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
             }
             assert_eq!(m.screen(), Screen::Title, "Back leads to the Lab");
         }

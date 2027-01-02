@@ -4088,6 +4088,17 @@ impl ClientRooms {
     /// Drops the current real room (and any pending P2P guest handshake) and clears this page's
     /// stored seat credentials. Tabs of one browser share the storage: another tab's seat stays.
     fn close_room(&mut self) {
+        // On its way to a stored seat, which another tab may be playing in until the room lets this page in.
+        if with_net(|n| n.session.conn().is_none()) == Some(true) {
+            self.preserve_storage = false;
+            self.close_room_keeping_storage();
+        } else {
+            self.forget_room();
+        }
+    }
+
+    /// Also for a room that has the last word before it lets the page in.
+    fn forget_room(&mut self) {
         if !self.outdated && owns_saved_relay_seat() {
             crate::seat_storage::clear();
         }
@@ -4230,6 +4241,12 @@ impl ClientRooms {
                 }
             }
         }
+        // The room has let another tab in with this seat. Whether this page plays, returns or only just comes, going
+        // on would throw that one out again.
+        if crate::seat_storage::stolen() {
+            self.close_room_keeping_storage();
+            return vec![UiAction::RoomReplacedInAnotherTab];
+        }
         #[cfg(target_arch = "wasm32")]
         let mut host_events = Vec::new();
         let Some((events, rtt, reconnecting, watching)) = with_net(|n| {
@@ -4253,12 +4270,6 @@ impl ClientRooms {
             self.online = None;
             return Vec::new();
         };
-        // The room has let another tab in with this seat. Whether this page plays, returns or only just comes, going
-        // on would throw that one out again.
-        if crate::seat_storage::stolen() {
-            self.close_room_keeping_storage();
-            return vec![UiAction::RoomReplacedInAnotherTab];
-        }
         let mut out = Vec::new();
         #[cfg(target_arch = "wasm32")]
         for ev in host_events {
@@ -4287,7 +4298,7 @@ impl ClientRooms {
             SessionEvent::MatchEnded(outcome) => Some(*outcome),
             _ => None,
         }) {
-            self.close_room();
+            self.forget_room();
             return vec![UiAction::TrialEnded(outcome)];
         }
         for e in events {
@@ -4388,7 +4399,7 @@ impl ClientRooms {
                     OnlinePhase::Rejoining,
                     SessionEvent::Failed(Failure::Refused(ErrorCode::InProgress)),
                 ) => {
-                    self.close_room();
+                    self.forget_room();
                     return vec![UiAction::LateReturn];
                 }
                 // The seat is still theirs, and the reloaded page may take it.
@@ -4404,7 +4415,7 @@ impl ClientRooms {
                     let over = should_clear_seat_on_rejoin_failure(&f);
                     let asked = self.asked_back;
                     if over {
-                        self.close_room();
+                        self.forget_room();
                     } else {
                         self.close_room_keeping_storage();
                     }

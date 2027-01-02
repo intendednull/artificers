@@ -164,6 +164,14 @@ for (const [why, request] of Object.entries(requests)) {
   assert.equal(p.stolen(), false, why);
   p.close();
 }
+// Stolen before the page was told that it had the lock.
+Object.defineProperty(globalThis, 'navigator', { value: { locks: { request: async () => { throw new DOMException('', 'AbortError'); } } }, configurable: true });
+const robbed = await page();
+robbed.hold(A);
+await sleep(5);
+assert(robbed.stolen());
+robbed.close();
+assert.equal((await decide(robbed, A)).answer, 1, 'another tab has it');
 Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true });
 console.log('One tab per seat: idle, changed, reloaded, reopened, frozen and lockless tabs');
 process.exit(0);

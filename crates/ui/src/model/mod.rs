@@ -927,6 +927,8 @@ impl UiModel {
             }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
+                // The player sits in the party's room as before, so it stays the party's.
+                self.party.shared_room = None;
                 let out = self.leave_replaced_room();
                 self.toast(ids::TOAST_LOBBY_HOST_LEFT, "Room is open in another tab");
                 out
