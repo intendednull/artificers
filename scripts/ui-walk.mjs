@@ -138,8 +138,8 @@ const lostPicture = opt['lost-picture'];
 if (lostPicture) {
   const { PARTS } = await import('./lost-picture-walk.mjs');
   if (!PARTS.includes(lostPicture)) throw Error('--lost-picture takes one of ' + PARTS.join(', '));
-  if (['watching', 'gave-up', 'one-tab', 'way-back', 'tab-races'].includes(lostPicture) ? !opt.watching || e2e : !e2e || ownBody || finalTide || opt.newcomer || opt.stall || opt.arena)
-    throw Error('--lost-picture goes with --e2e, or with --watching for the parts watching, gave-up, one-tab, way-back and tab-races');
+  if (['watching', 'gave-up', 'one-tab', 'way-back', 'way-back-trouble', 'tab-races'].includes(lostPicture) ? !opt.watching || e2e : !e2e || ownBody || finalTide || opt.newcomer || opt.stall || opt.arena)
+    throw Error('--lost-picture goes with --e2e, or with --watching for the parts watching, gave-up, one-tab, way-back, way-back-trouble and tab-races');
   if (lostPicture === 'out' && opt.live) throw Error('--lost-picture out is a match in turns');
   if (lostPicture === 'late' && !opt.live) throw Error('--lost-picture late needs --live');
   if (new URL(RELAY).hostname !== '127.0.0.1') throw Error('--lost-picture uses the local relay');

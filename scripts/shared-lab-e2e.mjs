@@ -46,6 +46,7 @@ function recordConnections() {
     construct(target, args) {
       const ws = Reflect.construct(target, args);
       const kind = new URL(args[0], location.href).pathname.includes('part') ? 'party' : 'room';
+      if (kind === 'room') (window.__roomSockets ??= []).push(ws);
       let last = performance.now(), ours = false;
       const close = ws.close.bind(ws);
       ws.close = (...a) => { if (!ours) note(kind + ' socket closed by the page'); ours = true; return close(...a); };
@@ -750,7 +751,7 @@ export async function runSharedLab({
         await writeFile(join(shotDir, `shared-${tag}-${p.name}.png`), Buffer.from(data, 'base64'));
       };
       await watchingTab({ host, player, tab, send, until, hit, phase, shot: Object.assign((p, tag) => shot(p, tag), { raw }),
-        frames, chargedShot, live, mouse, log, gaveUp: lostPicture === 'gave-up', oneTab: lostPicture === 'one-tab', back: lostPicture === 'way-back', races: lostPicture === 'tab-races', pageUrl });
+        frames, chargedShot, live, mouse, log, gaveUp: lostPicture === 'gave-up', oneTab: lostPicture === 'one-tab', back: lostPicture.startsWith('way-back') && lostPicture, races: lostPicture === 'tab-races', pageUrl });
       return 0;
     }
 

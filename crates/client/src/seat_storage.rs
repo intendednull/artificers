@@ -77,7 +77,7 @@ mod web {
 
     #[wasm_bindgen(module = "/src/seat_lock.js")]
     extern "C" {
-        fn seat_lock_hold(token: &str);
+        fn seat_lock_hold(token: &str, take: bool);
         #[wasm_bindgen(js_name = seat_lock_release)]
         pub fn let_go();
         fn seat_lock_ask(token: &str) -> u8;
@@ -87,7 +87,6 @@ mod web {
         /// Whether another tab took the seat of this page on purpose.
         #[wasm_bindgen(js_name = seat_stolen)]
         pub fn stolen() -> bool;
-        fn seat_lock_steal(token: &str);
         fn seat_has_locks() -> bool;
     }
 
@@ -95,11 +94,6 @@ mod web {
     /// the two would throw each other out.
     pub fn can_return() -> bool {
         seat_has_locks() && load().is_some()
-    }
-
-    /// Take the seat from the tab that plays in it, if one does.
-    pub fn steal(token: &SeatToken) {
-        seat_lock_steal(&token.to_hex());
     }
 
     /// Whether this page may play in the seat of `token`, or another tab does. `None` while the browser has not
@@ -121,12 +115,13 @@ mod web {
         Some((storage, origin))
     }
 
-    pub fn save(room: &str, token: &SeatToken) {
+    /// The room has let this page in. `take`: also from a tab that plays in this seat.
+    pub fn save(room: &str, token: &SeatToken, take: bool) {
         if let Some((storage, origin)) = storage_and_origin() {
             let body = format_record(room, token, &origin);
             let _ = storage.set_item(STORAGE_KEY, &body);
         }
-        seat_lock_hold(&token.to_hex());
+        seat_lock_hold(&token.to_hex(), take);
     }
 
     pub fn load() -> Option<(String, SeatToken)> {
@@ -165,7 +160,7 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    can_return, changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, steal, stolen,
+    can_return, changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, stolen,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -187,7 +182,7 @@ pub fn matches_session(room: &str, token: Option<&SeatToken>, watching: bool) ->
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-pub fn save(_room: &str, _token: &SeatToken) {}
+pub fn save(_room: &str, _token: &SeatToken, _take: bool) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 #[allow(dead_code)]
@@ -226,11 +221,14 @@ mod memory {
     thread_local! {
         static SEAT: RefCell<Option<(String, SeatToken)>> = const { RefCell::new(None) };
         pub static STOLEN: Cell<bool> = const { Cell::new(false) };
+        /// How often this page took the seat from others.
+        pub static TAKEN: Cell<u32> = const { Cell::new(0) };
         pub static CHANGED: Cell<bool> = const { Cell::new(false) };
         static GAVE_UP: RefCell<Option<SeatToken>> = const { RefCell::new(None) };
     }
 
-    pub fn save(room: &str, token: &SeatToken) {
+    pub fn save(room: &str, token: &SeatToken, take: bool) {
+        TAKEN.set(TAKEN.get() + u32::from(take));
         SEAT.set(Some((room.to_owned(), token.clone())));
     }
 
@@ -261,7 +259,9 @@ mod memory {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
-pub use memory::{CHANGED, STOLEN, changed, clear, gave_up, load, mark_gave_up, save, stolen};
+pub use memory::{
+    CHANGED, STOLEN, TAKEN, changed, clear, gave_up, load, mark_gave_up, save, stolen,
+};
 
 #[cfg(test)]
 mod tests {
@@ -272,7 +272,7 @@ mod tests {
     fn recovery_requires_this_tabs_playing_seat() {
         let mine = SeatToken([1; 16]);
         let other = SeatToken([2; 16]);
-        save("ABC234", &mine);
+        save("ABC234", &mine, false);
         assert!(matches_session("ABC234", Some(&mine), false));
         assert!(!matches_session("ABC234", Some(&mine), true));
         assert!(!matches_session("DEF567", Some(&mine), false));

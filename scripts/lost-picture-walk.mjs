@@ -11,6 +11,7 @@
 //   ui-walk.mjs --watching --lost-picture watching [--live] ...   a second tab of the same browser watches its own player
 //   ui-walk.mjs --watching --lost-picture one-tab [--live] ...    other tabs of the browser load while one plays: nobody takes its seat
 //   ui-walk.mjs --watching --lost-picture way-back ...             a tab in the Lab takes the seat, returns to it, and reads that the game is over
+//   ui-walk.mjs --watching --lost-picture way-back-trouble ...     a tab that can't reach the room asks for the seat, and two ask at once
 //   ui-walk.mjs --watching --lost-picture tab-races                 the same, each page stopped where the order of events matters
 //   ui-walk.mjs --watching --lost-picture gave-up [--live] ...    the same after the player gave up and looks on
 //
@@ -20,7 +21,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { acceptWelcome } from './welcome-e2e.mjs';
 import { join } from 'node:path';
 
-export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up', 'one-tab', 'way-back', 'tab-races'];
+export const PARTS = ['recovery', 'forever', 'host', 'late', 'out', 'watching', 'gave-up', 'one-tab', 'way-back', 'way-back-trouble', 'tab-races'];
 const COOLDOWN_MS = 120_000;
 const RESTORE_WINDOW_MS = 10_000;
 const RESTORE_AFTER_MS = 1_500;
@@ -616,17 +617,17 @@ const TIMES = `(() => {
 
 /** One tab plays. Others of the same browser load in every way there is, and the seat stays where it is. */
 async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot, live, pageUrl, pic, back }) {
-  const report = { part: back ? 'way-back' : 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
+  const report = { part: back || 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
   const seat = (await player.game()).your_seats;
-  const reconnects = (await player.game()).reconnects;
+  let reconnects = (await player.game()).reconnects;
   await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
   const raw = async (p, tag) => shot.raw(p, tag, (await send('Page.captureScreenshot', { format: 'png' }, p.sid)).data);
   const loaded = (p, old) => until(`${p.name} loaded`, async () => {
     if (old && await pic.origin(p) === old) return false;
     return p.eval(`!!window.__artificers_ui?.view()?.synced && !document.getElementById('artificers-loading') && Math.round(performance.now())`).catch(() => false);
   }, 60_000);
-  async function open(name) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context }, '');
+  async function open(name, newWindow = false) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context, newWindow }, '');
     const { sessionId: sid } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     const p = { ...tab, name, sid, targetId, eval: (e) => send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true }, sid).then((r) => {
       if (r.exceptionDetails) throw new Error('page error');
@@ -710,6 +711,53 @@ async function otherTabs({ player, host, tab, send, until, hit, log, phase, shot
       }
       await size(p, ...own);
       await sleep(1_000);
+    }
+    if (back === 'way-back-trouble') return trouble();
+    /** A press that can't reach the room, and two presses at once. Each tab has its own window, so all of them draw. */
+    async function trouble() {
+      const next = await open('next', true);
+      await leftAlone(next, null, 'a second tab');
+      await shows(next, 'beside the tab that plays');
+      phase('a tab without a connection asks for the seat');
+      await next.eval(`void (window.__WebSocket = window.WebSocket, window.WebSocket = new Proxy(window.WebSocket, { construct: (ws) => Reflect.construct(ws, ['ws://127.0.0.1:59999/']) }))`);
+      await push(next, BUTTON);
+      await until('the word about the failure', async () => Object.values((await next.snap()).nodes).some((n) => n.label === "Couldn't get back in. Try again."), 60_000);
+      await shows(next, 'after the failure');
+      await seated(player, 'plays on');
+      assert.equal((await player.game()).reconnects, reconnects, 'the player was thrown out');
+      phase('the connection of the player drops for a moment');
+      await player.eval('window.__roomSockets.at(-1).close()');
+      await until('the player connected again', async () => {
+        assert.equal((await player.snap()).active_screen, 'screen.match_hud', 'the player lost a running game');
+        return (await player.game()).reconnects === reconnects + 1;
+      }, 15_000);
+      await sleep(3_000);
+      await seated(player, 'after the drop');
+      reconnects = (await player.game()).reconnects;
+      const third = await open('third');
+      await leftAlone(third, null, 'a third tab');
+      await close(third);
+
+      phase('two tabs ask at the same time');
+      await next.eval('void (window.WebSocket = window.__WebSocket)');
+      const all = [player, next, tab];
+      let plays = player;
+      for (const round of [1, 2, 3, 4]) {
+        const two = all.filter((p) => p !== plays);
+        for (const p of two) await shows(p, `round ${round}`);
+        await Promise.all(two.map((p) => push(p, BUTTON)));
+        const inside = async () => { const at = await Promise.all(all.map(async (p) => [p, (await p.snap()).active_screen === 'screen.match_hud'])); return at.filter(([, yes]) => yes).map(([p]) => p); };
+        plays = await until(`round ${round}: one tab in the seat`, async () => {
+          const now = await inside();
+          if (now.length !== 1 || now[0] === plays) return false;
+          await sleep(4_000);
+          const then = await inside();
+          return then.length === 1 && then[0] === now[0] && then[0];
+        }, 40_000);
+        await seated(plays, `round ${round}`);
+        log(`round ${round}: ${(await Promise.all(all.map(state))).join(', ')}`);
+      }
+      console.log(`lost-picture: PASS ${JSON.stringify(report)}`);
     }
     phase('the tab that plays is replaced on purpose');
     await send('Page.bringToFront', {}, player.sid);
