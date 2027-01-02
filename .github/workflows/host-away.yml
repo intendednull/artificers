@@ -36,6 +36,27 @@ jobs:
           path: new
           retention-days: 2
 
+  page47:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v0.47.0
+          persist-credentials: false
+      - run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page47
+          path: out
+          retention-days: 2
+
   walk:
     name: ${{ matrix.page }} ${{ matrix.rule }} ${{ matrix.what }}
     needs: relay
@@ -43,7 +64,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         page: [live]
         rule: [keeps]
@@ -59,6 +80,64 @@ jobs:
           - {page: v48, rule: keeps, what: 'present:30'}
           - {page: v48, rule: keeps, what: 'present:150'}
           - {page: v48, rule: keeps, what: reload}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: ${{ matrix.page == 'v48' && '53230462007' || '53284068709' }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: new-relay
+          path: new
+      - if: matrix.page == 'v47'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: page47
+          path: page47
+      - name: Walk
+        shell: bash
+        env:
+          HOST_AWAY: ${{ matrix.what }}
+          HOST_RULE: ${{ matrix.rule }}
+          E2E_TIMEOUT_S: '1000'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':88'
+        run: |
+          set -o pipefail
+          if [ "$HOST_RULE" = keeps ]; then cp new/relay out/relay; fi
+          if [ -d page47 ]; then rm -rf out/dist; mv page47/dist out/dist; fi
+          chmod +x out/relay
+          export RELAY_BIN=$PWD/out/relay
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          nix develop .#browser --command node scripts/ui-walk.mjs --e2e --dist out/dist 2>&1 | tee walk.txt
+          grep -q 'host away: PASS' walk.txt
+      - name: What it saw
+        if: always()
+        run: |
+          grep -E '\[e2e|PASS|Error' walk.txt >> "$GITHUB_STEP_SUMMARY" || true
+
+  walk47:
+    name: ${{ matrix.page }} ${{ matrix.rule }} ${{ matrix.what }}
+    needs: [relay, page47]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
           - {page: v47, rule: keeps, what: 'present:30'}
           - {page: v47, rule: keeps, what: 'present:150'}
           - {page: v47, rule: keeps, what: reload}
@@ -85,8 +164,6 @@ jobs:
         with:
           name: page47
           path: page47
-          run-id: 53298376182
-          github-token: ${{ github.token }}
       - name: Walk
         shell: bash
         env:
