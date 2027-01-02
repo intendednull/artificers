@@ -361,6 +361,8 @@ pub struct UiModel {
     codex: Codex,
     lab_reset: u64,
     lab_signs: [hub::Sign; 2],
+    /// This device has not played many matches yet.
+    newcomer: bool,
     feedback_active: bool,
     /// Saved World Canvas maps (persisted).
     maps: Vec<docs::LevelDoc>,
@@ -524,6 +526,7 @@ impl UiModel {
             codex,
             lab_reset: 0,
             lab_signs: Default::default(),
+            newcomer: false,
             feedback_active: false,
             maps: Vec::new(),
             preferred_map: None,

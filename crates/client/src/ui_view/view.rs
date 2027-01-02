@@ -167,6 +167,10 @@ pub struct BuildCtx<'a> {
     pub rune_menu: Option<ui::RuneMenu>,
     pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
+    /// The card of the rune that a new book suggests.
+    pub suggested: Option<String>,
+    /// The points a new book still has, while it suggests one.
+    pub to_spend: Option<String>,
     /// A long spell: more and narrower cards on the rail.
     pub small_rail: bool,
     /// Desktop Runic Anvil adjustment controls (`tune_*`, `mat_param`, `shape`) are sharing the row.
@@ -7966,7 +7970,9 @@ fn widget_styled(
             e.insert(Hit::Blocker);
         }
     }
-    let _ = t;
+    if ctx.suggested.as_deref() == Some(id.as_str()) {
+        e.with_children(|card| craft::corners(card, t.amber));
+    }
 }
 
 /// Pass the gold action from Mark Ready to Start Match as the room becomes ready.

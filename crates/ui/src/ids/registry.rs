@@ -183,6 +183,7 @@ pub const BTN_CRAFT_ADD_RUNE: FixedId = FixedId("btn.craft.add_rune");
 pub const BTN_CRAFT_TRY_SWAP: FixedId = FixedId("btn.craft.try_swap");
 pub const SELECT_COMBO_RUNE: FixedId = FixedId("select.combo.rune");
 pub const BTN_CRAFT_COMBOS: FixedId = FixedId("btn.craft.combos");
+pub const BTN_CRAFT_SUGGEST: FixedId = FixedId("btn.craft.suggest");
 pub const BTN_CRAFT_RAIL_COMBOS: FixedId = FixedId("btn.craft.rail_combos");
 pub const BTN_COMBO_MINE: FixedId = FixedId("btn.combo.mine");
 pub const BTN_COMBO_A: FixedId = FixedId("btn.combo.a");
@@ -874,6 +875,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_CRAFT_TRY_SWAP,
     SELECT_COMBO_RUNE,
     BTN_CRAFT_COMBOS,
+    BTN_CRAFT_SUGGEST,
     BTN_CRAFT_RAIL_COMBOS,
     BTN_COMBO_MINE,
     BTN_COMBO_A,
