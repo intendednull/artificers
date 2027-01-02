@@ -64,10 +64,13 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 1
       matrix:
-        group: [turns-out]
-        try: [1, 2, 3]
+        include:
+          - {group: watching-live, try: idle, idle: '1'}
+          - {group: turns-out, try: 1}
+          - {group: turns-out, try: 2}
+          - {group: turns-out, try: 3}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,6 +93,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           DISPLAY: ':92'
           GROUP: ${{ matrix.group }}
+          IDLE_TAB: ${{ matrix.idle }}
         run: |
           chmod +x out/relay
           export RELAY_BIN="$PWD/out/relay"

@@ -356,7 +356,26 @@ export async function walkLostPicture({ host, guest, send, shotDir, live, part, 
     assert.equal(await hp(), 0);
     // Through the turns of the two who are left. A turn can take 25 seconds on a slow runner.
     const since = Date.now();
+    let tracing = true;
+    // Whose turn it is on each page and how fast each page plays, so that a long turn explains itself.
+    const trace = (async () => {
+      const was = new Map();
+      while (tracing) {
+        for (const [p, g] of [[A, await A.game('state')], [B, await B.game('state')]]) {
+          const now = `turn ${g.turn} seat ${g.active_seat} ${g.phase} ${g.driver}`;
+          const before = was.get(p.name);
+          if (before?.now === now) continue;
+          const t = Date.now();
+          const speed = before ? `, before that ${g.tick - before.tick} ticks in ${secs(t - before.t)} s` : '';
+          log(`${p.name}: ${now}, tick ${g.tick}, left ${g.ticks_left}, hashes ${g.hashes}${speed}`);
+          was.set(p.name, { now, t, tick: g.tick });
+        }
+        await sleep(150);
+      }
+    })();
+    trace.catch(() => {});
     await agree(Math.max(...before.map(at)) + 2, 150_000);
+    tracing = false;
     report.out.two_turns_s = secs(Date.now() - since);
     await shot(A, 'out-goes-on');
   } else if (part === 'forever') {
@@ -464,6 +483,24 @@ export async function watchingTab({ host, player, tab, send, until, hit, phase, 
   await until('the match', async () => (await all((p) => p.game())).every((g) => g.running));
   const owns = (p) => p.eval("localStorage.getItem('artificers.seat.v1') !== null");
   await until('the seat in the shared storage', () => owns(tab));
+  if (process.env.IDLE_TAB === '1') {
+    phase('the second tab stands idle in the Lab and is reloaded by hand');
+    const look = async (p) => {
+      const [g, s] = [await p.game().catch(() => null), await p.snap().catch(() => null)];
+      return s && JSON.stringify({ screen: s.active_screen, seats: g?.your_seats ?? null, running: g?.running, reconnects: g?.reconnects ?? 0,
+        transport: s.nodes['hud.net.transport']?.value?.split(' ')[0], toast: Object.entries(s.nodes).filter(([k]) => k.startsWith('toast.')).map(([, n]) => n.label) });
+    };
+    const was = {};
+    const show = async () => { for (const p of [player, tab]) { const now = await look(p); if (now && now !== was[p.name]) { was[p.name] = now; log(`IDLE ${p.name}: ${now}`); } } };
+    await show();
+    await frames(tab, 4);
+    await shot(tab, 'idle-before');
+    await tab.send('Page.reload');
+    log('IDLE reloaded');
+    for (const end = Date.now() + 40_000; Date.now() < end; await sleep(200)) await show();
+    for (const p of [player, tab]) await shot.raw(p, 'idle-after', (await p.send('Page.captureScreenshot', { format: 'png' })).data);
+    return;
+  }
   phase('watch the other tab');
   await hit(tab, 'btn.party.watch');
   const watching = () => until('the tab watching', async () => {
