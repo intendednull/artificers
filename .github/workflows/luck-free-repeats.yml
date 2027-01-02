@@ -1,0 +1,178 @@
+name: Luck-free Live walks 10x repeats
+
+on:
+  push:
+    branches: [wip/luck-free-repeats]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  ARTIFICERS_NO_AUDIO: '1'
+  UI_WALK_MESA: '1'
+  LP_NUM_THREADS: '4'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  WEB_RUN: '53263217241'
+
+jobs:
+  local-live-10x:
+    name: Local Live 10x + full friends
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: ${{ env.WEB_RUN }}
+          github-token: ${{ github.token }}
+      - name: 10x phone and desktop local Live suites + full friends parts
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x out/relay
+          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          export DISPLAY=:92
+          mkdir -p out/repeat-logs
+
+          echo "=== 10x phone local Live suites (suite_g_live_trial_phone, suite_i_live_respawn_pick_phone) ==="
+          for i in $(seq 1 10); do
+            echo "--- phone local repeat $i/10 ---"
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --mobile --suites-only \
+              tests/ui/mobile/real/suite_g_live_trial_phone.json \
+              tests/ui/mobile/real/suite_i_live_respawn_pick_phone.json \
+              2>&1 | tee "out/repeat-logs/phone-local-$i.log"
+          done
+          echo "PASS phone local Live suites: 10/10" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          echo "=== 10x desktop local Live suites (suite_f_live_trial, suite_h_live_respawn_pick) ==="
+          for i in $(seq 1 10); do
+            echo "--- desktop local repeat $i/10 ---"
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --suites-only \
+              tests/ui/real/suite_f_live_trial.json \
+              tests/ui/real/suite_h_live_respawn_pick.json \
+              2>&1 | tee "out/repeat-logs/desktop-local-$i.log"
+          done
+          echo "PASS desktop local Live suites: 10/10" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          kill "$XVFB_PID" 2>/dev/null || true
+          echo "=== Full friends and friends-phone parts ==="
+          RELAY_BIN=$PWD/out/relay nix develop .#browser --command \
+            node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part friends friends-phone \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fail-local-live-10x
+          path: out
+          retention-days: 3
+
+  friends-live-10x:
+    name: Friends Live 10x (desktop + phone)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: ${{ env.WEB_RUN }}
+          github-token: ${{ github.token }}
+      - name: 10x friends Live desktop + 10x friends Live phone
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x out/relay
+          "$XVFB" :93 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          export DISPLAY=:93
+          export RELAY_BIN=$PWD/out/relay
+          mkdir -p out/repeat-logs
+
+          echo "=== 10x friends Live desktop ==="
+          for i in $(seq 1 10); do
+            echo "--- friends Live desktop repeat $i/10 ---"
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shared-lab --watching --live \
+              2>&1 | tee "out/repeat-logs/friends-desktop-$i.log"
+          done
+          echo "PASS friends Live desktop: 10/10" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          echo "=== 10x friends Live phone ==="
+          for i in $(seq 1 10); do
+            echo "--- friends Live phone repeat $i/10 ---"
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shared-lab --watching --live \
+              --mobile --size 800x360 --safe-area 0,44,16,44 \
+              2>&1 | tee "out/repeat-logs/friends-phone-$i.log"
+          done
+          echo "PASS friends Live phone: 10/10" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fail-friends-live-10x
+          path: out/repeat-logs
+          retention-days: 3
+
+  e2e-live-10x:
+    name: E2E Live (--e2e --live) 10x
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: ${{ env.WEB_RUN }}
+          github-token: ${{ github.token }}
+      - name: 10x relay --e2e --live
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x out/relay
+          "$XVFB" :94 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          export DISPLAY=:94
+          export RELAY_BIN=$PWD/out/relay
+          mkdir -p out/repeat-logs
+
+          echo "=== 10x --e2e --live ==="
+          for i in $(seq 1 10); do
+            echo "--- e2e-live repeat $i/10 ---"
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --e2e --live \
+              2>&1 | tee "out/repeat-logs/e2e-live-$i.log"
+          done
+          echo "PASS e2e-live (--e2e --live): 10/10" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fail-e2e-live-10x
+          path: out/repeat-logs
+          retention-days: 3
