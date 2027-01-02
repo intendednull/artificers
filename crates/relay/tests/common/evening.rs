@@ -865,6 +865,45 @@ impl EveningDriver {
         Ok(())
     }
 
+    /// Two players, a map of their own, and both are gone. `Err((true, _))`: the relay made no room.
+    /// `Err((false, _))`: it did, but didn't take the map.
+    #[allow(dead_code)] // Only for [`run_child_abandoned`].
+    fn abandon_lobby(&mut self, map_bytes: usize) -> Result<(), (bool, String)> {
+        let host_ip = self.next_ip();
+        let code =
+            post_json_str(self.addr, "/api/rooms", &host_ip, "room").map_err(|e| (true, e))?;
+        let room = RoomCode(code);
+        let fail = |e: String| (false, e);
+        let (mut host, _) =
+            (self.join_player(&room, &host_ip, "Mara", None, None)).map_err(fail)?;
+        let ip = self.next_ip();
+        let (friend, _) = (self.join_player(&room, &ip, "Ben", None, None)).map_err(fail)?;
+        let map: Vec<u8> = (0..map_bytes.div_ceil(8))
+            .flat_map(|_| self.rng.next_u64().to_le_bytes())
+            .take(map_bytes)
+            .collect();
+        let hash = BlobHash::of(&map);
+        for (i, chunk) in map.chunks(proto::room::BLOB_CHUNK).enumerate() {
+            let piece = ClientMsg::Blob {
+                hash,
+                offset: (i * proto::room::BLOB_CHUNK) as u32,
+                bytes: chunk.to_vec(),
+            };
+            send_bin(&mut host.ws, "abandoned_map", &encode(&piece)).map_err(fail)?;
+        }
+        let level = ClientMsg::Lobby(LobbyOp::SetLevel(hash));
+        send_bin(&mut host.ws, "abandoned_level", &encode(&level)).map_err(fail)?;
+        // An error before it means that the map didn't fit.
+        let taken = recv_room(&mut host.ws, "abandoned_wait", |m| match m {
+            ServerMsg::Error { code } => Some(Err(format!("{code:?}"))),
+            ServerMsg::LobbyState(l) if l.level == Some(hash) => Some(Ok(())),
+            _ => None,
+        });
+        host.ws.abort();
+        friend.ws.abort();
+        taken.and_then(|r| r).map_err(fail)
+    }
+
     pub fn run_cycle(
         &mut self,
         stats: &mut WaveStats,
@@ -1048,12 +1087,8 @@ fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("bind port: {e}"))
 }
 
-pub fn run_child_evening(
-    relay_bin: &Path,
-    seed: u64,
-    waves: usize,
-    cycles_per_wave: usize,
-) -> Result<(), String> {
+/// The unmodified relay as a process of its own, so that its memory is only its own.
+fn start_child(relay_bin: &Path, seed: u64) -> Result<(ChildGuard, SocketAddr), String> {
     let port = free_port()?;
     let internal_port = free_port()?;
     let dir = std::env::temp_dir().join(format!(
@@ -1076,8 +1111,6 @@ pub fn run_child_evening(
         .stderr(Stdio::from(log))
         .spawn()
         .map_err(|e| format!("spawn {}: {e}", relay_bin.display()))?;
-    let pid = child.id();
-    let pid_str = pid.to_string();
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
 
     let boot = Instant::now();
@@ -1092,11 +1125,21 @@ pub fn run_child_evening(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _guard = ChildGuard { child, dir };
+    Ok((ChildGuard { child, dir }, addr))
+}
+
+pub fn run_child_evening(
+    relay_bin: &Path,
+    seed: u64,
+    waves: usize,
+    cycles_per_wave: usize,
+) -> Result<(), String> {
+    let (guard, addr) = start_child(relay_bin, seed)?;
+    let pid_str = guard.child.id().to_string();
 
     let init = sample_proc(&pid_str);
     eprintln!(
-        "=== relay_evening child-process pid={pid} addr={addr} seed={seed} waves={waves} cycles_per_wave={cycles_per_wave} ==="
+        "=== relay_evening child-process pid={pid_str} addr={addr} seed={seed} waves={waves} cycles_per_wave={cycles_per_wave} ==="
     );
     eprintln!(
         "wave=0 rooms_cum=0 parties_cum=0 rss_kib={} data_kib={} hwm_kib={} threads={} fds={} sockets={}",
@@ -1115,8 +1158,10 @@ pub fn run_child_evening(
 
     for wave in 1..=waves {
         let mut stats = WaveStats::default();
+        let mut peak_rooms = 0;
         for _ in 0..cycles_per_wave {
             driver.run_cycle(&mut stats, &mut || 0)?;
+            peak_rooms = peak_rooms.max(healthz_u64(&healthz(addr)?, "rooms"));
         }
         total_rooms += stats.rooms_created;
         total_parties += stats.parties_created;
@@ -1138,7 +1183,8 @@ pub fn run_child_evening(
         std::thread::sleep(Duration::from_millis(250));
         let p = sample_proc(&pid_str);
         eprintln!(
-            "wave={wave} rooms_cum={total_rooms} parties_cum={total_parties} watchers={} reloads={} drops={} rss_kib={} data_kib={} hwm_kib={} threads={} fds={} sockets={} hz_rooms={} hz_parties={} hz_sockets={} join_p50_us={} join_p99_us={} input_p50_us={} input_p99_us={}",
+            "wave={wave} peak_rooms={peak_rooms} expired_after_s={} rooms_cum={total_rooms} parties_cum={total_parties} watchers={} reloads={} drops={} rss_kib={} data_kib={} hwm_kib={} threads={} fds={} sockets={} hz_rooms={} hz_parties={} hz_sockets={} join_p50_us={} join_p99_us={} input_p50_us={} input_p99_us={}",
+            expire.elapsed().as_secs(),
             stats.watchers_joined,
             stats.reloads,
             stats.silent_drops,
@@ -1171,5 +1217,87 @@ pub fn run_child_evening(
         slope_per_100(&sock_pts),
         slope_per_100(&fd_pts),
     );
+    Ok(())
+}
+
+/// Lobbies made one after the other, whose two players then vanish without a word.
+#[allow(dead_code)] // The example in `harness` shares this file and has no use for it.
+pub struct Abandoned {
+    pub every: Duration,
+    pub during: Duration,
+    /// Size of each lobby's own map.
+    pub map_bytes: usize,
+}
+
+/// What a relay needs for abandoned lobbies, and whether it gives everything back.
+#[allow(dead_code)]
+pub fn run_child_abandoned(relay_bin: &Path, seed: u64, plan: &Abandoned) -> Result<(), String> {
+    let (guard, addr) = start_child(relay_bin, seed)?;
+    let pid = guard.child.id().to_string();
+    let mut driver = EveningDriver::new(addr, seed);
+    let before = sample_proc(&pid);
+    let began = Instant::now();
+    let (mut made, mut no_room, mut no_map) = (0u64, 0u64, 0u64);
+    let (mut peak_rooms, mut peak_rss, mut next_line) = (0, 0, 0);
+    let mut last_trouble = String::new();
+    let mut look = |made: u64, no_room: u64, no_map: u64| -> Result<u64, String> {
+        let rooms = healthz_u64(&healthz(addr)?, "rooms");
+        let rss = sample_proc(&pid).vm_rss_kib;
+        peak_rooms = peak_rooms.max(rooms);
+        peak_rss = peak_rss.max(rss);
+        let at = began.elapsed().as_secs();
+        if at >= next_line {
+            next_line = at + 30;
+            eprintln!(
+                "at_s={at} made={made} no_room={no_room} no_map={no_map} rooms={rooms} rss_kib={rss}"
+            );
+        }
+        Ok(rooms)
+    };
+    while began.elapsed() < plan.during {
+        let due = began + plan.every * (made + no_room) as u32;
+        while Instant::now() < due {
+            look(made, no_room, no_map)?;
+            std::thread::sleep(
+                Duration::from_millis(250).min(due.saturating_duration_since(Instant::now())),
+            );
+        }
+        match driver.abandon_lobby(plan.map_bytes) {
+            Ok(()) => made += 1,
+            Err((true, _)) => no_room += 1,
+            Err((false, why)) => {
+                made += 1;
+                no_map += 1;
+                last_trouble = why;
+            }
+        }
+        look(made, no_room, no_map)?;
+    }
+    let stopped = Instant::now();
+    while look(made, no_room, no_map)? > 0 {
+        if stopped.elapsed() > Duration::from_secs(720) {
+            return Err("the lobbies never closed".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let closed_after = stopped.elapsed().as_secs();
+    std::thread::sleep(Duration::from_secs(2));
+    let hz = healthz(addr)?;
+    let after = sample_proc(&pid);
+    eprintln!(
+        "summary abandoned map_bytes={} every_ms={} made={made} no_room={no_room} no_map={no_map} peak_rooms={peak_rooms} rss_before_kib={} peak_rss_kib={peak_rss} hwm_kib={} rss_after_kib={} closed_after_s={closed_after} rooms={} sockets={} fds_before={} fds_after={} last_trouble={last_trouble:?}",
+        plan.map_bytes,
+        plan.every.as_millis(),
+        before.vm_rss_kib,
+        after.vm_hwm_kib,
+        after.vm_rss_kib,
+        healthz_u64(&hz, "rooms"),
+        healthz_u64(&hz, "sockets"),
+        before.open_fds,
+        after.open_fds,
+    );
+    if healthz_u64(&hz, "sockets") > 0 || after.open_sockets > before.open_sockets + 1 {
+        return Err(format!("sockets left: {hz:?}, {after:?}"));
+    }
     Ok(())
 }

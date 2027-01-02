@@ -15,7 +15,7 @@ mod evening;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use evening::{EveningDriver, WaveStats, pct, sample_proc, slope_per_100};
+use evening::{Abandoned, EveningDriver, WaveStats, pct, sample_proc, slope_per_100};
 use relay::rooms::AWAY_LOBBY_TTL_MS;
 use relay::siblings::Siblings;
 use relay::{Config, Relay};
@@ -101,10 +101,12 @@ fn run_in_process_evening(
 
     for wave in 1..=waves {
         let mut stats = WaveStats::default();
+        let mut peak_rooms = 0;
         for _ in 0..cycles_per_wave {
             driver
                 .run_cycle(&mut stats, &mut || relay.history_bytes())
                 .unwrap_or_else(|e| panic!("wave {wave} seed {seed}: {e}"));
+            peak_rooms = peak_rooms.max(relay.rooms().0);
         }
         total_rooms += stats.rooms_created;
         total_parties += stats.parties_created;
@@ -149,7 +151,8 @@ fn run_in_process_evening(
         assert_eq!(hist_b, 0, "wave {wave}: leaked history bytes");
 
         eprintln!(
-            "wave={wave} rooms_cum={total_rooms} parties_cum={total_parties} watchers={} reloads={} drops={} peak_hist_b={} rss_kib={} data_kib={} fds={} proc_socks={} relay_socks={} rooms={} parties={} hist_b={} lim_entries={} tasks={} join_p50_us={} join_p99_us={} input_p50_us={} input_p99_us={}",
+            "wave={wave} peak_rooms={peak_rooms} hwm_kib={} rooms_cum={total_rooms} parties_cum={total_parties} watchers={} reloads={} drops={} peak_hist_b={} rss_kib={} data_kib={} fds={} proc_socks={} relay_socks={} rooms={} parties={} hist_b={} lim_entries={} tasks={} join_p50_us={} join_p99_us={} input_p50_us={} input_p99_us={}",
+            p.vm_hwm_kib,
             stats.watchers_joined,
             stats.reloads,
             stats.silent_drops,
@@ -268,6 +271,30 @@ fn relay_evening_long_seed_2() {
 fn relay_evening_child_process_isolated() {
     evening::run_child_evening(Path::new(env!("CARGO_BIN_EXE_relay")), 303, 4, 60)
         .expect("child evening soak");
+}
+
+/// A lobby every second for seven minutes, each with a map of ordinary size.
+#[test]
+#[ignore = "abandoned lobbies in real time (~17 min)"]
+fn relay_evening_abandoned_lobbies() {
+    let plan = Abandoned {
+        every: Duration::from_secs(1),
+        during: Duration::from_secs(420),
+        map_bytes: 24 << 10,
+    };
+    evening::run_child_abandoned(Path::new(env!("CARGO_BIN_EXE_relay")), 404, &plan).unwrap();
+}
+
+/// A lobby every six seconds, each with the largest map there can be.
+#[test]
+#[ignore = "abandoned lobbies in real time (~17 min)"]
+fn relay_evening_abandoned_lobbies_with_large_maps() {
+    let plan = Abandoned {
+        every: Duration::from_secs(6),
+        during: Duration::from_secs(420),
+        map_bytes: proto::room::MAX_BLOB_BYTES,
+    };
+    evening::run_child_abandoned(Path::new(env!("CARGO_BIN_EXE_relay")), 505, &plan).unwrap();
 }
 
 #[test]
