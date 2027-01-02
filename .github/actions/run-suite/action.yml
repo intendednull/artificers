@@ -5,9 +5,6 @@ inputs:
   part:
     description: Suite part name from scripts/full-suites.mjs
     required: true
-  ref:
-    description: Optional commit or branch to check out before running (empty keeps the current checkout)
-    default: ''
   web-run:
     description: Optional finished run id whose web artifact to download instead of this run's
     default: ''
@@ -15,11 +12,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: inputs.ref != ''
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ inputs.ref }}
-        persist-credentials: false
     - if: inputs.web-run == ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
