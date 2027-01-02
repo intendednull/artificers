@@ -111,14 +111,17 @@ impl std::fmt::Debug for TurnLog {
     }
 }
 impl TurnLog {
-    /// `false` if the entry is larger than a page. No room makes such a one.
+    /// `false` if the entry would need a page beyond `limit`, or is larger than one. Then nothing changes.
     #[must_use]
-    pub(crate) fn push(&mut self, entry: &LogEntry) -> bool {
+    pub(crate) fn push(&mut self, entry: &LogEntry, limit: usize) -> bool {
         let bytes = crate::encode(entry);
         if bytes.is_empty() || bytes.len() > DATA - 2 {
             return false;
         }
         if !self.pages.last_mut().is_some_and(|p| p.append(&bytes)) {
+            if self.bytes() + PAGE_BYTES > limit {
+                return false;
+            }
             let mut page = Page::new(self.len as Seq);
             if !page.append(&bytes) {
                 return false;
@@ -167,7 +170,7 @@ impl<'de> Deserialize<'de> for TurnLog {
                 use serde::de::Error;
                 let mut log = TurnLog::default();
                 while let Some(entry) = seq.next_element::<LogEntry>()? {
-                    if !log.push(&entry) {
+                    if !log.push(&entry, crate::room::MAX_MOVED_TURN_LOG_BYTES) {
                         return Err(A::Error::custom("invalid log entry"));
                     }
                 }
@@ -558,7 +561,7 @@ mod tests {
         assert_eq!(log.len(), entries.len());
         assert!(crate::encode(&log) == before);
         let mut pushed = TurnLog::default();
-        assert!(entries.iter().all(|e| pushed.push(e)));
+        assert!(entries.iter().all(|e| pushed.push(e, usize::MAX)));
         assert!(crate::encode(&pushed) == before);
         for from in (0..entries.len()).step_by(97).chain([entries.len()]) {
             let rest: Vec<LogEntry> = log.iter(from).collect();

@@ -7,10 +7,27 @@ use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The logs of all turn-based matches on a Machine, and of those from one address.
-pub(crate) const TURN_LOG_BYTES: usize = 32 << 20;
+///
+/// Everything a Machine of 256 MiB can hold at once, measured by `room_share_combined_resident_size`:
+///
+/// | MiB | |
+/// | ---: | :--- |
+/// | 32 | files |
+/// | 9 | a small map for every other room |
+/// | 12 | history of real-time rooms |
+/// | 8 | snapshots |
+/// | 24 | logs of matches in turns |
+/// | 40 | waiting for 1,500 room sockets |
+/// | 40 | their control messages, and 1,000 party sockets |
+/// | 20 | the process itself |
+/// | **185** | |
+/// | 16 | rooms on the move ([`crate::rooms::HANDOFF_BUDGET_BYTES`]) |
+/// | 12 | one of them being unpacked |
+/// | **213** | |
+pub(crate) const TURN_LOG_BYTES: usize = 24 << 20;
 const TURN_LOG_MIB_PER_ADDRESS: usize = 8;
 /// With less than this left there are no new rooms: it is for the matches that are on.
-const TURN_LOG_LOW: usize = 8 << 20;
+const TURN_LOG_LOW: usize = 4 << 20;
 /// Per-room baseline allowance for a map, independent of the shared file pool.
 pub(crate) const ROOM_MAP_FLOOR: usize = 32 << 10;
 

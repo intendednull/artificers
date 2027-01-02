@@ -78,11 +78,21 @@ const MAX_EARLY_INPUTS: usize = MAX_EARLY_TICKS.div_ceil(BATCH_TICKS) + 20;
 const MAX_EARLY_TICKS: usize = crate::lockstep::MAX_UNCONFIRMED_TICKS;
 /// Late disagreements a room remembers, each of them once.
 const MAX_DESYNCS: usize = 64;
-/// The most that a turn-based match may keep for its log and for input ahead of its turn: more than two hours of
-/// moves without a pause. Then it ends without a result.
+/// The longest log of a turn-based match: more than two hours of moves without a pause. Then the match ends without
+/// a result.
 pub const MAX_TURN_LOG_BYTES: usize = 4 << 20;
-/// What a turn-based match has for itself from its start to its end, whatever the others use. Without it, it
-/// doesn't start.
+/// A match may come from another server with a longer one, up to this. It goes on with what it has.
+pub const MAX_MOVED_TURN_LOG_BYTES: usize = 8 << 20;
+/// Space beside the log of every match for input ahead of its turn. Only three seats can have any: with four players
+/// who disagree about the next turn, no majority is left, and the match is over.
+pub const HELD_INPUT_BYTES: usize = 112 << 10;
+const _: () = assert!(
+    3 * (MAX_EARLY_INPUTS * size_of::<(ConnId, SeatId, crate::Frames)>()
+        + MAX_EARLY_TICKS * size_of::<(sim::TickInput, u16)>())
+        <= HELD_INPUT_BYTES
+);
+/// What a turn-based match has for itself from its start to its end, whatever the others use, [`HELD_INPUT_BYTES`]
+/// included. Without it, it doesn't start.
 pub const TURN_LOG_RESERVE: usize = 256 << 10;
 /// Turn-hash records kept for late desync detection.
 const HASH_TURNS_KEPT: u32 = 4;
@@ -397,7 +407,9 @@ pub struct RoomCore {
     pub(crate) llm_think_s: u16,
     pub(crate) phase: Phase,
     log: TurnLog,
+    /// What the log may grow to now, and at most.
     log_limit: usize,
+    log_cap: usize,
     pub(crate) blobs: Vec<(BlobHash, Vec<u8>)>,
     blob_bytes: usize,
     /// Every recorded desync: `(turn, connection)`.
@@ -432,6 +444,7 @@ impl RoomCore {
             phase: Phase::Lobby,
             log: TurnLog::default(),
             log_limit: MAX_TURN_LOG_BYTES,
+            log_cap: MAX_TURN_LOG_BYTES,
             blobs: Vec::new(),
             blob_bytes: 0,
             desyncs: Vec::new(),
@@ -477,27 +490,27 @@ impl RoomCore {
         self.log.iter(0).collect()
     }
 
-    /// Host-owned limit for [`Self::turn_bytes`].
-    pub fn set_turn_log_limit(&mut self, limit: usize) {
-        self.log_limit = limit.min(MAX_TURN_LOG_BYTES);
+    /// Host-owned space for a turn-based match: its log, and [`HELD_INPUT_BYTES`].
+    pub fn set_turn_space(&mut self, bytes: usize) {
+        self.log_limit = bytes.saturating_sub(HELD_INPUT_BYTES).min(self.log_cap);
     }
 
-    /// Memory for the log of a turn-based match and for input ahead of its turn.
-    pub fn turn_bytes(&self) -> usize {
-        let early = match &self.phase {
-            Phase::Playing(p) => p.early.iter().map(|(_, _, f)| held_bytes(f)).sum(),
-            _ => 0,
-        };
-        self.log.bytes() + early
+    /// The most of it that this room can use.
+    pub fn max_turn_space(&self) -> usize {
+        self.log_cap + HELD_INPUT_BYTES
     }
 
-    /// What the host keeps for [`Self::turn_bytes`] until the next pass.
+    /// What the host keeps for this room until it asks again.
     pub fn turn_reserve(&self) -> usize {
-        let least = match &self.phase {
-            Phase::Playing(_) => TURN_LOG_RESERVE,
-            _ => 0,
-        };
-        self.turn_bytes().max(least)
+        match &self.phase {
+            Phase::Playing(_) => (self.log.bytes() + HELD_INPUT_BYTES).max(TURN_LOG_RESERVE),
+            _ => self.log.bytes(),
+        }
+    }
+
+    /// Memory for the log of a turn-based match.
+    pub fn turn_log_bytes(&self) -> usize {
+        self.log.bytes()
     }
 
     /// No connections left: the host may drop the room.
@@ -564,28 +577,29 @@ impl RoomCore {
             Phase::Over(outcome) => HandoffPhase::Over(*outcome),
             Phase::Desynced(t) => HandoffPhase::Desynced(*t),
         };
-        let body = HandoffBody {
-            creator: self.creator.clone(),
-            ticket: self.ticket.clone(),
-            watch_key: self.watch_key.clone(),
-            room: self.cfg.room.clone(),
+        let body = HandoffRef {
+            creator: &self.creator,
+            ticket: &self.ticket,
+            watch_key: &self.watch_key,
+            room: &self.cfg.room,
             sim_id: self.cfg.sim_id,
             seats,
-            config: self.config.clone(),
+            config: &self.config,
             level: self.level,
             admin: self.admin,
             llm_think_s: self.llm_think_s,
             phase,
-            log: self.log.clone(),
-            blobs: self.blobs.clone(),
+            log: &self.log,
+            blobs: &self.blobs,
         };
-        let encoded = encode(&body);
-        let mut out = Vec::with_capacity(HANDOFF_HEADER_LEN + encoded.len());
+        // Written once, straight to where it stays: a server that closes has no space for copies.
+        let size = self.blob_bytes + self.log.bytes() + self.history_bytes() + (32 << 10);
+        let mut out = Vec::with_capacity(HANDOFF_HEADER_LEN + size);
         out.extend_from_slice(&HANDOFF_MAGIC);
         out.extend_from_slice(&HANDOFF_VERSION.to_le_bytes());
         out.extend_from_slice(&PROTO_VERSION.to_le_bytes());
-        out.extend_from_slice(&encoded);
-        out
+        // Serialising owned data into a Vec cannot fail.
+        postcard::to_extend(&body, out).unwrap_or_default()
     }
 
     /// Rebuilds a room from [`RoomCore::export`] bytes at `now` (tech §4.5). Every seat starts
@@ -785,8 +799,9 @@ impl RoomCore {
             admin: body.admin,
             llm_think_s,
             phase,
+            log_limit: body.log.bytes().max(MAX_TURN_LOG_BYTES),
+            log_cap: body.log.bytes().max(MAX_TURN_LOG_BYTES),
             log: body.log,
-            log_limit: MAX_TURN_LOG_BYTES,
             blobs: body.blobs,
             blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
@@ -887,7 +902,7 @@ impl RoomCore {
                 bytes,
             } => self.blob(from, hash, offset, bytes, &mut out),
             ClientMsg::Input { seat, turn, frames } => {
-                self.input(from, seat, turn, frames, &mut out)
+                self.input(now, from, seat, turn, frames, &mut out)
             }
             ClientMsg::TurnHash(th) => self.turn_hash(now, from, th, &mut out),
             ClientMsg::Concede(seat) => self.concede(now, from, seat, &mut out),
@@ -992,7 +1007,7 @@ impl RoomCore {
                     {
                         self.mark_forfeited(now);
                     }
-                    self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), &mut out);
+                    self.append(now, LogEntry::Ctl(Ctl::SeatLeft(seat)), &mut out);
                 }
             }
             // Built-in bots keep a live driver rather than forfeiting.
@@ -1014,7 +1029,7 @@ impl RoomCore {
             };
             if let Some(seat) = active_away {
                 self.mark_forfeited(now);
-                self.append(LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
+                self.append(now, LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
             }
             let deadline_seat = match &self.phase {
                 Phase::Playing(p) if !p.forfeited && p.deadline.is_some_and(|d| now >= d) => {
@@ -1024,7 +1039,7 @@ impl RoomCore {
             };
             if let Some(seat) = deadline_seat {
                 self.mark_forfeited(now);
-                self.append(LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
+                self.append(now, LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
             }
             let mut close_missing = Vec::new();
             if let Phase::Playing(p) = &mut self.phase
@@ -1067,11 +1082,6 @@ impl RoomCore {
             }
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
-            if let Phase::Playing(p) = &self.phase
-                && self.log.bytes() > self.log_limit
-            {
-                self.no_contest(now, p.turn, &mut out);
-            }
         } else if matches!(self.phase, Phase::Lobby) {
             self.replace_gone_admin(now, &mut out);
             self.free_away_seats(now, &mut out);
@@ -2054,11 +2064,14 @@ impl RoomCore {
         out.push(Out::Send(to, ServerMsg::LobbyState(lobby)));
     }
 
-    fn append(&mut self, entry: LogEntry, out: &mut Vec<Out>) {
-        let seq = self.log.len() as Seq; // bounded by the log's limit
-        if !self.log.push(&entry) {
-            // Without this entry the log is worth nothing. The match ends on the next tick.
-            self.log_limit = 0;
+    /// Adds to the log of a running match and sends it to everybody. Without space for it the match is over.
+    fn append(&mut self, now: u64, entry: LogEntry, out: &mut Vec<Out>) {
+        let Phase::Playing(p) = &self.phase else {
+            return;
+        };
+        let (turn, seq) = (p.turn, self.log.len() as Seq); // bounded by the log's limit
+        if !self.log.push(&entry, self.log_limit) {
+            return self.no_contest(now, turn, out);
         }
         let msg = ServerMsg::Log { seq, entry };
         for c in &mut self.conns {
@@ -2351,7 +2364,7 @@ impl RoomCore {
         if self.config.mode == MatchMode::Live {
             return self.start_live_trial(now, from, fresh, out);
         }
-        if self.log_limit < TURN_LOG_RESERVE {
+        if self.log_limit < TURN_LOG_RESERVE - HELD_INPUT_BYTES {
             return err(out, from, ErrorCode::CannotStart);
         }
         let n = self.seats.len();
@@ -2407,7 +2420,7 @@ impl RoomCore {
         };
         play.deadline = self.turn_deadline(now, play.active);
         self.phase = Phase::Playing(play);
-        self.append(LogEntry::Start(start), out);
+        self.append(now, LogEntry::Start(start), out);
         self.broadcast_lobby(out);
     }
 
@@ -2593,6 +2606,7 @@ impl RoomCore {
 
     fn input(
         &mut self,
+        now: u64,
         from: ConnId,
         seat: SeatId,
         turn: Turn,
@@ -2624,15 +2638,12 @@ impl RoomCore {
                 .and_then(|h| h.next_seat);
             let held = p.early.iter().filter(|(_, s, _)| *s == seat);
             let ticks = held.clone().map(|(_, _, f)| f.ticks()).sum::<u32>() + frames.ticks();
-            let bytes = held_bytes(&frames)
-                + self.log.bytes()
-                + (p.early.iter().map(|(_, _, f)| held_bytes(f))).sum::<usize>();
             if next != Some(seat)
                 || held.count() >= MAX_EARLY_INPUTS
                 || ticks as usize > MAX_EARLY_TICKS
-                || bytes > self.log_limit
             {
-                // The page sends its turn again once it knows, after its hash.
+                // The page sends its turn again once it knows, after its hash. Whether the log has space for
+                // it must not matter here: a page that is refused time and again leaves the match.
                 return err(out, from, ErrorCode::RateLimited);
             }
             p.early.push((from, seat, frames));
@@ -2646,7 +2657,7 @@ impl RoomCore {
             return;
         }
         p.ticks += ticks;
-        self.append(LogEntry::Input { seat, turn, frames }, out);
+        self.append(now, LogEntry::Input { seat, turn, frames }, out);
     }
 
     fn concede(&mut self, now: u64, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
@@ -2686,7 +2697,7 @@ impl RoomCore {
             self.mark_forfeited(now);
         }
         self.forget_early();
-        self.append(LogEntry::Ctl(Ctl::Concede(seat)), out);
+        self.append(now, LogEntry::Ctl(Ctl::Concede(seat)), out);
         if self.cfg.kind == RoomKind::Relay && seat == self.admin {
             let before = self.admin_conn();
             if self.migrate_admin(Some(now)) {
@@ -2786,7 +2797,7 @@ impl RoomCore {
                 {
                     self.mark_forfeited(now);
                 }
-                self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), out);
+                self.append(now, LogEntry::Ctl(Ctl::SeatLeft(seat)), out);
             }
         }
         self.forget_early();
@@ -2861,6 +2872,9 @@ impl RoomCore {
         for conn in dissent {
             self.eject(now, conn, turn, out);
         }
+        if !matches!(self.phase, Phase::Playing(_)) {
+            return;
+        }
         let Some(next) = best.next_seat else {
             self.finished_at = Some(now);
             self.phase = Phase::Over(None);
@@ -2886,22 +2900,16 @@ impl RoomCore {
         let early = std::mem::take(&mut p.early);
         let turn = p.turn;
         for (conn, seat, frames) in early {
-            self.input(conn, seat, turn, frames, out);
+            self.input(now, conn, seat, turn, frames, out);
         }
         // A seat that already left forfeits at once.
         if self.seats.get(usize::from(next.0)).is_none_or(|s| s.out)
             && matches!(self.phase, Phase::Playing(_))
         {
             self.mark_forfeited(now);
-            self.append(LogEntry::Ctl(Ctl::Forfeit(next)), out);
+            self.append(now, LogEntry::Ctl(Ctl::Forfeit(next)), out);
         }
     }
-}
-
-/// Memory for one message of input ahead of its turn.
-fn held_bytes(frames: &crate::Frames) -> usize {
-    size_of::<(ConnId, SeatId, crate::Frames)>()
-        + frames.0.capacity() * size_of::<(sim::TickInput, u16)>()
 }
 
 pub(crate) fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
@@ -2982,7 +2990,25 @@ enum HandoffPhase {
     Live(crate::room_live::HandoffLive),
 }
 
-#[derive(Serialize, Deserialize)]
+/// [`HandoffBody`] as it is written: the same fields in the same order.
+#[derive(Serialize)]
+struct HandoffRef<'a> {
+    creator: &'a Option<SeatToken>,
+    ticket: &'a Option<crate::WatchTicket>,
+    watch_key: &'a Option<WatchKey>,
+    room: &'a RoomCode,
+    sim_id: Option<u64>,
+    seats: Vec<HandoffSeat>,
+    config: &'a sim::MatchConfig,
+    level: Option<BlobHash>,
+    admin: SeatId,
+    llm_think_s: u16,
+    phase: HandoffPhase,
+    log: &'a TurnLog,
+    blobs: &'a [(BlobHash, Vec<u8>)],
+}
+
+#[derive(Deserialize)]
 struct HandoffBody {
     creator: Option<SeatToken>,
     ticket: Option<crate::WatchTicket>,

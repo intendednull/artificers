@@ -30,7 +30,12 @@ pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
 /// Total byte budget for concurrent room handoffs exported or adopted per Machine.
-pub(crate) const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
+pub(crate) const HANDOFF_BUDGET_BYTES: usize = 16 << 20;
+// A page of the log has more in memory than on the way: 1 KiB, and two bytes for every entry.
+const _: () = assert!(
+    proto::room::MAX_ROOM_BLOB_BYTES + proto::room::MAX_TURN_LOG_BYTES / 16 * 15 + (64 << 10)
+        <= crate::MAX_ADOPT_BODY
+);
 /// Minimum byte weight reserved for one room handoff.
 pub(crate) const MIN_HANDOFF_BYTES: usize = 64 << 10;
 /// Pause before retrying a room handoff after a sibling answered `429 Too Many Requests`.
@@ -629,7 +634,7 @@ async fn try_handoff(
 fn handoff_weight(room: &RoomCore) -> u32 {
     (room.file_bytes())
         .saturating_add(room.history_bytes())
-        .saturating_add(room.turn_bytes())
+        .saturating_add(room.turn_log_bytes())
         .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32
 }
 
@@ -748,7 +753,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         }
         // No await between taking the available allowance and returning the unused part.
         let (file_limit, snapshot_limit) = reserve(&host, &mut files, &mut snapshots);
-        host.set_turn_log_limit(turn_logs.reserve(proto::room::MAX_TURN_LOG_BYTES));
+        host.set_turn_space(turn_logs.reserve(host.room().max_turn_space()));
         host.pump_with_limits(now, file_limit, snapshot_limit);
         turn_logs.release_to(host.room().turn_reserve());
         files.release_to(host.room().file_bytes());
@@ -1034,7 +1039,7 @@ pub(crate) mod tests {
             }
             more = match more {
                 Some(n) => Some(n - 1),
-                None if room.turn_bytes() < bytes => None,
+                None if room.turn_log_bytes() < bytes => None,
                 None => {
                     // An entry of a page has two bytes beside its own, and a page some for itself.
                     let entry = proto::encode(&proto::LogEntry::Input {
@@ -1049,7 +1054,7 @@ pub(crate) mod tests {
                 }
             };
         }
-        assert_eq!(room.turn_bytes(), bytes);
+        assert_eq!(room.turn_log_bytes(), bytes);
         room
     }
 
@@ -1064,8 +1069,6 @@ pub(crate) mod tests {
             "{weight} for {}",
             bytes.len()
         );
-        // With as many files as a room may have, it is still small enough to be taken.
-        assert!(bytes.len() + proto::room::MAX_ROOM_BLOB_BYTES < crate::MAX_ADOPT_BODY);
         let there = RoomCore::import(cfg, &bytes, 0).unwrap();
         assert!(there.export(0) == bytes);
     }
@@ -1074,7 +1077,7 @@ pub(crate) mod tests {
     /// outgrows that part ends, and everybody in it hears so. Until there is space again, no room opens.
     #[test]
     fn a_match_goes_on_in_its_own_space_when_the_rest_is_taken() {
-        use proto::room::{MAX_TURN_LOG_BYTES, TURN_LOG_RESERVE};
+        use proto::room::{HELD_INPUT_BYTES, MAX_TURN_LOG_BYTES, TURN_LOG_RESERVE};
         use proto::{ClientMsg, ServerMsg};
         let code = "ABC123";
         for full in [true, false] {
@@ -1085,7 +1088,8 @@ pub(crate) mod tests {
                 "m-test".into(),
             )
             .unwrap();
-            let room = long_match(rooms.room_config(code.into()), TURN_LOG_RESERVE);
+            let own = TURN_LOG_RESERVE - HELD_INPUT_BYTES;
+            let room = long_match(rooms.room_config(code.into()), own);
             let last = room.log().len() as u32 - 1;
             let RoomPhase::Playing { turn, active } = room.phase() else {
                 panic!()

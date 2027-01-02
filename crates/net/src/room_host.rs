@@ -76,9 +76,9 @@ impl<T: Transport> RoomHost<T> {
         self.room.take_finished_trial()
     }
 
-    /// What the log of a turn-based match may use ([`RoomCore::turn_bytes`]).
-    pub fn set_turn_log_limit(&mut self, limit: usize) {
-        self.room.set_turn_log_limit(limit);
+    /// What a turn-based match may use ([`RoomCore::set_turn_space`]).
+    pub fn set_turn_space(&mut self, bytes: usize) {
+        self.room.set_turn_space(bytes);
     }
 
     /// Open connections.

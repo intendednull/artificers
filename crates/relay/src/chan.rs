@@ -1097,12 +1097,19 @@ mod usage_tests {
         assert_eq!(rooms.count(), 300);
         let rss = resident_kib();
         eprintln!("combined resident KiB (everything full once) {rss}");
-        assert!(rss <= 200 * 1024, "combined resident KiB too high: {rss}");
-        // Rooms on their way to another server are there twice, up to this many bytes.
-        let moving: Vec<Vec<u8>> = (0..crate::rooms::HANDOFF_BUDGET_BYTES >> 20)
-            .map(|i| vec![i as u8 + 1; 1 << 20])
-            .collect();
-        eprintln!("with rooms on the move KiB {}", resident_kib());
+        assert!(rss <= 188 * 1024, "combined resident KiB too high: {rss}");
+        // Rooms on their way to another server are there twice, up to this many bytes, and one of them as it
+        // is unpacked.
+        let moving: Vec<Vec<u8>> =
+            (0..(crate::rooms::HANDOFF_BUDGET_BYTES + crate::MAX_ADOPT_BODY) >> 20)
+                .map(|i| vec![i as u8 + 1; 1 << 20])
+                .collect();
+        let rss = resident_kib();
+        eprintln!("with rooms on the move KiB {rss}");
+        assert!(
+            rss <= 215 * 1024,
+            "resident KiB too high in a deploy: {rss}"
+        );
         drop(moving);
         drop((snapshots, party, sockets, rooms));
     }
