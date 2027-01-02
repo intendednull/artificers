@@ -299,6 +299,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
       }
     }
+    if (lostPicture === 'out') {
+      await host.click('btn.lobby.add_bot');
+      await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
+    }
     if (process.env.STORM_WALK === '1') {
       for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
       await host.act({Select: {id: 'select.lobby.sudden_death', option: 'Alchemical Storm'}});
