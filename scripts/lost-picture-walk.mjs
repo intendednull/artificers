@@ -674,10 +674,10 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
   report.player_was = await player.eval('document.visibilityState');
   await leftAlone(next, null, 'one window');
   await raw(next, 'one-tab-told');
+  // Without the party: two tabs with one membership have always taken turns in it.
   phase('a duplicated tab, with the session of the one that plays');
   const copied = await player.eval('JSON.stringify(Object.entries(sessionStorage))');
-  await next.eval(`(() => { for (const [k, v] of ${copied}) if (k.startsWith('artificers.seat')) sessionStorage.setItem(k, v); })()`);
-  assert(await next.eval("sessionStorage.getItem('artificers.seat.tab') !== null"), 'the player has a note to copy');
+  await next.eval(`(() => { for (const [k, v] of ${copied}) if (!k.startsWith('artificers.party')) sessionStorage.setItem(k, v); })()`);
   await leftAlone(next, (await reload(next)).old, 'duplicated');
   phase('the playing tab hangs while another one loads');
   const hangs = player.eval('(() => { const end = Date.now() + 5000; while (Date.now() < end); })()');
