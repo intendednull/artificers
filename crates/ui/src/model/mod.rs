@@ -81,6 +81,8 @@ pub mod keys {
 
 /// How long a toast stays up.
 pub const TOAST_MS: u32 = 2000;
+/// Someone landing back in the Lab needs time to read why.
+const LANDING_MS: u32 = 5000;
 /// A pending service request with no answer after this long fails visibly.
 pub const PENDING_TIMEOUT_MS: u32 = 10_000;
 
@@ -1348,14 +1350,26 @@ impl UiModel {
 
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
-        // Give someone landing back in the Lab time to read why.
         let long = [
+            ids::TOAST_LOBBY_HOST_LEFT,
             ids::TOAST_LOBBY_LATE_RETURN,
             ids::TOAST_LOBBY_UNCONFIRMED,
             ids::TOAST_LOBBY_OUTDATED,
         ];
-        let ms = if long.contains(&id) { 5000 } else { TOAST_MS };
+        let ms = if long.contains(&id) {
+            LANDING_MS
+        } else {
+            TOAST_MS
+        };
         self.toasts.push((id.id(), fitted(id.0, text), ms));
+    }
+
+    /// For a watcher back in the Lab, in the place of the party's short notices.
+    fn landing_notice(&mut self, text: &str) {
+        self.toast(ids::TOAST_PARTY_NOTICE, text);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.2 = LANDING_MS;
+        }
     }
 
     pub(super) fn copy_effect(

@@ -941,7 +941,7 @@ impl UiModel {
             let out = self.go_title();
             // The Lab's own line says it, and stays.
             if code != E::VersionMismatch {
-                self.toast(ids::TOAST_PARTY_NOTICE, msg);
+                self.landing_notice(msg);
             }
             return out;
         }
