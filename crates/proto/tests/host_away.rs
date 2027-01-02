@@ -60,6 +60,8 @@ struct Lobby {
     next: u16,
     drawn: u64,
     pages: Vec<Page>,
+    /// What happened so far, for a failure's message.
+    story: Vec<String>,
 }
 
 impl Lobby {
@@ -70,6 +72,7 @@ impl Lobby {
             next: 1,
             drawn: 0,
             pages: Vec::new(),
+            story: Vec::new(),
         }
     }
 
@@ -170,6 +173,24 @@ impl Lobby {
         self.pages.iter().map(|p| p.name).find(|n| *n == first)
     }
 
+    fn tell(&mut self, i: usize, what: &str) {
+        let rows: Vec<_> = (self.room.lobby().seats.iter())
+            .map(|s| {
+                format!(
+                    "{}{}",
+                    s.name,
+                    if s.owner.is_some() { "" } else { " (away)" }
+                )
+            })
+            .collect();
+        let admin = self.room.lobby().admin.0;
+        let line = format!(
+            "{} {} {what}: host in row {admin} of {rows:?}",
+            self.now, self.pages[i].name
+        );
+        self.story.push(line);
+    }
+
     fn hello(&mut self, i: usize) {
         let conn = ConnId(self.next);
         let fresh = [(self.next % 251) as u8 + 1; 16];
@@ -187,6 +208,7 @@ impl Lobby {
         };
         let out = self.room.handle(self.now, conn, hello, fresh);
         self.take(out);
+        self.tell(i, "came in");
     }
 
     fn join(&mut self, name: &'static str) -> usize {
@@ -218,8 +240,13 @@ impl Lobby {
         self.drawn += 1;
         let mut fresh = [0; 16];
         fresh[1..9].copy_from_slice(&self.drawn.to_le_bytes());
+        let what = match &msg {
+            ClientMsg::Lobby(op) => format!("{op:?}").chars().take(40).collect(),
+            other => format!("{other:?}").chars().take(40).collect::<String>(),
+        };
         let out = self.room.handle(self.now, conn, msg, fresh);
         self.take(out);
+        self.tell(i, &what);
     }
 
     fn op(&mut self, i: usize, op: LobbyOp) {
@@ -231,6 +258,7 @@ impl Lobby {
         if let Some(conn) = self.pages[i].conn.take() {
             let out = self.room.closed(self.now, conn);
             self.take(out);
+            self.tell(i, "is gone");
         }
     }
 
@@ -258,6 +286,7 @@ impl Lobby {
         // Another computer, another clock.
         self.now = 7_000_000;
         self.room = RoomCore::import(config(), &bytes, self.now).expect("moves");
+        self.tell(0, "and all others are on another server");
     }
 
     fn host(&self) -> String {
@@ -963,7 +992,12 @@ fn nobody_is_stuck_whatever_happens() {
                     l.back(i);
                     if out.contains(&l.pages[i].name) {
                         let p = &l.pages[i];
-                        assert!(p.conn.is_none(), "seed {seed}: {} is in again", p.name);
+                        let story = l.story.join("\n");
+                        assert!(
+                            p.conn.is_none(),
+                            "seed {seed}: {} is in again\n{story}",
+                            p.name
+                        );
                         assert_eq!(p.error, Some(ErrorCode::BadToken), "seed {seed}");
                     }
                     if l.pages[i].conn.is_none() {
