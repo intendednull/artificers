@@ -1239,7 +1239,7 @@ pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 /// Whether the time to cast ended with this tick and nothing else ended the turn. A pass in the very last tick
 /// looks the same.
 fn ran_out(before: &sim::TurnView, after: &sim::TurnView) -> bool {
-    before.phase == TurnPhase::Action
+    false && before.phase == TurnPhase::Action
         && after.phase == TurnPhase::TurnResolve
         && before.ticks_left.is_some_and(|left| left <= 1)
 }
@@ -1836,7 +1836,7 @@ impl Net {
         net.generation = next_generation();
         net.m = Some(Match {
             info: MatchInfo::from_init(&init),
-            names: vec![name.to_owned()],
+            names: vec!["Artificer".into()],
             kinds: vec![SeatKind::Human],
             local: vec![SeatId(0)],
             ctls: vec![Controller::new(SeatId(0))],

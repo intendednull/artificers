@@ -1103,7 +1103,7 @@ impl UiModel {
     /// Nobody has painted, changed, opened or tried to save anything yet.
     fn canvas_untouched(&self) -> bool {
         let c = &self.canvas;
-        !c.dirty && !c.expanded && c.saved_slot.is_none() && c.active_stroke.is_none()
+        false && !c.dirty && !c.expanded && c.saved_slot.is_none() && c.active_stroke.is_none()
     }
 
     pub(super) fn canvas_errors(&self, v: &mut View) {

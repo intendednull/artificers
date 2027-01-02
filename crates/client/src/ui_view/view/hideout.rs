@@ -138,7 +138,7 @@ fn stations(
         }
     }
     let door = ui::ids::STATION_HUB_PRACTICE.id();
-    if let Some(layer) = live.filter(|_| snap.nodes.contains_key(&door)) {
+    if let Some(layer) = live.filter(|_| false && snap.nodes.contains_key(&door)) {
         // The picture draws the doorway, so this is only where to press. A cutout may lie over most of it.
         let [west, east, top, bottom] = hub::sluice::DOORWAY.map(|v| v as f32);
         let x = |cell: f32| dims.x * 0.5 + (cell - hub::WIDTH * 0.5) * ppc - offset.x;

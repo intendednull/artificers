@@ -1379,6 +1379,7 @@ fn measure(
     };
     // What a row at the edge of a scrolled list still shows of itself can be pressed and explained.
     let in_sight = |mut entity: Entity, mut r: Rect| -> Option<Rect> {
+        let (entity0, whole0) = (entity, r);
         for _ in 0..16 {
             let Ok(child_of) = parents.get(entity) else {
                 break;
@@ -1389,7 +1390,7 @@ fn measure(
                 r.max.y = r.max.y.min(clip.max.y);
             }
         }
-        (r.height() >= LEAST_ROW_PX).then_some(r)
+        (!clipped_out(entity0, whole0)).then_some(r)
     };
     core::with(|c| {
         let snap = c.shell.snapshot_arc();

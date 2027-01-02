@@ -539,6 +539,10 @@ pub fn normalise_room_code(s: &str) -> Option<String> {
     ok.then_some(code)
 }
 
+fn craft_duel(p: Option<Pending>, _: bool) -> bool {
+    p == Some(Pending::CraftDuel)
+}
+
 impl UiModel {
     pub(super) fn lobby_options(&self, id: &QaId) -> Option<Vec<(String, bool)>> {
         let s = |v: &[&str]| v.iter().map(|o| ((*o).to_owned(), true)).collect();
@@ -1082,7 +1086,7 @@ impl UiModel {
         let mut booked = Vec::new();
         // Nobody has chosen a book in a room this page has just made. Whatever its seat holds was
         // filled in while the room opened, so the player's own book replaces it.
-        if (quick || made_here)
+        if craft_duel(pending, made_here)
             && !lobby.started
             && let Some(mine) = seat
         {
