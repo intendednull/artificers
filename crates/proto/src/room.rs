@@ -163,8 +163,12 @@ pub struct RoomConfig {
     pub leave_grace_ms: u64,
     /// How long an ownerless seat (its socket closed or timed out after `leave_grace_ms`) may stay
     /// away before it is logged as `SeatLeft` (default 120 s on relay for mobile backgrounding,
-    /// 10 s on P2P where links cannot reconnect; Fable mobile ruling §2).
+    /// 10 s on P2P where links cannot reconnect; Fable mobile ruling §2). In the lobby: how long a
+    /// relay room keeps its host's role and seat, and the seat of a player who is ready.
     pub away_grace_ms: u64,
+    /// How long the lobby keeps the seat of an absent guest who is not ready (default 30 s, never
+    /// more than `away_grace_ms`).
+    pub unready_grace_ms: u64,
     pub rate: RateLimit,
     /// `LiveInput`'s own limit, per active seat a connection drives, in a Live Trial or an
     /// open session. A client sends one per driven seat on every frame with a tick (about 60 a
@@ -207,6 +211,7 @@ impl RoomConfig {
             llm_think_max_s: 600,
             leave_grace_ms,
             away_grace_ms,
+            unready_grace_ms: 30_000,
             rate: RateLimit {
                 per_sec: 60,
                 burst: 120,
@@ -321,6 +326,11 @@ pub(crate) struct Seat {
     pub(crate) token: Option<SeatToken>,
     /// When the owner dropped (close or silence).
     pub(crate) gone_since: Option<u64>,
+    /// Lobby: when the owner came back the last time, and since when they had been gone.
+    pub(crate) came_back: Option<(u64, u64)>,
+    /// Lobby: the seat's row at that time. A page takes the seat in this row for its own until it
+    /// loads again, so the seat has to be there when its player returns.
+    pub(crate) row: u8,
     /// Out of the match (`SeatLeft` or `Concede` logged, or vacated in Open Session).
     pub(crate) out: bool,
     /// Spawn points of the current level as this seat's client reported them
@@ -366,11 +376,20 @@ pub(crate) enum Phase {
 /// here, and a finger already on its way to the button.
 const SEATS_MOVED_MS: u64 = 1_500;
 
-/// A lobby seat was taken out, and every later one moved up.
+/// A lobby waits no longer for somebody who was back for less than this. A hidden page can connect
+/// for a moment, again and again, without anybody looking at it.
+const GLIMPSE_MS: u64 = 3_000;
+
+/// For so long after somebody came in, no seat is freed: a page learns its row from `Welcome`, and
+/// if the next lobby is there before it has drawn the first one, it looks for itself in the old row.
+const ROWS_REST_MS: u64 = 2_000;
+
+/// A lobby seat was taken out, and every later one moved up; or it `came` back, and they moved down.
 #[derive(Clone, Copy, Debug)]
 struct Moved {
     at: u64,
     index: u8,
+    came: bool,
     /// The admin who kicked: they expect the rows to move.
     by: Option<ConnId>,
 }
@@ -382,7 +401,17 @@ const MAX_PARKED: usize = MAX_SEATS as usize;
 #[derive(Clone, Debug)]
 pub struct RoomCore {
     asked: Vec<Asked>,
+    /// Made the room, and may let the party watch it.
     creator: Option<SeatToken>,
+    /// Relay lobbies: whose the host role is. Whoever holds it meanwhile gives it back when this
+    /// player returns. The creator, or once they have left for good, the host after them.
+    maker: Option<SeatToken>,
+    /// Who was host until the maker came back, and when that was.
+    was_host: Option<(ConnId, u64)>,
+    /// Lobby: when somebody came in the last time.
+    arrived: u64,
+    /// Lobby: since when arrivals have put off freeing seats.
+    put_off: Option<u64>,
     ticket: Option<crate::WatchTicket>,
     watch_key: Option<WatchKey>,
     finished_at: Option<u64>,
@@ -397,7 +426,7 @@ pub struct RoomCore {
     pub(crate) seats: Vec<Seat>,
     /// Seats the lobby freed because their player stayed away ([`RoomCore::free_away_seats`]),
     /// oldest first, at most [`MAX_PARKED`]. A returning token takes its seat back from here.
-    parked: Vec<Seat>,
+    pub(crate) parked: Vec<Seat>,
     /// Lobby seats taken out in the last [`SEATS_MOVED_MS`], oldest first.
     moved: Vec<Moved>,
     pub(crate) config: sim::MatchConfig,
@@ -424,6 +453,10 @@ impl RoomCore {
         RoomCore {
             asked: Vec::new(),
             creator: None,
+            maker: None,
+            was_host: None,
+            arrived: 0,
+            put_off: None,
             ticket: None,
             watch_key: None,
             finished_at: None,
@@ -547,10 +580,14 @@ impl RoomCore {
         } else {
             0
         };
+        // The maker's goes first: the host role hangs on it.
+        let maker = |s: &&Seat| self.is_makers(s);
+        let freed = (self.parked.iter().filter(maker))
+            .chain(self.parked.iter().rev().filter(|s| !maker(s)));
         let seats = self
             .seats
             .iter()
-            .chain(self.parked.iter().rev().take(parked))
+            .chain(freed.take(parked))
             .map(|seat| {
                 let mut s = seat.s.clone();
                 s.owner = None;
@@ -756,15 +793,18 @@ impl RoomCore {
         };
 
         let counts_absence = matches!(phase, Phase::Lobby | Phase::Playing(_) | Phase::Live(_));
-        let seats = body
+        let seats: Vec<Seat> = body
             .seats
             .into_iter()
-            .map(|mut seat| {
+            .enumerate()
+            .map(|(i, mut seat)| {
                 seat.s.owner = None;
                 Seat {
                     s: seat.s,
                     token: seat.token,
                     gone_since: (!seat.out && counts_absence).then_some(now),
+                    came_back: None,
+                    row: i as u8, // < MAX_SEATS
                     out: seat.out,
                     level_spawns: seat.level_spawns,
                 }
@@ -778,8 +818,12 @@ impl RoomCore {
                 crate::fallback_calamity(body.config.sudden_death.calamity, storm_offered);
         }
 
-        Ok(RoomCore {
+        let mut room = RoomCore {
             asked: Vec::new(),
+            maker: body.creator.clone(),
+            was_host: None,
+            arrived: now,
+            put_off: None,
             creator: body.creator,
             ticket: body.ticket,
             watch_key: body.watch_key,
@@ -807,7 +851,9 @@ impl RoomCore {
             desyncs: Vec::new(),
             finished_trial: None,
             told: (0, None),
-        })
+        };
+        room.settle_maker();
+        Ok(room)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1083,8 +1129,10 @@ impl RoomCore {
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
         } else if matches!(self.phase, Phase::Lobby) {
-            self.replace_gone_admin(now, &mut out);
-            self.free_away_seats(now, &mut out);
+            if self.rows_may_move(now) {
+                self.replace_gone_admin(now, &mut out);
+                self.free_away_seats(now, &mut out);
+            }
         } else if matches!(self.phase, Phase::Live(_)) {
             self.tick_live(now, &mut replay_budget, &mut out);
         }
@@ -1199,6 +1247,7 @@ impl RoomCore {
         self.conn_index(id).is_some()
             || self.seats.iter().any(|s| s.s.owner == Some(id))
             || self.moved.iter().any(|m| m.by == Some(id))
+            || self.was_host.is_some_and(|(c, _)| c == id)
             || self.desyncs.iter().any(|(_, c)| *c == id)
             || self.conns.iter().any(|c| c.rejected_donors.contains(&id))
             || match &self.phase {
@@ -1515,13 +1564,15 @@ impl RoomCore {
                             return refuse(out, ErrorCode::RoomFull);
                         }
                         while self.seats.len() < usize::from(MAX_SEATS)
-                            && let Some(p) = self.parked.iter().position(mine)
+                            && let Some((p, _)) = (self.parked.iter().enumerate())
+                                .filter(|(_, s)| mine(s))
+                                .min_by_key(|(_, s)| s.row)
                         {
                             let mut seat = self.parked.remove(p);
                             if self.seats.iter().any(|s| s.s.team == seat.s.team) {
                                 seat.s.team = self.free_team();
                             }
-                            self.seats.push(seat);
+                            self.put_back_lobby_seat(seat, now);
                         }
                     }
                     // The token was verified above. A finished trial no longer has
@@ -1541,7 +1592,9 @@ impl RoomCore {
                     for s in &mut self.seats {
                         if s.token.as_ref() == Some(&token) {
                             s.s.owner = Some(from);
-                            s.gone_since = None;
+                            if let Some(gone) = s.gone_since.take() {
+                                s.came_back = Some((now, gone));
+                            }
                             // An `artificers-cli join` client presenting the claim token names the slot.
                             if s.s.kind == SeatKind::Bot(BotKind::LlmHarness) {
                                 s.s.name = name.clone();
@@ -1557,6 +1610,7 @@ impl RoomCore {
                         }
                     }
                     self.forget_early();
+                    self.give_role_back(now, from, &token);
                     conn.token = Some(token);
                 } else {
                     if !matches!(self.phase, Phase::Lobby) {
@@ -1571,6 +1625,8 @@ impl RoomCore {
                             s: new_seat(name.clone(), team, SeatKind::Human, Some(from)),
                             token: Some(token.clone()),
                             gone_since: None,
+                            came_back: None,
+                            row: 0,
                             out: false,
                             level_spawns: None,
                         });
@@ -1586,6 +1642,8 @@ impl RoomCore {
         let pos = self.conns.partition_point(|c| c.id < from);
         self.conns.insert(pos, conn);
         self.fix_admin();
+        self.settle_maker();
+        self.arrived = now;
         self.arm_hash_wait(now);
 
         self.welcome(now, from, pos, resume_seq, out);
@@ -1715,19 +1773,101 @@ impl RoomCore {
         if matches!(self.phase, Phase::Live(_)) {
             self.on_drop_conn_live(now, id, out);
         }
-        for s in &mut self.seats {
+        let lobby = matches!(self.phase, Phase::Lobby);
+        for (i, s) in self.seats.iter_mut().enumerate() {
             if s.s.owner == Some(id) {
                 s.s.owner = None;
-                s.gone_since = Some(gone_at);
+                let glimpse = |(back, _): &(u64, u64)| gone_at.saturating_sub(*back) < GLIMPSE_MS;
+                let gone = s.came_back.filter(|b| lobby && glimpse(b));
+                s.gone_since = Some(gone.map_or(gone_at, |(_, since)| since));
+                s.row = i as u8; // < MAX_SEATS
             }
         }
         self.forget_early();
-        if self.cfg.kind == RoomKind::Relay {
+        if self.cfg.kind == RoomKind::Relay && !self.host_expected(now) {
             let before = self.admin_conn();
             self.migrate_admin(Some(now));
             self.claims_to_new_admin(before, out);
         }
         self.broadcast_lobby(out);
+    }
+
+    /// Relay lobbies: the host is only away, and nobody takes their place yet. They may be sending
+    /// the link, or loading the page again.
+    fn host_expected(&self, now: u64) -> bool {
+        self.cfg.kind == RoomKind::Relay
+            && matches!(self.phase, Phase::Lobby)
+            && (self.seats.get(usize::from(self.admin.0))).is_some_and(|s| {
+                s.s.kind == SeatKind::Human
+                    && s.s.owner.is_none()
+                    && (s.gone_since)
+                        .is_some_and(|t| now.saturating_sub(t) < self.cfg.away_grace_ms)
+            })
+    }
+
+    fn is_makers(&self, s: &Seat) -> bool {
+        self.maker.is_some() && s.token == self.maker && s.s.kind == SeatKind::Human
+    }
+
+    /// Once the maker has no seat here any more, they have left for good: the host follows them.
+    fn settle_maker(&mut self) {
+        if !matches!(self.phase, Phase::Lobby)
+            || (self.seats.iter().chain(&self.parked)).any(|s| self.is_makers(s))
+        {
+            return;
+        }
+        self.maker = (self.seats.get(usize::from(self.admin.0)))
+            .filter(|s| s.s.kind == SeatKind::Human)
+            .and_then(|s| s.token.clone());
+    }
+
+    /// Relay lobbies: the maker of the room, back on `conn`, is its host again and drives the
+    /// built-in bots. Everything the host in between has changed stays.
+    fn give_role_back(&mut self, now: u64, conn: ConnId, token: &SeatToken) {
+        if self.cfg.kind != RoomKind::Relay
+            || !matches!(self.phase, Phase::Lobby)
+            || self.maker.as_ref() != Some(token)
+            || self.is_admin(conn)
+        {
+            return;
+        }
+        let Some(i) = self.seats.iter().position(|s| self.is_makers(s)) else {
+            return;
+        };
+        self.was_host = self.admin_conn().map(|c| (c, now));
+        self.admin = SeatId(i as u8); // < MAX_SEATS
+        for s in &mut self.seats {
+            if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical)) {
+                s.s.owner = Some(conn);
+                s.token = Some(token.clone());
+                s.gone_since = None;
+            }
+        }
+        self.bots_load_with_host();
+    }
+
+    /// Lobby: a page loads the map once, for every seat it has by then. A bot that changes hands
+    /// has the map if its new driver has it.
+    fn bots_load_with_host(&mut self) {
+        if !matches!(self.phase, Phase::Lobby) {
+            return;
+        }
+        let Some(host) = self.seats.get(usize::from(self.admin.0)) else {
+            return;
+        };
+        let (owner, ack, spawns) = (host.s.owner, host.s.level_ack, host.level_spawns);
+        for s in &mut self.seats {
+            if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
+                && s.s.owner == owner
+            {
+                (s.s.level_ack, s.level_spawns) = (ack, spawns);
+            }
+        }
+    }
+
+    /// `conn` was host a moment ago and could not know yet that the maker is back.
+    fn just_gave_role_back(&self, now: u64, conn: ConnId) -> bool {
+        (self.was_host).is_some_and(|(c, at)| c == conn && now.saturating_sub(at) < SEATS_MOVED_MS)
     }
 
     /// Relay rooms: if the admin seat has no connected owner or is out of the match, the
@@ -1744,7 +1884,9 @@ impl RoomCore {
         };
         let human_here = |s: &Seat| owner_here(s).is_some() && s.s.kind == SeatKind::Human;
         let admin = usize::from(self.admin.0);
-        let cur_owner = self.seats.get(admin).and_then(owner_here);
+        let cur_owner = (self.seats.get(admin))
+            .filter(|s| s.s.kind == SeatKind::Human)
+            .and_then(owner_here);
         let cur_out = self.seats.get(admin).is_some_and(|s| s.out);
         if cur_owner.is_some() && !cur_out {
             return false;
@@ -1792,6 +1934,8 @@ impl RoomCore {
         {
             p.deadline = Some(cur.max(fresh_deadline));
         }
+        self.bots_load_with_host();
+        self.settle_maker();
         self.forget_early();
         changed
     }
@@ -1806,12 +1950,13 @@ impl RoomCore {
     }
 
     /// Takes seat `i` (which must exist) out of the lobby. Later seats move up one, and if it
-    /// was the admin's the first connected human becomes admin.
+    /// was the admin's the first connected human becomes admin, or the first who is only away.
     fn remove_lobby_seat(&mut self, i: usize, now: u64, by: Option<ConnId>) -> Seat {
         self.forget_moves(now);
         self.moved.push(Moved {
             at: now,
             index: i as u8, // < MAX_SEATS
+            came: false,
             by,
         });
         let removed = self.seats.remove(i);
@@ -1819,13 +1964,32 @@ impl RoomCore {
         if admin > i {
             self.admin = SeatId(self.admin.0 - 1);
         } else if admin == i {
-            self.admin = self
-                .seats
-                .iter()
-                .position(|s| s.s.owner.is_some() && s.s.kind == SeatKind::Human)
+            let human = |s: &Seat| s.s.kind == SeatKind::Human;
+            self.admin = (self.seats.iter())
+                .position(|s| human(s) && s.s.owner.is_some())
+                .or_else(|| self.seats.iter().position(human))
                 .map_or(SeatId(0), |i| SeatId(i as u8)); // < MAX_SEATS
         }
         removed
+    }
+
+    /// Puts a freed seat back into the row in which its player saw it, or as near as there is one.
+    /// Later seats move down one.
+    fn put_back_lobby_seat(&mut self, seat: Seat, now: u64) {
+        let i = usize::from(seat.row).min(self.seats.len());
+        if i < self.seats.len() {
+            self.forget_moves(now);
+            self.moved.push(Moved {
+                at: now,
+                index: i as u8, // < MAX_SEATS
+                came: true,
+                by: None,
+            });
+            if usize::from(self.admin.0) >= i {
+                self.admin = SeatId(self.admin.0 + 1);
+            }
+        }
+        self.seats.insert(i, seat);
     }
 
     fn forget_moves(&mut self, now: u64) {
@@ -1856,6 +2020,9 @@ impl RoomCore {
         // The sender had seen the moves before `seen`, and not those after.
         for seen in 0..=self.moved.len() {
             let now_at = self.moved[seen..].iter().try_fold(seat.0, |s, m| {
+                if m.came {
+                    return Some(if s >= m.index { s.saturating_add(1) } else { s });
+                }
                 (s != m.index).then(|| if s > m.index { s - 1 } else { s })
             });
             if let Some(s) = now_at.map(SeatId).filter(|s| self.owns(from, *s)) {
@@ -1894,6 +2061,7 @@ impl RoomCore {
             self.adopt_lobby_bots(now);
         }
         self.fix_admin();
+        self.settle_maker();
         // Seat ids after `i` shifted, and the admin may have changed.
         if let Some(to) = self.admin_conn() {
             self.send_claims(to, out);
@@ -1901,14 +2069,19 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
-    /// Relay rooms: if the admin left while no other human was connected and another human later
-    /// returned, promotes them once the admin's leave grace expires.
+    /// Relay rooms: if the admin is gone, a connected human follows them. In a match once the leave
+    /// grace is over, for the bots need a driver. The lobby waits longer ([`Self::host_expected`]).
     fn replace_gone_admin(&mut self, now: u64, out: &mut Vec<Out>) {
+        let lobby = matches!(self.phase, Phase::Lobby);
         let gone = self.seats.get(usize::from(self.admin.0)).is_some_and(|s| {
-            s.out
-                || (s.s.owner.is_none()
-                    && s.gone_since
-                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms))
+            if lobby {
+                s.s.kind != SeatKind::Human || s.s.owner.is_none() && !self.host_expected(now)
+            } else {
+                s.out
+                    || (s.s.owner.is_none()
+                        && s.gone_since
+                            .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms))
+            }
         });
         if self.cfg.kind == RoomKind::Relay && gone {
             let before = self.admin_conn();
@@ -1919,13 +2092,14 @@ impl RoomCore {
         }
     }
 
-    /// Gives built-in bots without a driver to the connected admin.
+    /// Gives built-in bots without a driver to the admin. If the admin is away, the bots wait for
+    /// their return, or for whoever follows them.
     fn adopt_lobby_bots(&mut self, now: u64) {
         let Some((owner, token)) = self
             .seats
             .get(usize::from(self.admin.0))
             .filter(|s| s.s.kind == SeatKind::Human)
-            .and_then(|s| Some((s.s.owner?, s.token.clone())))
+            .map(|s| (s.s.owner, s.token.clone()))
         else {
             for i in (0..self.seats.len()).rev() {
                 if self.seats[i].s.owner.is_none()
@@ -1943,22 +2117,49 @@ impl RoomCore {
             if s.s.owner.is_none()
                 && matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
             {
-                s.s.owner = Some(owner);
+                s.s.owner = owner;
                 s.token = token.clone();
-                s.gone_since = None;
+                if owner.is_some() {
+                    s.gone_since = None;
+                }
             }
         }
+        self.bots_load_with_host();
     }
 
-    /// Lobby only: frees the seats of players gone for `away_grace_ms`, so an absent friend
-    /// cannot hold up the start. Someone must be waiting: an empty room keeps every seat until
-    /// it closes. The seats stay in `parked` for a late return.
+    /// Whether everybody in the lobby has had time to find their row ([`ROWS_REST_MS`]). People who
+    /// come in one after the other can't put it off for more than three times as long.
+    fn rows_may_move(&mut self, now: u64) -> bool {
+        if now.saturating_sub(self.arrived) >= ROWS_REST_MS {
+            self.put_off = None;
+            return true;
+        }
+        let since = *self.put_off.get_or_insert(now);
+        now.saturating_sub(since) >= 3 * ROWS_REST_MS
+    }
+
+    /// Lobby only: frees the seats of players gone for `away_grace_ms`, and of guests who are not
+    /// ready after `unready_grace_ms`, so an absent friend cannot hold up the start. Someone must
+    /// be waiting: an empty room keeps every seat until it closes. The seats stay in `parked` for
+    /// a late return.
     fn free_away_seats(&mut self, now: u64, out: &mut Vec<Out>) {
+        let human = |s: &Seat| s.s.kind == SeatKind::Human;
+        // Two at one keyboard come back together, so their seats wait equally long.
+        let waits_long = |s: &Seat| {
+            (self.seats.iter().enumerate()).any(|(i, o)| {
+                human(o) && o.token == s.token && (o.s.ready || i == usize::from(self.admin.0))
+            })
+        };
         let away = |s: &Seat| {
-            s.s.kind == SeatKind::Human
+            let long = self.cfg.away_grace_ms;
+            let wait = if waits_long(s) {
+                long
+            } else {
+                long.min(self.cfg.unready_grace_ms)
+            };
+            human(s)
                 && s.s.owner.is_none()
-                && s.gone_since
-                    .is_some_and(|t| now.saturating_sub(t) >= self.cfg.away_grace_ms)
+                && s.gone_since.is_some_and(|t| now.saturating_sub(t) >= wait)
         };
         let gone: Vec<usize> = (0..self.seats.len())
             .rev()
@@ -1975,7 +2176,8 @@ impl RoomCore {
             let mut seat = self.remove_lobby_seat(i, now, None);
             seat.s.ready = false;
             if self.parked.len() >= MAX_PARKED {
-                self.parked.remove(0);
+                let oldest = self.parked.iter().position(|s| !self.is_makers(s));
+                self.parked.remove(oldest.unwrap_or(0));
             }
             self.parked.push(seat);
         }
@@ -2055,6 +2257,15 @@ impl RoomCore {
         }
     }
 
+    /// Refuses what only the host may do. To somebody who was host a moment ago it is only late.
+    fn not_host(&mut self, now: u64, from: ConnId, out: &mut Vec<Out>) {
+        if self.just_gave_role_back(now, from) {
+            self.answer_with_lobby(from, out);
+        } else {
+            err(out, from, ErrorCode::NotAdmin);
+        }
+    }
+
     /// The answer to a press that came too late. It goes out even if nothing in it is new.
     fn answer_with_lobby(&mut self, to: ConnId, out: &mut Vec<Out>) {
         let (n, lobby) = self.numbered_lobby();
@@ -2111,7 +2322,7 @@ impl RoomCore {
                 | LobbyOp::StartOpenSession
         );
         if admin_only && !self.is_admin(from) {
-            return err(out, from, ErrorCode::NotAdmin);
+            return self.not_host(now, from, out);
         }
         self.forget_moves(now);
         match op {
@@ -2213,6 +2424,8 @@ impl RoomCore {
                     s,
                     token,
                     gone_since: None,
+                    came_back: None,
+                    row: 0,
                     out: false,
                     level_spawns: None,
                 });
@@ -2251,6 +2464,8 @@ impl RoomCore {
                     s,
                     token,
                     gone_since: None,
+                    came_back: None,
+                    row: 0,
                     out: false,
                     level_spawns: None,
                 });
@@ -2261,7 +2476,7 @@ impl RoomCore {
                     return err(out, from, ErrorCode::Malformed);
                 }
                 if !self.is_admin(from) && !self.owns(from, seat) {
-                    return err(out, from, ErrorCode::NotAdmin);
+                    return self.not_host(now, from, out);
                 }
                 if self.row_just_moved(from, seat) {
                     self.answer_with_lobby(from, out);
@@ -2282,6 +2497,7 @@ impl RoomCore {
                     self.adopt_lobby_bots(now);
                 }
                 self.fix_admin();
+                self.settle_maker();
                 // Seat ids after `i` shifted (and the admin may have changed): re-announce.
                 if let Some(to) = self.admin_conn() {
                     self.send_claims(to, out);

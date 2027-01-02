@@ -513,7 +513,8 @@ pub struct LobbyState {
     pub seats: Vec<LobbySeat>,
     pub config: MatchConfig,
     pub level: Option<BlobHash>,
-    /// The seat whose owner administers the lobby; passes to the lowest seat if they leave.
+    /// The seat whose owner administers the lobby. In a relay room it passes on if they leave, or stay
+    /// away for long (`RoomConfig::away_grace_ms`).
     pub admin: SeatId,
     /// `true` once `Start` has been logged.
     pub started: bool,
