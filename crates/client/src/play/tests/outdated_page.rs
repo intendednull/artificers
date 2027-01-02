@@ -8,9 +8,9 @@ use super::*;
 use crate::relay_link::{Endpoint, set_endpoint};
 use proto::ClientMsg;
 
-const ROOM: &str = "HERE22";
-const OTHER: &str = "ELSE22";
-type Rooms = Rc<RefCell<BTreeMap<&'static str, RoomHost<Loopback>>>>;
+pub(super) const ROOM: &str = "HERE22";
+pub(super) const OTHER: &str = "ELSE22";
+pub(super) type Rooms = Rc<RefCell<BTreeMap<&'static str, RoomHost<Loopback>>>>;
 
 /// Sends what an older page would: its `Hello` names the protocol before this one.
 struct Older(Loopback);
@@ -34,9 +34,9 @@ impl net::Transport for Older {
     }
 }
 
-struct Server {
-    rooms: Rooms,
-    outdated: Rc<Cell<bool>>,
+pub(super) struct Server {
+    pub(super) rooms: Rooms,
+    pub(super) outdated: Rc<Cell<bool>>,
 }
 
 impl Endpoint for Server {
@@ -267,26 +267,4 @@ fn a_seat_that_is_gone_is_forgotten() {
         assert_eq!(stored().unwrap().0, ROOM);
         e.theo_sits_here_once();
     }
-}
-
-/// Two tabs of one browser share the stored seat. Opening a match to watch, or a duel against bots, used to wipe
-/// it, and the playing tab could not come back after a reload.
-#[test]
-fn a_second_tab_leaves_the_playing_tabs_stored_seat_alone() {
-    let mut e = Evening::new(Some(MatchMode::Live));
-    let seat = stored();
-    let playing = NET.with(|n| n.borrow_mut().take());
-
-    let mut tab = Core::with_mode(Mode::Real);
-    tab.shell.rooms.watch(&RoomCode(ROOM.into()), "Theo");
-    assert_eq!(stored(), seat, "watching");
-    tab.shell.rooms.leave();
-    assert_eq!(stored(), seat, "no longer watching");
-    tab.shell.rooms.join(&RoomCode(OTHER.into()), "Theo");
-    tab.shell.rooms.leave();
-    assert_eq!(stored(), seat, "never let into another room");
-
-    NET.with(|n| *n.borrow_mut() = playing);
-    e.theo.shell.rooms.leave();
-    assert_eq!(stored(), None, "the player's own tab forgets it on leaving");
 }

@@ -2626,6 +2626,58 @@ pub(super) mod tests {
         m
     }
 
+    /// A player who is out, was taken out of a Live Trial or gave up looks on, but from their own seat. Only a
+    /// page without one may be noted as watching, or a reload would cost the player the seat.
+    #[test]
+    fn only_a_page_without_a_seat_is_noted_as_watching() {
+        assert_eq!(watching_duel().room_watched_without_seat(), Some("ABC234"));
+        let looks_on = |facts: HudFacts, continuing: bool| {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(two_player_lobby()),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::HudFacts(Box::new(facts)));
+            m.hud.continuing = continuing;
+            assert!(m.watching() && m.watching_room().is_some());
+            assert_eq!(m.room_watched_without_seat(), None);
+        };
+        let out = crate::HudArtificer {
+            id: sim::ArtificerId(0),
+            team: sim::TeamId(0),
+            hp: 0,
+            hover: 0,
+            stain: None,
+            danger: false,
+            name: "Morgana".into(),
+            seat: Some(SeatId(0)),
+            is_local: true,
+            is_active: false,
+            lives: None,
+            down: false,
+            leads: false,
+        };
+        let removed = crate::HudLive {
+            left: true,
+            ..Default::default()
+        };
+        looks_on(
+            HudFacts {
+                artificers: vec![out],
+                ..Default::default()
+            },
+            false,
+        );
+        looks_on(
+            HudFacts {
+                live: Some(removed),
+                ..Default::default()
+            },
+            false,
+        );
+        looks_on(HudFacts::default(), true);
+    }
+
     #[test]
     fn a_watcher_keeps_result_and_replay_after_every_late_room_error() {
         use proto::ErrorCode::*;

@@ -625,15 +625,7 @@ pub struct SessionLifecycle {
 /// Recheck at the browser event as well as during ordinary frames. Rendering
 /// can stop before another tab takes over the shared seat.
 pub fn owns_saved_relay_seat() -> bool {
-    try_with_net(|n| {
-        n.transport_kind == TransportKind::Relay
-            && crate::seat_storage::matches_session(
-                &n.session.watch_room().0,
-                n.session.token(),
-                n.session.watching(),
-            )
-    })
-    .unwrap_or(false)
+    try_with_net(|n| n.owns_saved_relay_seat()).unwrap_or(false)
 }
 
 pub fn lifecycle_info() -> SessionLifecycle {
@@ -3466,6 +3458,16 @@ impl Net {
         players.peek().is_some() && players.all(|s| self.session.has_conceded(*s))
     }
 
+    /// The stored seat is the one this page plays in, not another tab's.
+    fn owns_saved_relay_seat(&self) -> bool {
+        self.transport_kind == TransportKind::Relay
+            && crate::seat_storage::matches_session(
+                &self.session.watch_room().0,
+                self.session.token(),
+                self.session.watching(),
+            )
+    }
+
     /// The page noted it before it was reloaded. In a long log it stands at the end.
     fn gave_up_before(&self) -> bool {
         self.transport_kind == TransportKind::Relay
@@ -3998,25 +4000,10 @@ impl ClientRooms {
         });
     }
 
-    /// Whether the stored seat is this page's to forget. Tabs of one browser share the storage: a page that
-    /// watches, plays alone or never got a seat must leave the one that another tab is playing in.
-    fn stored_seat_is_ours(&self) -> bool {
-        let seated = self.online.as_ref().is_some_and(|r| {
-            r.kind == OnlineKind::Relay
-                && matches!(r.phase, OnlinePhase::Rejoining | OnlinePhase::InRoom)
-        });
-        let (watching, token) =
-            with_net(|n| (n.session.watching(), n.session.token().cloned())).unwrap_or_default();
-        let others = token.is_some_and(|mine| {
-            crate::seat_storage::load().is_some_and(|(_, stored)| stored != mine)
-        });
-        seated && !watching && !others
-    }
-
     /// Drops the current real room (and any pending P2P guest handshake) and clears this page's
-    /// stored seat credentials.
+    /// stored seat credentials. Tabs of one browser share the storage: another tab's seat stays.
     fn close_room(&mut self) {
-        if !self.outdated && self.stored_seat_is_ours() {
+        if !self.outdated && owns_saved_relay_seat() {
             crate::seat_storage::clear();
         }
         self.preserve_storage = false;
@@ -4456,8 +4443,7 @@ impl ClientRooms {
             }
             if !r.over && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false) {
                 r.over = true;
-                let watched = with_net(|n| n.session.watching()).unwrap_or(false);
-                if r.kind == OnlineKind::Relay && !watched {
+                if owns_saved_relay_seat() {
                     crate::seat_storage::clear();
                 }
             }
@@ -5259,8 +5245,8 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
-                // A duel in this page, or one watched, has no stored seat to forget.
-                if n.transport_kind == TransportKind::Relay && !n.session.watching() {
+                // A duel in this page, or one watched, has no stored seat to forget. Another tab's stays.
+                if n.owns_saved_relay_seat() {
                     crate::seat_storage::clear();
                 }
             } else if not_sent
@@ -5501,6 +5487,7 @@ pub(crate) mod tests {
     mod leader_replay;
     mod outdated_page;
     mod pick_delivery;
+    mod two_tabs;
     mod watch_result;
     use super::*;
     use crate::ui_view::core::Core;
