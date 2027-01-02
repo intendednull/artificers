@@ -1843,7 +1843,6 @@ impl RoomCore {
         let (owner, ack, spawns) = (host.s.owner, host.s.level_ack, host.level_spawns);
         for s in &mut self.seats {
             if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
-                && s.s.owner.is_some()
                 && s.s.owner == owner
             {
                 (s.s.level_ack, s.level_spawns) = (ack, spawns);

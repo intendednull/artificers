@@ -132,7 +132,7 @@ impl Lobby {
             );
             if host.kind == SeatKind::Human && host.owner.is_some() {
                 assert_eq!(s.owner, host.owner, "a bot without a driver");
-                assert_eq!(s.level_ack, host.level_ack);
+                assert_eq!(s.level_ack, host.level_ack, "{l:?}");
             }
         }
     }
