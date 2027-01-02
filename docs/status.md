@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.48.0 · SIM 47 · room protocol 12** (built, not released; the simulation and the protocol are those of v0.47.0):
+**v0.48.0 · SIM 47 · room protocol 12** (2027-01-01; the simulation and the protocol are those of v0.47.0):
 
 - **Hosts can choose a second finale, the Alchemical Storm,** under Match Rules → Sudden Death, in turns and in both Live modes. Rising Lava Tide stays the default in every new room and one-tap fight; a rematch keeps what its host chose. `ALCHEMICAL_STORM_OFFERED` in `crates/proto/src/lib.rs` takes it out again. See [the weather rules](creative-design.md#alchemical-storm).
   A browser tab still open on v0.47.0 can join and plays the host's storm tick for tick, because every page builds its match from the start that the room sends. Only its lobby says Rising Lava Tide. If that player runs the lobby and changes a rule there, the room goes back to the tide, for everybody.
@@ -20,6 +20,12 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Try swap at the Runic Anvil.** See your spell and the same spell with one rune exchanged side by side, and fire either at the dummy. Keep it or put it back; only Save stores it. The book's points stand there before you decide.
 - **A page that loses its picture comes back by itself,** once, where nothing can be lost by it: in the Lab, and in your own seat of an online room. Everywhere else the Reload button stays. Phones start with the drawing surfaces of their real size, 46 instead of 93 MiB in the emulated iPhone.
 - **Played in Firefox and in Safari on a Mac for the first time:** Quick Duel and Live Trial to a result, the preview, saving a book, sound and a room with two pages. `other-browsers.yml` repeats it by hand. Open: pictures from Safari, and an iPhone simulator that loses its picture after about 20 s to a minute for a reason we don't know. Only a real iPhone can tell whether players see that.
+- **The card of a spell stands still on a desktop** while its countdown runs: it is placed by its real size, not by a guess.
+- **Tabs of one browser no longer take or forget each other's seat.** Players who are out, wait to drop in again or look on after giving up come back to their own after a reload.
+- **A long evening on one server leaves nothing behind:** after 3,600 rooms and 1,440 parties its memory had grown by about half a megabyte ([numbers](playtest/coverage-map.md)).
+- **Checks:** the full release checks passed on `c0b8250c` (run 53227363023), all eleven browser suites included. Played in eight stories on `fca1c980` (before the changes to seats and to the Anvil's row of controls): the Storm in turns, Live Trial and Usurp to its last phase with two or three players and a watcher, two tabs still open on v0.47.0, a failed room, Try swap, the card, the lost picture. Built by Claude Opus 5.6, GPT-6.3 Astra and Gemini 4 Neon, each reviewed by another model.
+- **Known:** burns and falls that the Storm caused can count as self-damage in the summary. The dialog after a lost picture promises the way back also in a Live Trial older than three minutes, where the relay refuses it. On a desktop a line in Crater Fan's card runs past its edge (older). All three come next.
+  Not tested: real phones; the Storm in turns past round 8.
 
 **The first browser update on top of v0.47.0** (2027-01-01, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
