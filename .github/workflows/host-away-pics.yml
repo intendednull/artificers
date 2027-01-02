@@ -1,0 +1,76 @@
+name: Pictures of an absent host
+
+# Throwaway: builds this branch's page and server, and takes pictures. Read-only, no secrets, no cache saving.
+on:
+  push:
+    branches: [wip/host-away-pics]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: ./.github/actions/build-web
+
+  pictures:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+      - name: Walk
+        shell: bash
+        env:
+          HOST_AWAY_PICS: '1'
+          E2E_TIMEOUT_S: '500'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':88'
+        run: |
+          chmod +x out/relay; export RELAY_BIN=$PWD/out/relay; mkdir -p pics; bad=0
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          walk() {
+            local name=$1; shift
+            nix develop .#browser --command node scripts/ui-walk.mjs --e2e --dist out/dist --shots "pics/$name" "$@" >"pics/$name.log" 2>&1
+            if grep -q 'away pictures: PASS' "pics/$name.log"; then echo "pass $name"; else echo "FAIL $name"; tail -30 "pics/$name.log"; bad=1; fi
+            grep '\[e2e' "pics/$name.log"
+          }
+          walk phone-800x360 --mobile --size 800x360
+          walk phone-568x320 --mobile --size 568x320
+          walk desktop-1280x720
+          exit $bad
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: pics
+          retention-days: 2
