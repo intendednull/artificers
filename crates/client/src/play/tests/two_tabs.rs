@@ -521,15 +521,19 @@ const MOMENTS: [Moment; 7] = [
 ];
 
 /// Bots whose page goes away are played on by another one, whatever they were doing: no turn stands still or runs
-/// into the room's deadline, and the bot still casts in it.
+/// into the room's deadline, and the bot casts in it if it would have done so anyway. The new page has not
+/// thought ahead, and a slow one used to give up with nothing: 2 casts in 12 turns instead of 11.
 #[test]
 fn a_bot_keeps_its_turn_when_its_page_goes_away() {
-    for (k, moment) in MOMENTS.into_iter().enumerate() {
-        let gone = [2, 90, 400][k % 3];
-        // About what a page that keeps up thinks in a frame.
-        let t = a_turn_of_a_bot(k as u64, moment, Some(gone), 10);
-        assert!(t.longest_ms < 40_000, "{moment:?}: {t:?}");
-        assert!(t.cast, "{moment:?}: {t:?}");
+    // What a slow page thinks in a frame, and one that keeps up.
+    for (pieces, moments) in [(2, &MOMENTS[1..5]), (10, &MOMENTS[..])] {
+        for (k, moment) in moments.iter().enumerate() {
+            let seed = k as u64;
+            let stays = a_turn_of_a_bot(seed, *moment, None, pieces);
+            let goes = a_turn_of_a_bot(seed, *moment, Some([2, 90, 400][k % 3]), pieces);
+            assert_eq!(goes.cast, stays.cast, "{pieces} {moment:?}: {goes:?}");
+            assert!(goes.longest_ms < 40_000, "{pieces} {moment:?}: {goes:?}");
+        }
     }
 }
 
