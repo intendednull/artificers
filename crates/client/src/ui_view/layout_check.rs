@@ -615,7 +615,7 @@ fn six_scores_and_a_long_log_keep_the_buttons_inside_the_summary() {
 fn post_match_button_shift_measure() {
     let rows: Vec<ui::PostMatchRow> = (0..3)
         .map(|i| ui::PostMatchRow {
-            name: format!("Artificer-{}", 1000 + i),
+            name: format!("Artificer-{}", 1000 + u16::from(i)),
             team: sim::TeamId(i),
             survived_ticks: 504,
             damage_dealt: if i == 0 { 24 } else { 0 },
