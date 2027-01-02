@@ -227,9 +227,19 @@ fn wait_for_default_map(c: &mut Core, seat: usize) {
 }
 
 fn create_room(c: &mut Core, name: &str) {
+    create_room_of(c, name, None);
+}
+
+fn create_room_of(c: &mut Core, name: &str, mode: Option<&str>) {
     click(c, "station.hub.simulator");
     click(c, "btn.title.create_room");
     typ(c, "input.create.player_name", name);
+    if let Some(mode) = mode {
+        c.act(UiAction::Select {
+            id: QaId::parse("select.create.mode").unwrap(),
+            option: mode.into(),
+        });
+    }
     click(c, "btn.create.confirm");
     until(c, 10, "the created lobby", |c| {
         screen(c) == "screen.lobby_room"
@@ -1110,6 +1120,96 @@ fn two_clients_load_and_play_custom_world_canvas_map_over_relay() {
     assert_eq!(h_boot["state_hash"], g_boot["state_hash"]);
     assert_eq!(h_end["hash"], g_end["hash"]);
     assert!(h_end["hashes"].as_u64().unwrap_or(0) >= 2, "{h_end}");
+}
+
+/// A book of one's own, and then a figure from the mirror.
+fn save_own_book_and_figure(c: &mut Core, book: &str) {
+    click(c, "station.hub.crafting");
+    click(c, "btn.craft.add_book");
+    typ(c, "input.craft.book_name", book);
+    click(c, "btn.craft.save_back");
+    click(c, "station.hub.customize");
+    typ(c, "input.wardrobe.hex", "#1234ab");
+    c.act(UiAction::Canvas {
+        id: QaId::parse("canvas.wardrobe.grid").unwrap(),
+        op: ui::CanvasOp::ClickAt { x: 4, y: 5 },
+    });
+    click(c, "btn.wardrobe.save_back");
+    assert_eq!(screen(c), "screen.title");
+}
+
+/// Whoever opens a room and whoever joins it play their own books there, also with a saved figure: in the lobby and in
+/// the Live Trial it plays.
+#[test]
+fn both_sides_of_a_room_bring_their_own_books_and_figures() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (conns, server) = serve(Arc::clone(&stop));
+    let (open_tx, open_rx) = channel::<()>();
+    let (ready_tx, ready_rx) = channel::<()>();
+    let (done_tx, done_rx) = channel::<()>();
+    let books = |c: &Core| -> Vec<Option<String>> {
+        c.shell.model.room().map_or(Vec::new(), |r| {
+            (r.lobby.seats.iter())
+                .map(|s| {
+                    s.skin?;
+                    s.spellbook.as_ref().map(|b| b.name.clone())
+                })
+                .collect()
+        })
+    };
+    let wanted = || vec![Some("Garden".to_owned()), Some("Orchard".to_owned())];
+    let in_match = || {
+        let books = crate::play::with_net(|n| n.books()).unwrap();
+        books.into_iter().map(|b| b.name).collect::<Vec<_>>()
+    };
+
+    let host_conns = conns.clone();
+    let host = thread::spawn(move || {
+        let (mut c, _) = client(&host_conns);
+        save_own_book_and_figure(&mut c, "Garden");
+        create_room_of(&mut c, "Morgana", Some("Live Trial"));
+        open_tx.send(()).unwrap();
+        until(&mut c, 20, "both books in the lobby", |c| {
+            books(c) == wanted()
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        ready_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        until(&mut c, 10, "everyone ready with the map", |c| {
+            c.shell.model.room().is_some_and(|r| {
+                (r.lobby.seats.iter()).all(|s| s.ready && s.level_ack == proto::LevelAck::Ok)
+            })
+        });
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "the match", |c| screen(c) == "screen.match_hud");
+        let mode = c.shell.model.room().unwrap().lobby.config.mode;
+        assert_eq!(mode, sim::MatchMode::Live);
+        let seen = in_match();
+        done_tx.send(()).unwrap();
+        seen
+    });
+    let guest = thread::spawn(move || {
+        let (mut c, _) = client(&conns);
+        save_own_book_and_figure(&mut c, "Orchard");
+        open_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        join_room(&mut c, "Hecate");
+        wait_for_default_map(&mut c, 1);
+        until(&mut c, 20, "both books in the lobby", |c| {
+            books(c) == wanted()
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        ready_tx.send(()).unwrap();
+        until(&mut c, 20, "the match", |c| screen(c) == "screen.match_hud");
+        let seen = in_match();
+        until(&mut c, 20, "the host to look, too", |_| {
+            done_rx.try_recv().is_ok()
+        });
+        seen
+    });
+    let (h, g) = (host.join(), guest.join());
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    assert_eq!(h.expect("host thread"), ["Garden", "Orchard"]);
+    assert_eq!(g.expect("guest thread"), ["Garden", "Orchard"]);
 }
 
 /// A floor and three places to start, saved as the first map of one's own.
