@@ -23,7 +23,7 @@ pub mod layout;
 pub(crate) mod layout_check;
 mod lobby_art;
 mod metalwork;
-mod notices;
+pub(crate) mod notices;
 pub mod party;
 mod rail_drag;
 pub mod replay;

@@ -2,11 +2,13 @@
 //! some spells are painted. Each goes for good once the player has done it. Drawing only.
 use super::*;
 use crate::camera::SCREEN_LAYER;
+use crate::ui_view::notices::Region;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::image::ImageSampler;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
+use bevy::ui::{ComputedNode, UiGlobalTransform};
 
 /// Set after a throw that was clearly farther on purpose.
 const FAR_KEY: &str = "artificers.threw_far.v1";
@@ -262,9 +264,12 @@ struct Look {
     /// The font, and the size of one pixel of the picture.
     font: f32,
     pixel: f32,
+    /// Around the picture. A phone has no room to give away above its player.
+    pad: f32,
 }
 
 const PAD: f32 = 8.;
+const SMALL_PAD: f32 = 4.;
 
 impl Look {
     fn new(picture: Picture, text: String, view: Vec2) -> Self {
@@ -273,6 +278,7 @@ impl Look {
             text,
             font: (font_px(view) * 0.85).round().clamp(14., 26.),
             pixel: if view.y < 900. { 2. } else { 3. },
+            pad: if view.y <= 480. { SMALL_PAD } else { PAD },
         }
     }
 
@@ -281,10 +287,14 @@ impl Look {
     }
 
     fn half(&self) -> Vec2 {
-        let text = half_size(&self.text, self.font) * 2.;
+        let lines = self.text.lines().count() as f32;
+        let text = Vec2::new(
+            half_size(&self.text, self.font).x * 2.,
+            lines * self.font * 1.25,
+        );
         let picture = self.picture_size();
         let inner = Vec2::new(picture.x + PAD + text.x, picture.y.max(text.y));
-        ((inner + PAD * 2.) * 0.5).ceil()
+        ((inner + self.pad * 2.) * 0.5).ceil()
     }
 }
 
@@ -338,12 +348,12 @@ fn spawn(
                 custom_size: Some(picture),
                 ..Sprite::from_image(frames[0].clone())
             },
-            Transform::from_xyz((-half.x + PAD + picture.x * 0.5).round(), 0., 0.03),
+            Transform::from_xyz((-half.x + look.pad + picture.x * 0.5).round(), 0., 0.03),
             layer(),
             ChildOf(root),
         ))
         .id();
-    let left = -half.x + PAD * 2. + picture.x;
+    let left = -half.x + look.pad + PAD + picture.x;
     commands.spawn((
         Text2d::new(look.text.clone()),
         TextLayout::justify(Justify::Left),
@@ -380,8 +390,9 @@ fn spawn(
 #[derive(Default)]
 pub(super) struct Shown {
     card: Option<Card>,
-    /// As for the line of [`say`]: it stays where it is until something reaches it.
-    stood: Option<((sim::Px, Vec2, f32), Vec2)>,
+    /// The view and the place in it. The card stays there while its player walks, until something
+    /// reaches it.
+    stood: Option<((Vec2, f32), Vec2)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -398,11 +409,16 @@ pub(super) fn show(
     paint: Option<Res<crate::paint::PaintState>>,
     fonts: Res<crate::fonts::Fonts>,
     mut all: ResMut<Assets<Image>>,
-    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    frames: Query<
-        (&bevy::ui::ComputedNode, &bevy::ui::UiGlobalTransform),
-        With<crate::ui_view::roster::Frame>,
-    >,
+    (window, frames, regions): (
+        Query<&Window, With<bevy::window::PrimaryWindow>>,
+        Query<(&ComputedNode, &UiGlobalTransform), With<crate::ui_view::roster::Frame>>,
+        Query<(
+            &Region,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+        )>,
+    ),
     mut sprites: Query<&mut Sprite>,
     // Reads `crate::play`'s thread-local match.
     _main: bevy::ecs::system::NonSendMarker,
@@ -478,13 +494,23 @@ pub(super) fn show(
     let scale = window.single().map_or(1., Window::scale_factor);
     let mut hud = hud_panels(false);
     hud.extend(crate::ui_view::roster::frames(frames.iter(), scale));
-    let pulling = input.charge().is_some();
-    let here = (actors.artificers[me].pos, rig.center, rig.ppc);
-    let at = match shown.stood {
-        Some((of, at)) if of == here && still_free(at, half, &rig, &aim, &hud) => at,
-        _ => place(me, &actors, &rig, half, &hud, &aim, pulling),
-    };
-    shown.stood = Some((here, at));
+    // The stick and the row with the power and the spell's line are no controls with an id.
+    let beside = regions
+        .iter()
+        .filter(|(r, _, _, seen)| matches!(r.0, "joystick" | "bars") && seen.get())
+        .map(|(_, node, xf, _)| (node, xf));
+    hud.extend(crate::ui_view::roster::frames(beside, scale));
+    let at = stand(
+        shown.stood,
+        me,
+        &actors,
+        &rig,
+        half,
+        &hud,
+        &aim,
+        input.charge().is_some(),
+    );
+    shown.stood = Some(((rig.center, rig.ppc), at));
     let Some(card) = &mut shown.card else { return };
     card.since += time.delta_secs();
     let frame = if cfg.fx.reduced_flash {
@@ -504,6 +530,31 @@ pub(super) fn show(
     let middle = Vec2::new(rig.view.x / 2. + at.x, rig.view.y / 2. - at.y);
     let area = Rect::from_center_half_size(middle, half);
     SAID.with(|s| s.replace(Some((card.look.text.clone(), area))));
+}
+
+/// Touching is not covering.
+fn on_somebody(at: Vec2, actors: &Actors, rig: &CameraRig, half: Vec2) -> bool {
+    bodies(actors, rig, half).any(|r| at.cmpgt(r.min).all() && at.cmplt(r.max).all())
+}
+
+/// Where it stood before, as long as nothing has come there.
+#[allow(clippy::too_many_arguments)]
+fn stand(
+    stood: Option<((Vec2, f32), Vec2)>,
+    me: usize,
+    actors: &Actors,
+    rig: &CameraRig,
+    half: Vec2,
+    hud: &[Rect],
+    aim: &[Rect],
+    pulling: bool,
+) -> Vec2 {
+    let free =
+        |at: Vec2| still_free(at, half, rig, aim, hud) && !on_somebody(at, actors, rig, half);
+    match stood {
+        Some((of, at)) if of == (rig.center, rig.ppc) && free(at) => at,
+        _ => place(me, actors, rig, half, hud, aim, pulling),
+    }
 }
 
 fn learn(
@@ -633,7 +684,52 @@ mod tests {
         ] {
             let look = Look::new(Picture::Finger, text.into(), Vec2::new(568., 320.));
             let size = look.half() * 2.;
-            assert!(size.x <= 240. && size.y <= 60., "{text:?}: {size}");
+            assert!(size.x <= 232. && size.y <= 48., "{text:?}: {size}");
         }
+    }
+
+    /// 568x320 with a cutout: the card lay under the stick and the spell's line, and jumped with every step.
+    #[test]
+    fn on_the_smallest_phone_the_card_finds_room_and_stays_there() {
+        let view = Vec2::new(568., 320.);
+        let mut actors = Actors {
+            size: (480, 270),
+            artificers: crate::game::stand_ins(&[(44, 159), (452, 159)]),
+            ..default()
+        };
+        let rig = CameraRig::for_test(Vec2::ZERO, 1.1, view);
+        // Scores, banner, buttons, stick, the spell's line, the row of spells and both actions.
+        let hud = [
+            (53., 9., 199., 93.),
+            (222., 8., 353., 40.),
+            (384., 9., 520., 52.),
+            (62., 190., 158., 288.),
+            (168., 198., 428., 232.),
+            (165., 235., 445., 290.),
+            (446., 190., 518., 290.),
+        ]
+        .map(|(x0, y0, x1, y1)| Rect::new(x0, y0, x1, y1));
+        let look = Look::new(
+            Picture::Finger,
+            "Pull back farther\nto throw farther".into(),
+            view,
+        );
+        let half = look.half();
+        let mut stood = None;
+        let mut places = Vec::new();
+        for step in 0..12 {
+            actors.artificers[0].pos.x = 44 + step;
+            let at = stand(stood, 0, &actors, &rig, half, &hud, &[], false);
+            let card = Rect::from_center_half_size(at, half);
+            for r in on_screen(&hud, view, Vec2::ZERO) {
+                assert!(card.intersect(r).is_empty(), "{card:?} on {r:?}");
+            }
+            assert!(!on_somebody(at, &actors, &rig, half), "{card:?}");
+            assert!((at.abs() + half).cmple(view * 0.5).all(), "{card:?}");
+            stood = Some(((rig.center, rig.ppc), at));
+            places.push(at);
+        }
+        places.dedup();
+        assert!(places.len() <= 3, "jumps with the steps: {places:?}");
     }
 }

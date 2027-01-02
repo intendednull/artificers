@@ -281,6 +281,7 @@ a spell or outfit never equips an unsaved draft.
 | :--- | :--- | :---: | :--- | :--- |
 | `station.hub.simulator`, `btn.hub.simulator` | Buttons | E at portal | `modal.hub_simulator` offers Quick Duel, Practice, room creation and joining, Party, Replays and Lab options | `readout.sim.loadout` identifies the practice book |
 | `station.hub.crafting`, `station.hub.customize`, `station.hub.worlds` | Buttons | E nearby | Runic Anvil, Arcane Mirror and World Table open the three editors | Direct tap also works at a distance |
+| `btn.hub.practice`, `btn.hub.combos` | Buttons | None | First visit only: small signs over the doorway and the Anvil that lead to Practice and to the examples of Try combos | After the first use only the picture stays (`selected` is off) |
 | `btn.feedback.open` | Button | F8 | Private feedback from Lab options, pause or the result screen. Editors also accept F8 outside a text field. | Keep the draft in the browser form. Only Send transmits it. |
 | `btn.hub.menu` | Button | Esc | Lab options opens from the Simulator or Escape with sound, station shortcuts, Settings, Profile and `btn.hub.reset_lab` | Refreshes the workshop without changing saved data |
 | `btn.hub.back` | Button | Esc | Returns from either panel | No room created |
