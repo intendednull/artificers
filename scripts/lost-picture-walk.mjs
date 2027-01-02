@@ -595,6 +595,17 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
   const report = { part: 'one-tab', mode: live ? 'live' : 'turns', size: `${tab.width}x${tab.height}` };
   const seat = (await player.game()).your_seats;
   const reconnects = (await player.game()).reconnects;
+  // When each page asked for a lock and when the browser answered.
+  const TIMES = `(() => {
+    const request = globalThis.LockManager?.prototype.request;
+    if (!request) return;
+    const times = window.__lockTimes = [], now = () => Math.round(performance.now());
+    LockManager.prototype.request = function (name, options, f) {
+      const asked = now();
+      return request.call(this, name, options, (lock) => { times.push([asked, now(), !!lock]); return f(lock); });
+    };
+  })()`;
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, player.sid);
   const raw = async (p, tag) => shot.raw(p, tag, (await send('Page.captureScreenshot', { format: 'png' }, p.sid)).data);
   const loaded = (p, old) => until(`${p.name} loaded`, async () => {
     if (old && await pic.origin(p) === old) return false;
@@ -610,6 +621,7 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
     p.snap = () => p.eval('window.__artificers_ui.snapshot()');
     p.game = () => p.eval('window.__artificers_game.state()');
     await send('Page.enable', {}, sid);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: TIMES }, sid);
     await send('Emulation.setDeviceMetricsOverride', { width: p.width, height: p.height, deviceScaleFactor: 1, mobile: p.touch }, sid);
     const url = new URL(pageUrl);
     if (p.touch) url.searchParams.set('layout', 'compact_touch');
@@ -648,8 +660,9 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
       assert.deepEqual(g.your_seats, seat, why);
       return live ? Math.abs(g.tick - h.tick) <= 45 : g.turn === h.turn;
     }, 60_000);
-    report[why] = await p.eval('Math.round(performance.now())');
-    log(`${why}: in step ${report[why]} ms after the load began`);
+    const [now, lock] = await p.eval('[Math.round(performance.now()), window.__lockTimes ?? null]');
+    report[why] = now;
+    log(`${why}: in step ${now} ms after the load began, lock asked and answered at ${JSON.stringify(lock)} ms`);
   }
 
   phase('an idle tab in its own window is reloaded');
@@ -677,7 +690,14 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
 
   phase('the playing tab is reloaded and loses its picture');
   await send('Page.bringToFront', {}, player.sid);
-  await seated(player, 'player reloads', (await reload(player)).old);
+  const WITHOUT = 'Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined })';
+  for (const k of ['', ' again']) {
+    await seated(player, `player reloads${k}`, (await reload(player)).old);
+    const bare = await reload(player, WITHOUT);
+    await seated(player, `without Web Locks${k}`, bare.old);
+    await bare.clean();
+  }
+  await seated(player, 'player reloads a third time', (await reload(player)).old);
   const gone = await pic.lose(player, RESTORE_AFTER_MS);
   await pic.reloaded(player, gone.doc);
   await seated(player, 'picture lost', gone.doc);
@@ -687,11 +707,17 @@ async function otherTabs({ player, host, tab, send, until, log, phase, shot, liv
   phase('every tab is closed and the page opened anew');
   // Nobody moves the mouse in them any more.
   for (const p of [tab, player]) p.idle = true;
+  // The storage of this kind of profile may go with its last tab, so an empty one stays.
+  await send('Target.createTarget', { url: 'about:blank', browserContextId: player.context }, '');
   for (const p of [next, tab, player]) await send('Target.closeTarget', { targetId: p.targetId ?? (await send('Target.getTargetInfo', {}, p.sid)).targetInfo.targetId }, '');
   const reopened = await open('reopened');
+  await loaded(reopened);
+  await sleep(1_500);
+  const found = await reopened.eval(`(async () => ({ screen: window.__artificers_ui.snapshot().active_screen, modals: window.__artificers_ui.snapshot().open_modals,
+    stored: localStorage.getItem('artificers.seat.v1') !== null, keys: localStorage.length, times: window.__lockTimes,
+    locks: (await navigator.locks.query()).held.length }))()`);
+  log(`the page opened anew found ${JSON.stringify(found)}`);
   await seated(reopened, 'reopened');
   await raw(reopened, 'one-tab-reopened');
-  phase('a page without Web Locks returns to its seat as before');
-  await seated(reopened, 'no locks', (await reload(reopened, 'Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined })')).old);
   console.log(`lost-picture: PASS ${JSON.stringify(report)}`);
 }

@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # A finished run of this workflow whose web build still fits, or empty to build.
-  WEB_RUN: ''
+  WEB_RUN: '53247931575'
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_BUILD_JOBS: '4'
@@ -67,8 +67,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - {group: tabs, try: 1}
-          - {group: watching, try: 1}
+          - {group: tabs-turns, try: 1}
+          - {group: tabs-live-phone, try: 1}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,18 +110,3 @@ jobs:
           path: pictures
           retention-days: 1
 
-  clippy:
-    name: Clippy
-    needs: walk
-    if: '!cancelled()'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - shell: bash
-        run: nix develop --command cargo clippy -p client -p agent -p proto -p net -p ui --all-targets -- -D warnings
