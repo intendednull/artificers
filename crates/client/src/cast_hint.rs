@@ -5,7 +5,10 @@
 //! it jump. The first real cast ends it for good on this device. Drawing only: it never holds
 //! the input or the turn.
 
+pub(crate) mod cue;
 mod stop;
+
+pub(crate) use cue::ThrowLesson;
 
 use bevy::prelude::*;
 
@@ -164,6 +167,18 @@ fn learned(hand: &Hand, power: u8) -> bool {
     !matches!(hand, Hand::Hold(_)) || power >= LEARNED_POWER
 }
 
+/// Every Artificer with what is drawn over its head (name mark, health, statuses), grown by `half`.
+fn bodies(actors: &Actors, rig: &CameraRig, half: Vec2) -> impl Iterator<Item = Rect> {
+    (actors.artificers.iter().filter(|w| w.alive)).map(move |w| {
+        let cell = Vec2::new(w.pos.x as f32, w.pos.y as f32);
+        let p = (cell_to_world(cell, actors.size) - rig.center) * rig.ppc;
+        Rect {
+            min: p - Vec2::new(12., 10.) * rig.ppc - half,
+            max: p + Vec2::new(12., 40.) * rig.ppc + half,
+        }
+    })
+}
+
 /// Where the line stands (centred, y up): over the own head and its YOU mark, or the nearest
 /// place that covers no panel, nobody else, and none of `aim`: the player's own aim dots, in
 /// world coordinates. `readout`: the angle and power are written over the head.
@@ -182,19 +197,8 @@ fn place(
     };
     let limit = (rig.view * 0.5 - half - 4.).max(Vec2::ZERO);
     let own = at(&actors.artificers[me]);
-    // An Artificer with what is drawn over its head: name mark, health, statuses.
-    let body = |p: Vec2| Rect {
-        min: p - Vec2::new(12., 10.) * rig.ppc - half,
-        max: p + Vec2::new(12., 40.) * rig.ppc + half,
-    };
     let mut blocked = on_screen(hud, rig.view, half);
-    blocked.extend(
-        actors
-            .artificers
-            .iter()
-            .filter(|w| w.alive)
-            .map(|w| body(at(w))),
-    );
+    blocked.extend(bodies(actors, rig, half));
     blocked.extend(aim.iter().map(|r| Rect {
         min: (r.min - rig.center) * rig.ppc - half - 3.,
         max: (r.max - rig.center) * rig.ppc + half + 3.,
@@ -205,6 +209,14 @@ fn place(
     }
     let over = own + Vec2::Y * (40. * rig.ppc + half.y + 2.);
     clear_of(over.clamp(-limit, limit), limit, &blocked)
+}
+
+/// The player's own Artificer whose turn it is. In a Live Trial nobody's turn is on: there it is the one of
+/// this seat.
+fn own_index(actors: &Actors) -> Option<usize> {
+    let active = (actors.turn.and_then(|t| t.active_seat)).and(actors.active);
+    active
+        .or_else(|| (actors.artificers.iter()).position(|w| w.alive && w.seat == actors.local_seat))
 }
 
 /// Neither an aim dot nor a part of the display is under a line of half size `half` at `at`.
@@ -240,18 +252,21 @@ pub struct CastHintPlugin;
 
 impl Plugin for CastHintPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CastHint>().add_systems(
-            Update,
-            (
-                // The tap is gone once `respawn_pick` has looked at it.
-                notice_tap
-                    .after(GameSet::Input)
-                    .before(crate::respawn_pick::pick),
-                // The damage strips reserve the current hint rectangle.
-                say.after(GameSet::Camera).before(GameSet::Sprites),
-                stop::show.after(say).before(GameSet::Sprites),
-            ),
-        );
+        app.init_resource::<CastHint>()
+            .init_resource::<ThrowLesson>()
+            .add_systems(
+                Update,
+                (
+                    // The tap is gone once `respawn_pick` has looked at it.
+                    notice_tap
+                        .after(GameSet::Input)
+                        .before(crate::respawn_pick::pick),
+                    // The damage strips reserve the current hint rectangle.
+                    say.after(GameSet::Camera).before(GameSet::Sprites),
+                    cue::show.after(say).before(GameSet::Sprites),
+                    stop::show.after(cue::show).before(GameSet::Sprites),
+                ),
+            );
     }
 }
 
@@ -430,19 +445,7 @@ fn say(
             {
                 return None;
             }
-            // In a Live Trial nobody's turn is on: the own Artificer is the one of this seat.
-            let active = actors
-                .turn
-                .and_then(|t| t.active_seat)
-                .is_some()
-                .then_some(actors.active)
-                .flatten();
-            let me = active.or_else(|| {
-                actors
-                    .artificers
-                    .iter()
-                    .position(|w| w.alive && w.seat == actors.local_seat)
-            })?;
+            let me = own_index(&actors)?;
             let pulling = input.charge().is_some();
             // Later the ground is no longer the one it was measured on.
             let first_round = actors.turn.is_none_or(|t| t.round <= 1);
