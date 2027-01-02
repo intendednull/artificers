@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # A finished run of this workflow whose web build still fits, or empty to build.
-  WEB_RUN: '53267153784'
+  WEB_RUN: ''
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_BUILD_JOBS: '4'
@@ -67,12 +67,7 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - {group: tabs-races, try: ten-1, repeat: 10}
-          - {group: tabs-races, try: ten-2, repeat: 10}
-          - {group: tabs-races, try: 1}
-          - {group: tabs-races, try: 2}
-          - {group: tabs-races, try: 3}
-          - {group: tabs-races, try: old, web: '53252047010'}
+          - {group: tabs, try: last}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
