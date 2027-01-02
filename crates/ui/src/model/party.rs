@@ -1507,17 +1507,20 @@ impl UiModel {
                         if Some(m.id) == self.party.me {
                             continue;
                         }
+                        let target = format!("member:{}", m.id.0);
                         v.fam(
                             ids::BTN_PARTY_PROMOTE,
                             idx,
                             UiNode::new(Role::Button, format!("Promote {}", m.name))
                                 .on(m.online)
+                                .target(target.as_str())
                                 .tip("Transfer party leadership to this member"),
                         );
                         v.fam(
                             ids::BTN_PARTY_KICK,
                             idx,
                             UiNode::new(Role::Button, format!("Kick {}", m.name))
+                                .target(target.as_str())
                                 .tip("Remove member and rotate the party code & secret"),
                         );
                     }
@@ -1547,14 +1550,16 @@ impl UiModel {
                     );
                 }
                 match self.party_play() {
-                    Some(PartyPlay::Join(_)) => v.put(
+                    Some(PartyPlay::Join(room)) => v.put(
                         ids::BTN_PARTY_PLAY,
                         UiNode::new(Role::Button, "Join room")
+                            .target(format!("join:{}", room.0))
                             .tip(format!("Go to {}'s room", self.party.host_name())),
                     ),
                     Some(PartyPlay::Open) => v.put(
                         ids::BTN_PARTY_PLAY,
                         UiNode::new(Role::Button, "Play together")
+                            .target("open")
                             .tip("Open a room. Everyone in the Lab follows"),
                     ),
                     None => {}
@@ -2201,6 +2206,7 @@ mod tests {
             gave_up: false,
             why: None,
         })));
+        m.update(UiAction::Tick { dt_ms: 600 });
         let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
         assert_eq!(creates(&out), Some(sim::MatchMode::Live));
         m.update(UiAction::CreateFailed);
@@ -2824,6 +2830,7 @@ mod tests {
             let mut f = Friends::started_match(&["Mara", "Theo"]);
             f.over(0, true);
             f.over(1, true);
+            f.wait(1);
             // Both messages leave before either friend hears of the other's room.
             let before = f.ui[second].clone();
             f.click(first, ids::BTN_POST_REMATCH);
@@ -2884,6 +2891,7 @@ mod tests {
         f.enter(stranger, 0, "Stranger");
         f.play(1);
         f.over(1, true);
+        f.wait(1);
         f.click(1, ids::BTN_POST_REMATCH);
         for _ in 0..5 {
             f.act(1, UiAction::Tick { dt_ms: 1_000 });
@@ -3033,6 +3041,7 @@ mod tests {
             let rules = room.lobby.config.clone();
             f.ui[1] = m;
             f.over(1, true);
+            f.wait(1);
             let made = f.ui[1].update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
             assert!(
                 made.iter()

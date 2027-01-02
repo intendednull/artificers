@@ -384,22 +384,12 @@ pub struct UiModel {
 /// Milliseconds a button stays dimmed and inert after an external event changes its meaning in place.
 pub const MEANING_CHANGE_PAUSE_MS: u32 = 600;
 
-/// Semantic meaning of a button in place, used to guard against accidental presses when an external
-/// event changes what a button does while the player is about to press it.
-pub fn button_meaning<'a>(id: &QaId, node: &'a UiNode) -> Option<&'a str> {
-    if node.role != Role::Button {
-        return None;
-    }
-    match id.as_str() {
-        // Live member count ("Party" -> "Party (2)") does not change the button's action.
-        "btn.party.open" => None,
-        // Adding a seat always adds the next cycled seat type; team cycling is reversible in place.
-        "btn.lobby.add_bot" => None,
-        s if s.starts_with("btn.lobby.team.") => None,
-        // "Return to Lab" -> "Back to Lab" is a wording tweak with the exact same action.
-        "btn.post.main_menu" => Some("lab"),
-        _ => Some(node.label.as_str()),
-    }
+/// Semantic target/meaning of a control in place, set explicitly via [`UiNode::target`] on
+/// controls whose action or acted-upon person/seat can change from outside.
+pub fn control_meaning(node: &UiNode) -> Option<&str> {
+    matches!(node.role, Role::Button | Role::Toggle | Role::Select)
+        .then(|| node.target.as_deref())
+        .flatten()
 }
 
 /// Whether `action` is an external or asynchronous update that may change a visible button's
@@ -767,12 +757,21 @@ impl UiModel {
         // A no-op Tick (no toasts, pending request, pass confirm or party countdown) leaves the
         // snapshot identical; `tick` bumps only when it changes something.
         let before_ctx = (self.screen, self.modals.last().copied());
-        let before_buttons = may_change_button_meaning(&action).then(|| {
+        let unsolicited_open = self.pending.is_none()
+            && may_change_button_meaning(&action)
+            && !matches!(
+                action,
+                UiAction::ReplayExported(_)
+                    | UiAction::ReplayTooLongToShare
+                    | UiAction::Saved { .. }
+                    | UiAction::Loaded { .. }
+            );
+        let before_controls = may_change_button_meaning(&action).then(|| {
             let snap = self.view_arc();
             snap.nodes
                 .iter()
                 .filter(|(id, n)| n.enabled || self.meaning_pause.contains_key(*id))
-                .filter_map(|(id, n)| button_meaning(id, n).map(|m| (id.clone(), m.to_owned())))
+                .filter_map(|(id, n)| control_meaning(n).map(|m| (id.clone(), m.to_owned())))
                 .collect::<BTreeMap<QaId, String>>()
         });
         let is_tick = matches!(action, UiAction::Tick { .. });
@@ -1066,12 +1065,24 @@ impl UiModel {
             self.holds = 0;
         }
         self.party_track_launch(&out);
-        if (self.screen, self.modals.last().copied()) != before_ctx {
-            if !self.meaning_pause.is_empty() {
-                self.meaning_pause.clear();
+        let after_ctx = (self.screen, self.modals.last().copied());
+        if after_ctx != before_ctx {
+            let mut changed = !self.meaning_pause.is_empty();
+            self.meaning_pause.clear();
+            if unsolicited_open && after_ctx.1.is_some() && after_ctx.1 != before_ctx.1 {
+                let after = self.view_arc();
+                for (id, n) in &after.nodes {
+                    if n.enabled && n.role == Role::Button {
+                        self.meaning_pause
+                            .insert(id.clone(), MEANING_CHANGE_PAUSE_MS);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
                 self.bump_view();
             }
-        } else if let Some(before) = before_buttons {
+        } else if let Some(before) = before_controls {
             let after = self.view_arc();
             let prev_len = self.meaning_pause.len();
             self.meaning_pause
@@ -1081,7 +1092,7 @@ impl UiModel {
                 if !(n.enabled || self.meaning_pause.contains_key(id)) {
                     continue;
                 }
-                if let Some(now) = button_meaning(id, n)
+                if let Some(now) = control_meaning(n)
                     && let Some(was) = before.get(id)
                     && was != now
                 {

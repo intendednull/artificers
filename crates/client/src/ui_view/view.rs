@@ -1085,6 +1085,11 @@ pub fn build(
                         && snap.active_screen.as_str() == "screen.spellcraft"
                         && snap.open_modals.is_empty()
                         && !snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
+                    let in_desktop_post = !compact
+                        && snap
+                            .open_modals
+                            .last()
+                            .is_some_and(|m| m.as_str() == "modal.post_match");
                     if in_match {
                         tr.top = Val::Px(44.);
                         tr.bottom = Val::Auto;
@@ -1107,6 +1112,10 @@ pub fn build(
                         tr.top = Val::Px(0.);
                         tr.bottom = Val::Auto;
                         tr.align_items = AlignItems::Stretch;
+                    } else if in_desktop_post {
+                        // Keep notices strictly above the bottom-anchored desktop summary footer.
+                        tr.top = Val::Auto;
+                        tr.bottom = Val::Px((ctx.usable_viewport().y * 0.04).round() + 80.0);
                     }
                     let mut group = frame.spawn((tr, ZIndex(50)));
                     if in_match {
@@ -1119,6 +1128,8 @@ pub fn build(
                             super::notices::Stack::Forge(ctx.forge_col),
                             Visibility::Hidden,
                         ));
+                    } else if in_desktop_post {
+                        group.insert(super::notices::Stack::PostSummary);
                     }
                     group.with_children(|r| {
                         for (id, n) in toasts {
@@ -6749,6 +6760,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     });
                     if settings_footer {
                         sec.insert(BorderColor::all(t.ink_border));
+                    }
+                    if !compact && name == "footer" && modal.as_str() == "modal.post_match" {
+                        sec.insert(super::notices::Region("post_footer"));
                     }
                     if scrolls {
                         sec.insert((

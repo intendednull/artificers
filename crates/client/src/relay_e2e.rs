@@ -467,6 +467,14 @@ fn relay_join_errors_kick_and_llm_slot() {
             back_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
             "followed"
         );
+        // Wait out the meaning-change pause after Hecate shifted into seat 1.
+        until(&mut c, 5, "kick re-enabled after row shift", |c| {
+            c.shell
+                .snapshot()
+                .nodes
+                .get(&QaId::parse("btn.lobby.kick.1").unwrap())
+                .is_some_and(|n| n.enabled)
+        });
         click(&mut c, "btn.lobby.kick.1");
         until(&mut c, 5, "the guest gone", |c| {
             c.shell
@@ -872,6 +880,11 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
         });
         until(&mut c, 15, "guest post_match", |c| {
             has_modal(c, "modal.post_match")
+                && c.shell
+                    .snapshot()
+                    .nodes
+                    .get(&QaId::parse("btn.post.main_menu").unwrap())
+                    .is_some_and(|n| n.enabled)
         });
 
         // Return to Title, then join the Host's fresh rematch room RMCH02 cleanly.
@@ -1237,7 +1250,14 @@ fn a_map_of_ones_own_lasts_into_the_next_room_and_to_whoever_takes_it_over() {
         });
         ready(&mut c);
         until(&mut c, 20, "the match", |c| screen(c) == "screen.match_hud");
-        until(&mut c, 20, "the end", over);
+        until(&mut c, 20, "the end", |c| {
+            over(c)
+                && c.shell
+                    .snapshot()
+                    .nodes
+                    .get(&QaId::parse("btn.post.main_menu").unwrap())
+                    .is_some_and(|n| n.enabled)
+        });
         click(&mut c, "btn.post.main_menu");
         c.tick(16);
         made_rx.recv_timeout(wait).unwrap();
@@ -1269,6 +1289,13 @@ fn a_map_of_ones_own_lasts_into_the_next_room_and_to_whoever_takes_it_over() {
             forfeit(&mut c);
             until(&mut c, 15, "the end of his match", over);
         }
+        until(&mut c, 5, "rematch ready", |c| {
+            c.shell
+                .snapshot()
+                .nodes
+                .get(&QaId::parse("btn.post.rematch").unwrap())
+                .is_some_and(|n| n.enabled)
+        });
         // His own next room cannot have a map that he does not have.
         click(&mut c, "btn.post.rematch");
         let first = crate::play::real_catalog().arenas[0].0.clone();

@@ -2001,32 +2001,39 @@ impl UiModel {
                 let room_kind = self.room.as_ref().map(|r| r.kind);
                 let rematch = match room_kind {
                     Some(super::lobby::RoomKind::Relay) if h.continuing => {
-                        UiNode::new(Role::Button, "Keep watching")
+                        UiNode::new(Role::Button, "Keep watching").target("keep_watching")
                     }
                     Some(super::lobby::RoomKind::Relay)
                         if self.party.watching.is_some() && !waiting =>
                     {
-                        UiNode::new(Role::Button, "Join Room").on(false)
+                        UiNode::new(Role::Button, "Join Room")
+                            .on(false)
+                            .target("join_room")
                     }
-                    Some(super::lobby::RoomKind::Local) => {
-                        UiNode::new(Role::Button, "Rematch").on(!forfeited_continuing)
-                    }
+                    Some(super::lobby::RoomKind::Local) => UiNode::new(Role::Button, "Rematch")
+                        .on(!forfeited_continuing)
+                        .target("rematch"),
                     Some(super::lobby::RoomKind::Relay) if waiting => {
-                        UiNode::new(Role::Button, "Join Room").tip("Join your party's next match")
+                        UiNode::new(Role::Button, "Join Room")
+                            .target("join_room")
+                            .tip("Join your party's next match")
                     }
-                    Some(super::lobby::RoomKind::Relay) => {
-                        UiNode::new(Role::Button, "New Room").on(!forfeited_continuing)
-                    }
+                    Some(super::lobby::RoomKind::Relay) => UiNode::new(Role::Button, "New Room")
+                        .on(!forfeited_continuing)
+                        .target("new_room"),
                     Some(super::lobby::RoomKind::P2pHost | super::lobby::RoomKind::P2pGuest) => {
-                        UiNode::new(Role::Button, "Rematch").on(false).tip(
-                            if self.offers_p2p_host {
+                        UiNode::new(Role::Button, "Rematch")
+                            .on(false)
+                            .target("rematch")
+                            .tip(if self.offers_p2p_host {
                                 "Rematch isn't available for P2P yet — start a new P2P room"
                             } else {
                                 "Rematch isn't available for P2P yet"
-                            },
-                        )
+                            })
                     }
-                    None => UiNode::new(Role::Button, "Rematch").on(false),
+                    None => UiNode::new(Role::Button, "Rematch")
+                        .on(false)
+                        .target("rematch"),
                 };
                 v.put(ids::BTN_POST_REMATCH, rematch);
                 v.put(
@@ -2443,6 +2450,7 @@ pub(super) mod tests {
             has_replay: false,
             knockout_without_line: false,
         })));
+        m.update(UiAction::Tick { dt_ms: 600 });
         assert_eq!(
             m.view().nodes[&ids::BTN_POST_REMATCH.id()].label,
             "Keep watching"
@@ -2504,6 +2512,7 @@ pub(super) mod tests {
             // From the match before.
             m.replay.has_latest_replay = true;
             m.update(facts(vec![]));
+            m.update(UiAction::Tick { dt_ms: 600 });
             for id in [ids::BTN_POST_WATCH_REPLAY, ids::BTN_POST_EXPORT_REPLAY] {
                 assert!(!m.view().nodes[&id.id()].enabled, "{id:?}");
             }
@@ -2714,6 +2723,7 @@ pub(super) mod tests {
                 why: None,
                 cast_log: vec![],
             })));
+            m.update(UiAction::Tick { dt_ms: 600 });
             let before = m.view();
             let winner = ids::READOUT_POST_WINNER.id();
             let replay = ids::BTN_POST_WATCH_REPLAY.id();
@@ -3674,6 +3684,7 @@ pub(super) mod tests {
             Some(Outcome::Win(TeamId(0))),
             Some("Heaviest Hand"),
         ))));
+        m.update(UiAction::Tick { dt_ms: 600 });
         let snap = m.view();
         assert!(snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(snap.nodes[&ids::BTN_POST_REMATCH.id()].label, "Rematch");
@@ -3696,6 +3707,7 @@ pub(super) mod tests {
             Some(Outcome::Win(TeamId(0))),
             Some("Heaviest Hand"),
         ))));
+        m.update(UiAction::Tick { dt_ms: 600 });
         let snap = m.view();
         assert!(snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(snap.nodes[&ids::BTN_POST_REMATCH.id()].label, "New Room");
@@ -3764,6 +3776,7 @@ pub(super) mod tests {
         ] {
             let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
             m.update(UiAction::TrialEnded(result));
+            m.update(UiAction::Tick { dt_ms: 600 });
             let view = m.view();
             assert!(view.open_modals.contains(&ids::MODAL_POST_MATCH.id()));
             assert!(
@@ -4066,6 +4079,7 @@ pub(super) mod tests {
             seat: Some(SeatId(0)),
         });
         host.update(UiAction::MatchOver(facts()));
+        host.update(UiAction::Tick { dt_ms: 600 });
         let hs = host.view();
         assert_eq!(hs.open_modals, vec![ids::MODAL_POST_MATCH.id()]);
         let rematch = &hs.nodes[&ids::BTN_POST_REMATCH.id()];
@@ -4104,6 +4118,7 @@ pub(super) mod tests {
             seat: Some(SeatId(1)),
         });
         guest.update(UiAction::MatchOver(facts()));
+        guest.update(UiAction::Tick { dt_ms: 600 });
         let gs = guest.view();
         let rematch = &gs.nodes[&ids::BTN_POST_REMATCH.id()];
         assert!(!rematch.enabled, "P2P guest must not enable zombie rematch");
@@ -4125,6 +4140,7 @@ pub(super) mod tests {
             seat: Some(SeatId(0)),
         });
         relay.update(UiAction::MatchOver(facts()));
+        relay.update(UiAction::Tick { dt_ms: 600 });
         let relay_btn = &relay.view().nodes[&ids::BTN_POST_REMATCH.id()];
         assert!(relay_btn.enabled, "Relay should enable New Room (QM-3)");
         assert_eq!(relay_btn.label, "New Room");
@@ -4138,6 +4154,7 @@ pub(super) mod tests {
             seat: Some(SeatId(0)),
         });
         local.update(UiAction::MatchOver(facts()));
+        local.update(UiAction::Tick { dt_ms: 600 });
         assert!(local.view().nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         local.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
         assert_eq!(local.view().active_screen, ids::SCREEN_LOBBY_ROOM.id());
@@ -4541,6 +4558,7 @@ pub(super) mod tests {
                 has_replay: false,
                 knockout_without_line: false,
             })));
+            m.update(UiAction::Tick { dt_ms: 600 });
             let before = m.view();
             assert_eq!(before.nodes[&rematch].label, "Keep watching");
             assert!(before.nodes[&rematch].enabled);
@@ -4618,6 +4636,7 @@ pub(super) mod tests {
                 seat: Some(SeatId(1)),
             });
             m.update(UiAction::MatchOver(Box::new(finished_facts())));
+            m.update(UiAction::Tick { dt_ms: 600 });
             assert_eq!(m.view().nodes[&rematch].label, "New Room");
             assert!(m.view().nodes[&rematch].enabled);
 
