@@ -91,6 +91,10 @@ export function seat_lock_steal(token) {
   grab(wanted, { steal: true });
 }
 
+export function seat_has_locks() {
+  return !!locks;
+}
+
 export function seat_stolen() {
   return stolen;
 }

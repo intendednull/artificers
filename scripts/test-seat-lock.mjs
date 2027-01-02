@@ -5,7 +5,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 const page = async () => {
   const lock = await import('../crates/client/src/seat_lock.js?page=' + ++n);
-  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release, steal: lock.seat_lock_steal, stolen: lock.seat_stolen };
+  return { ask: lock.seat_lock_ask, hold: lock.seat_lock_hold, close: lock.seat_lock_release, steal: lock.seat_lock_steal, locks: lock.seat_has_locks, stolen: lock.seat_stolen };
 };
 /** As the game does: on every frame, for the token in the storage at that moment. */
 async function decide(p, token) {
@@ -140,6 +140,7 @@ for (const [why, request] of Object.entries(requests)) {
   Object.defineProperty(globalThis, 'navigator', { value: request ? { locks: { request } } : {}, configurable: true });
   const p = await page();
   assert.equal((await decide(p, A)).answer, 0, why);
+  assert.equal(p.locks(), why !== 'none');
   p.hold(B);
   p.steal(B);
   await sleep(5);

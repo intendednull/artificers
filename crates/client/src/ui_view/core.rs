@@ -765,8 +765,8 @@ impl Core {
             self.shell.model.set_seat_open(asked.then_some(false));
         } else if crate::seat_storage::changed() || came {
             // Also for a tab that watched: its player's tab may be closed by now.
-            let seat = crate::seat_storage::load();
-            self.shell.model.set_seat_open(seat.map(|_| true));
+            let open = crate::seat_storage::can_return();
+            self.shell.model.set_seat_open(open.then_some(true));
         }
     }
 

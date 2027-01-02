@@ -88,6 +88,13 @@ mod web {
         #[wasm_bindgen(js_name = seat_stolen)]
         pub fn stolen() -> bool;
         fn seat_lock_steal(token: &str);
+        fn seat_has_locks() -> bool;
+    }
+
+    /// A seat is stored that the player can go on in. Without Web Locks the tab that plays could not be told, and
+    /// the two would throw each other out.
+    pub fn can_return() -> bool {
+        seat_has_locks() && load().is_some()
     }
 
     /// Take the seat from the tab that plays in it, if one does.
@@ -157,7 +164,14 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, steal, stolen};
+pub use web::{
+    can_return, changed, clear, gave_up, let_go, load, mark_gave_up, may_take, save, steal, stolen,
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn can_return() -> bool {
+    load().is_some()
+}
 
 /// The stored seat that a starting page takes. None if this tab watched a match without a seat before its reload:
 /// then the stored one is another tab's, which would be thrown out.
