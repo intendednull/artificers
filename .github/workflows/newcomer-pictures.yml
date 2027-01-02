@@ -18,10 +18,8 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        when: [before, after]
-        size: [800x360, 568x320]
-        include:
-          - {when: after, size: 1280x720}
+        when: [after]
+        size: [800x360]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +32,7 @@ jobs:
         with:
           name: web
           path: out
-          run-id: ${{ matrix.when == 'before' && '53284068709' || '53297761074' }}
+          run-id: ${{ matrix.when == 'before' && '53284068709' || '53301334911' }}
           github-token: ${{ github.token }}
       - name: Play and take the pictures
         shell: bash
