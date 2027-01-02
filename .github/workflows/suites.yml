@@ -19,7 +19,7 @@ on:
         description: Optional finished run id whose 'web' artifact to reuse (scripts/tests-only changes)
         default: ''
 
-run-name: Browser suites ${{ inputs.parts || 'phone' }} (${{ inputs.branch || 'check/v0.48.0-d' }})${{ (inputs.web_run || '53227363023') != '' && format(' [web {0}]', inputs.web_run || '53227363023') || '' }}
+run-name: Browser suites ${{ inputs.parts || 'match' }} (${{ inputs.branch || 'check/v0.48.0-d' }})${{ (inputs.web_run || '53227363023') != '' && format(' [web {0}]', inputs.web_run || '53227363023') || '' }}
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ inputs.branch || 'check/v0.48.0-d' }}
-          PARTS_RAW: ${{ inputs.parts || 'phone' }}
+          PARTS_RAW: ${{ inputs.parts || 'match' }}
           WEB_RUN: ${{ inputs.web_run || '53227363023' }}
         run: |
           python3 - <<'PY'
