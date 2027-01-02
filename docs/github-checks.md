@@ -1,6 +1,6 @@
 # Checks and simulations on GitHub
 
-Three workflows run on GitHub's standard runners, which cost nothing for a public repository. None has secrets or
+Workflows run on GitHub's standard runners, which cost nothing for a public repository. None has secrets or
 deploys anything. Everything you push, and every log and result, is public.
 
 Performance numbers don't come from here: the runners differ from one to the next.
@@ -46,6 +46,27 @@ party suite.
 The job **All release checks** is green only if every other job is. That is the one to quote, with its commit.
 
 A suite that fails once and passes on a repeat is still a finding: write down which one and what it said.
+
+## Browser suites
+
+`.github/workflows/suites.yml` runs selected parts of `scripts/full-suites.mjs` on one branch without starting the
+whole release check. It shares the web build and suite steps with `release-checks.yml` (`.github/actions/build-web`
+and `.github/actions/run-suite`).
+
+**Start:**
+
+```sh
+gh workflow run suites.yml -f branch=my-branch -f parts='craft phone'
+gh workflow run suites.yml -f branch=my-branch -f parts=phone -f web_run=RUN_ID
+```
+
+| Input | Meaning |
+| :--- | :--- |
+| `branch` | Branch or commit to test. |
+| `parts` | Space-separated part names from `release-checks.yml` (e.g. `craft phone`), or `all`. Parsed as data, never shell code. |
+| `web_run` | Optional finished `release-checks.yml` or `suites.yml` run id whose unexpired `web` artifact to reuse instead of rebuilding. Allowed only when `crates/`, `content/`, `web/`, `Cargo.lock`, `Cargo.toml`, `.cargo/`, `Trunk*.toml`, `flake.nix`, `flake.lock` and `rust-toolchain.toml` are identical between both commits; refused otherwise. |
+
+Each selected part writes its summary to the job summary and keeps `suite-<part>` logs and pictures for 3 days on failure (and for `friends*` / `shared-lab*`).
 
 ## Live walk
 
