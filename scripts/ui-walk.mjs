@@ -2803,8 +2803,9 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
     );
     checkPracticeHud(labSnap);
     const labRosterLabel = labSnap.nodes['hud.artificer.0.hp']?.label;
-    if (labRosterLabel !== 'Artificer (You)') {
-      throw new Error(`Trial Lab hud.artificer.0.hp expected "Artificer (You)", got ${JSON.stringify(labRosterLabel)}`);
+    // The walk plays as a guest, whose name has a number.
+    if (!/^Artificer-\d{4} \(You\)$/.test(labRosterLabel)) {
+      throw new Error(`Trial Lab hud.artificer.0.hp expected the guest's own name, got ${JSON.stringify(labRosterLabel)}`);
     }
     const labState = await evaluate(`window.__artificers_game.state()`);
     if (!labState.sandbox || labState.no_cooldowns !== true) {
