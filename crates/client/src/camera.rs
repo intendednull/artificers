@@ -1037,7 +1037,7 @@ mod tests {
     /// Nobody on a desktop sees a difference.
     #[test]
     fn without_a_phones_hud_the_arena_is_framed_as_ever() {
-        for (gh, view, ppc) in [(288., 720., 2.), (576., 720., 2.), (288., 600., 2.)] {
+        for (gh, view, ppc) in [(288f32, 720f32, 2f32), (576., 720., 2.), (288., 600., 2.)] {
             let half = (gh + 2.) * 0.5;
             let extent = (half - view / (2. * ppc)).max(0.);
             let (lo, hi) = Room::default().heights(half, view, ppc);
