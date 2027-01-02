@@ -36,30 +36,9 @@ jobs:
           path: new
           retention-days: 2
 
-  page47:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: v0.47.0
-          persist-credentials: false
-      - run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: page47
-          path: out
-          retention-days: 2
-
   walk:
     name: ${{ matrix.page }} ${{ matrix.rule }} ${{ matrix.what }}
-    needs: [relay, page47]
+    needs: relay
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -106,6 +85,8 @@ jobs:
         with:
           name: page47
           path: page47
+          run-id: 53298376182
+          github-token: ${{ github.token }}
       - name: Walk
         shell: bash
         env:
