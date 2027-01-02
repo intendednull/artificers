@@ -394,6 +394,29 @@ fn guests_who_are_not_ready_hold_nobody_up_for_long() {
     }
 }
 
+/// The host's second player has just sat down and isn't ready yet; or a guest's.
+#[test]
+fn two_at_one_keyboard_come_back_together() {
+    for who in [0, 1] {
+        for seconds in [60, 300] {
+            let mut l = Lobby::with(&["Mara", "Ben"]);
+            l.op(who, LobbyOp::AddLocalSeat);
+            let seats = |l: &Lobby| {
+                let seats = l.room.lobby().seats;
+                let mine = |s: &&proto::LobbySeat| s.owner == l.pages[who].conn;
+                seats.iter().filter(mine).count()
+            };
+            assert_eq!(seats(&l), 2);
+            l.close(who);
+            l.wait(seconds * SECOND, &[]);
+            assert_eq!(l.names().len(), if seconds < 120 { 3 } else { 1 });
+            l.back(who);
+            assert_eq!(seats(&l), 2, "page {who} after {seconds} s");
+            assert_eq!(l.hosts(), ["Mara"]);
+        }
+    }
+}
+
 #[test]
 fn what_the_others_changed_stays_when_the_host_returns() {
     let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);

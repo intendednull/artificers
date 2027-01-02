@@ -408,7 +408,7 @@ pub struct RoomCore {
     pub(crate) seats: Vec<Seat>,
     /// Seats the lobby freed because their player stayed away ([`RoomCore::free_away_seats`]),
     /// oldest first, at most [`MAX_PARKED`]. A returning token takes its seat back from here.
-    parked: Vec<Seat>,
+    pub(crate) parked: Vec<Seat>,
     /// Lobby seats taken out in the last [`SEATS_MOVED_MS`], oldest first.
     moved: Vec<Moved>,
     pub(crate) config: sim::MatchConfig,
@@ -2071,19 +2071,28 @@ impl RoomCore {
     /// be waiting: an empty room keeps every seat until it closes. The seats stay in `parked` for
     /// a late return.
     fn free_away_seats(&mut self, now: u64, out: &mut Vec<Out>) {
-        let away = |i: usize| {
-            let s = &self.seats[i];
+        let human = |s: &Seat| s.s.kind == SeatKind::Human;
+        // Two at one keyboard come back together, so their seats wait equally long.
+        let waits_long = |s: &Seat| {
+            (self.seats.iter().enumerate()).any(|(i, o)| {
+                human(o) && o.token == s.token && (o.s.ready || i == usize::from(self.admin.0))
+            })
+        };
+        let away = |s: &Seat| {
             let long = self.cfg.away_grace_ms;
-            let wait = if s.s.ready || i == usize::from(self.admin.0) {
+            let wait = if waits_long(s) {
                 long
             } else {
                 long.min(self.cfg.unready_grace_ms)
             };
-            s.s.kind == SeatKind::Human
+            human(s)
                 && s.s.owner.is_none()
                 && s.gone_since.is_some_and(|t| now.saturating_sub(t) >= wait)
         };
-        let gone: Vec<usize> = (0..self.seats.len()).rev().filter(|&i| away(i)).collect();
+        let gone: Vec<usize> = (0..self.seats.len())
+            .rev()
+            .filter(|&i| away(&self.seats[i]))
+            .collect();
         let waiting = self
             .seats
             .iter()
