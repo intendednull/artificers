@@ -18,6 +18,8 @@ struct Table {
     seat: SeatId,
     /// Frames that Mara's page spent in each turn, with the seat and the phase.
     waits: BTreeMap<(u32, u8, String), u32>,
+    /// Turns in which Mara's page saw the seat cast.
+    casts: Vec<(u32, u8)>,
     /// How much of a bot's thinking fits into a frame.
     think_pieces: u32,
 }
@@ -79,6 +81,7 @@ impl Table {
             theo: Core::with_mode(Mode::Real),
             seat: SeatId(0),
             waits: BTreeMap::new(),
+            casts: Vec::new(),
             think_pieces: u32::MAX,
         };
         if setup.bots.is_some() {
@@ -153,7 +156,17 @@ impl Table {
                 };
                 n.think_pieces = self.think_pieces;
                 n.step(16, &mut hands);
-                n.records.clear();
+                let turn = n.sim().map(|s| s.turn());
+                for (_, events) in n.records.drain(..) {
+                    for e in events {
+                        if let (SimEvent::Cast { artificer, .. }, Some(t)) = (e, &turn)
+                            && t.active_artificer == Some(artificer)
+                            && let Some(seat) = t.active_seat
+                        {
+                            self.casts.push((t.turn, seat.0));
+                        }
+                    }
+                }
             }
             if let Some(t) = (self.others.first()).and_then(|n| Some(n.sim()?.turn())) {
                 let seat = t.active_seat.map_or(u8::MAX, |s| s.0);
@@ -450,6 +463,7 @@ fn bot_changes_its_page(seed: u64, moment: Moment, gone: u32) -> (u32, String) {
     t.run(frames);
     let first = t.others[0].sim().unwrap().turn().turn;
     t.waits.clear();
+    let acted_before = t.casts.iter().any(|c| *c == (first, bot));
     t.reload(gone);
     for _ in 0..12_000 {
         if t.others[0].sim().unwrap().turn().turn >= first + 6 || t.others[0].finished() {
@@ -471,6 +485,30 @@ fn bot_changes_its_page(seed: u64, moment: Moment, gone: u32) -> (u32, String) {
         t.waits
     );
     let longest = turns.values().copied().max().unwrap();
+    let log = t.others[0].session.lockstep().unwrap().log();
+    let lost = |e: &proto::LogEntry| matches!(e, proto::LogEntry::Ctl(proto::Ctl::Forfeit(s)) if s.0 == bot);
+    assert!(
+        !log.iter().any(lost),
+        "{seed} {moment:?} {gone}: the room took the bot's turn away"
+    );
+    // The turn in which its page changed, unless that had already passed to the next.
+    let its_turn = if matches!(moment, Moment::Before(_)) {
+        first + 1
+    } else {
+        first
+    };
+    let was_bots = t
+        .waits
+        .keys()
+        .any(|(turn, seat, _)| (*turn, *seat) == (its_turn, bot));
+    let cast = t.casts.iter().any(|c| *c == (its_turn, bot));
+    println!(
+        "  bot's turn {its_turn}: still running {was_bots}, cast before {acted_before}, cast {cast}"
+    );
+    assert!(
+        !was_bots || cast,
+        "{seed} {moment:?} {gone}: the bot did nothing in its turn"
+    );
     (longest, format!("{:?}", t.waits))
 }
 
