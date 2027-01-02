@@ -620,12 +620,17 @@ pub struct SessionLifecycle {
     pub in_room: bool,
     pub in_match: bool,
     pub is_relay: bool,
-    /// How long a reloaded page would still be let back into this match. `None`: always.
-    pub rejoin_ms: Option<u32>,
+    /// Looks on without a seat.
+    pub watching: bool,
+    /// The match whose way back closes, by its seed, and how long a reloaded page would still be let in.
+    /// `None`: no limit.
+    pub rejoin: Option<(u64, u32)>,
 }
 
 /// The relay keeps the inputs of a Live Trial's first three minutes. A reloaded page begins without any, so
 /// after that it is refused and its seat given up. Watching begins from a picture of the world, at any time.
+///
+/// `tick` is the room's, as far as this page has heard: one that is catching up plays far behind.
 fn rejoin_ms(tick: u32) -> u32 {
     proto::LIVE_LOG_RING_TICKS.saturating_sub(tick) * 1_000 / sim::TICKS_PER_SECOND
 }
@@ -643,9 +648,16 @@ pub fn lifecycle_info() -> SessionLifecycle {
             in_room: true,
             in_match,
             is_relay: n.transport_kind == TransportKind::Relay,
-            rejoin_ms: (n.session.lockstep())
+            watching: n.session.watching(),
+            rejoin: (n.session.lockstep())
                 .filter(|ls| in_match && !n.session.watching() && live::is_live_trial(ls.sim()))
-                .map(|ls| rejoin_ms(ls.sim().tick_count())),
+                .zip(n.init.borrow().as_ref())
+                .map(|(ls, init)| {
+                    let heard = (ls.sim().tick_count()).saturating_add(ls.live_buffered_ticks());
+                    let told = n.session.welcome_log_end().saturating_sub(1);
+                    let told = told.saturating_mul(proto::BUNDLE_TICKS);
+                    (init.seed, rejoin_ms(heard.max(told)))
+                }),
         }
     })
     .unwrap_or_default()

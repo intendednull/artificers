@@ -177,8 +177,44 @@ struct PerfFeed {
 struct LifecycleState {
     last_wake_lock: Option<bool>,
     last_overlay_mode: Option<u8>,
-    /// When the way back closes, in milliseconds since the page began.
-    last_rejoin_end: Option<i64>,
+    /// When the way back closes, and what the page's script was last told.
+    rejoin_end: Option<RejoinEnd>,
+    told_rejoin_end: Option<RejoinEnd>,
+}
+
+/// When the relay stops letting this page back into one match, named by its seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RejoinEnd {
+    of: u64,
+    /// Milliseconds since the page began.
+    at: i64,
+}
+
+impl RejoinEnd {
+    /// Within one match the moment only ever moves forward in time, never back: a page that has been away, or
+    /// builds its match again, knows less of the room than it did, not more.
+    fn next(old: Option<Self>, now: i64, left: Option<(u64, u32)>) -> Option<Self> {
+        let (of, ms) = left?;
+        let at = now + i64::from(ms);
+        let known = old.filter(|o| o.of == of).map_or(at, |o| o.at.min(at));
+        Some(Self { of, at: known })
+    }
+}
+
+/// What a reload would do to this page: 0 nothing is lost, 1 it comes back by its stored seat, 2 it is out of its match.
+fn overlay_mode(info: crate::play::SessionLifecycle, owns_seat: bool, on_match_screen: bool) -> u8 {
+    if info.is_relay {
+        match info {
+            _ if owns_seat => 1,
+            // Another tab took or forgot the seat, or the browser stores nothing.
+            _ if info.in_match && !info.watching => 2,
+            _ => 0,
+        }
+    } else if info.in_match || on_match_screen {
+        2
+    } else {
+        0
+    }
 }
 
 pub struct LifecyclePlugin;
@@ -234,27 +270,16 @@ fn sync_lifecycle(
     });
     let info = crate::play::lifecycle_info();
     let want_wake_lock = info.in_room || screen_in_room;
-    let overlay_mode: u8 = if info.is_relay && crate::play::owns_saved_relay_seat() {
-        1
-    } else if info.in_match && !info.is_relay {
-        2
-    } else if screen_in_room && !info.is_relay {
-        // Local/P2P lobby or stub match.
-        if crate::ui_view::core::with(|c| {
-            c.shell.model.screen().id().id().as_str() == "screen.match_hud"
-        }) {
-            2
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-    // The page keeps the moment, not the time left: no frame may run any more when it is needed.
-    let rejoin_ms = info.rejoin_ms.map(i64::from);
-    let rejoin_end = rejoin_ms.map(|ms| time.elapsed().as_millis() as i64 + ms);
-    let moved = match (state.last_rejoin_end, rejoin_end) {
-        (Some(a), Some(b)) => a.abs_diff(b) > 1_000,
+    let on_match_screen = crate::ui_view::core::with(|c| {
+        c.shell.model.screen().id().id().as_str() == "screen.match_hud"
+    });
+    let overlay_mode = overlay_mode(info, crate::play::owns_saved_relay_seat(), on_match_screen);
+    // The page's script keeps the moment, not the time left: no frame may run any more when it is needed.
+    let now = time.elapsed().as_millis() as i64;
+    let end = RejoinEnd::next(state.rejoin_end, now, info.rejoin);
+    state.rejoin_end = end;
+    let moved = match (state.told_rejoin_end, end) {
+        (Some(a), Some(b)) => a.of != b.of || a.at.abs_diff(b.at) > 1_000,
         (a, b) => a != b,
     };
     if state.last_wake_lock != Some(want_wake_lock)
@@ -263,8 +288,9 @@ fn sync_lifecycle(
     {
         state.last_wake_lock = Some(want_wake_lock);
         state.last_overlay_mode = Some(overlay_mode);
-        state.last_rejoin_end = rejoin_end;
-        web::set_state(want_wake_lock, overlay_mode, info.rejoin_ms);
+        state.told_rejoin_end = end;
+        let left = end.map(|e| u32::try_from(e.at - now).unwrap_or(0));
+        web::set_state(want_wake_lock, overlay_mode, left);
     }
 }
 
@@ -760,6 +786,61 @@ mod web {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::SessionLifecycle;
+
+    #[test]
+    fn the_way_back_into_one_match_never_closes_later_than_once_known() {
+        let first = RejoinEnd::next(None, 1_000, Some((7, 120_000)));
+        assert_eq!(first, Some(RejoinEnd { of: 7, at: 121_000 }));
+        // Two minutes in the background: the first frame still has the old tick.
+        let back = RejoinEnd::next(first, 130_000, Some((7, 120_000)));
+        assert_eq!(back, first);
+        // Less time than thought is believed, and stays when the clock runs on.
+        let sooner = RejoinEnd::next(back, 10_000, Some((7, 30_000)));
+        assert_eq!(sooner.unwrap().at, 40_000);
+        assert_eq!(RejoinEnd::next(sooner, 50_000, Some((7, 0))), sooner);
+        // The next match has its own three minutes.
+        let rematch = RejoinEnd::next(sooner, 60_000, Some((8, 180_000)));
+        assert_eq!(rematch.unwrap().at, 240_000);
+        assert_eq!(RejoinEnd::next(rematch, 61_000, None), None);
+    }
+
+    #[test]
+    fn without_a_stored_seat_a_relay_match_has_no_way_back() {
+        let online = SessionLifecycle {
+            in_room: true,
+            in_match: true,
+            is_relay: true,
+            ..Default::default()
+        };
+        let watching = SessionLifecycle {
+            watching: true,
+            ..online
+        };
+        let lobby = SessionLifecycle {
+            in_match: false,
+            ..online
+        };
+        let local = SessionLifecycle {
+            is_relay: false,
+            ..online
+        };
+        for (info, owns_seat, mode) in [
+            (online, true, 1),
+            (online, false, 2),
+            (watching, false, 0),
+            (lobby, true, 1),
+            (lobby, false, 0),
+            (local, false, 2),
+        ] {
+            assert_eq!(
+                overlay_mode(info, owns_seat, true),
+                mode,
+                "{info:?}, own seat {owns_seat}"
+            );
+        }
+        assert_eq!(overlay_mode(Default::default(), false, false), 0);
+    }
 
     #[test]
     fn dpr_cap_applies_in_compact_and_respects_explicit_override() {

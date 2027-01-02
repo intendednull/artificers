@@ -293,6 +293,41 @@ fn a_player_who_waits_to_drop_in_again_returns_to_their_seat() {
     t.theo_sits_in_his_seat("down");
 }
 
+/// The dialog of a lost picture goes by this. A new page builds the match from its beginning, but the relay's
+/// three minutes don't start again with it.
+#[test]
+fn a_page_that_is_catching_up_knows_how_long_the_relay_lets_it_back() {
+    let mut t = Table::new(Setup {
+        mode: MatchMode::Live,
+        hp: 120,
+        ..DUEL_OF_THREE
+    });
+    t.run(1_800);
+    let ticks = |n: &Net| n.session.lockstep().map_or(0, |ls| ls.sim().tick_count());
+    let gone = ticks(&t.others[0]);
+    assert!(gone > 1_200, "the trial has to be under way: {gone}");
+    with_net(|n| n.session.leave());
+    NET.with(|n| *n.borrow_mut() = None);
+    t.theo = Core::with_mode(Mode::Real);
+    t.run(2);
+    let (room, token) = load().unwrap();
+    t.theo.rejoin_stored(&room, token);
+    let most = (proto::LIVE_LOG_RING_TICKS - gone) * 1_000 / sim::TICKS_PER_SECOND;
+    let mut behind = 0;
+    for _ in 0..200 {
+        t.run(1);
+        if let Some((_, left)) = crate::play::lifecycle_info().rejoin {
+            let here = with_net(|n| ticks(n)).unwrap();
+            assert!(
+                left <= most,
+                "{left} ms at tick {here}, the room was at {gone}"
+            );
+            behind += u32::from(here + 300 < gone);
+        }
+    }
+    assert!(behind > 0, "the page was never behind");
+}
+
 #[test]
 fn a_player_taken_out_of_a_live_trial_returns_to_their_seat() {
     let mut t = Table::new(Setup {

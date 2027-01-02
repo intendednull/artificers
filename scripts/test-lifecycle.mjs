@@ -151,12 +151,23 @@ const plain = (d) => { assert.doesNotMatch(d.text(),/context|relay|p2p|webgl|gra
 const MATCH = ['screen.match_hud',1];
 values.clear();
 assert.match(plain(await lose(...MATCH)),/SEAT IS SAVED.*rejoin by yourself/);
-assert.match(plain(await lose(...MATCH,{modal:true,owns:()=>false})),/SEAT IS SAVED.*straight back in.*Reload & Rejoin/);
+assert.match(plain(await lose(...MATCH,{feedback:true})),/SEAT IS SAVED.*straight back in.*Reload & Rejoin/);
 assert.match(plain(await lose('screen.match_hud',2)),/no way back into this match/);
 assert.match(plain(await lose('screen.title',0,{modal:true})),/Reload to carry on/);
-for (const owns of [()=>true,()=>false]) {
+// Another tab takes the seat or forgets it, before the picture goes or while the dialog stands there.
+assert.match(plain(await lose(...MATCH,{owns:()=>false})),/no way back into this match.*Reload$/);
+assert.match(plain(await lose('screen.lobby_room',1,{owns:()=>false})),/Reload to carry on/);
+assert.match(plain(await lose(...MATCH,{feedback:true,owns(){throw Error('no answer');}})),/no way back/);
+let mine = true;
+const taken = await lose(...MATCH,{feedback:true,owns:()=>mine});
+assert.match(plain(taken),/SEAT IS SAVED/);
+mine = false;
+window.dispatchEvent(new Event('storage'));
+assert.match(plain(taken),/no way back into this match/);
+assert.doesNotMatch(plain(taken),/SEAT IS SAVED|Rejoin/);
+for (const feedback of [false,true]) {
   // A reload in the last seconds of the three minutes could still arrive too late.
-  const late = await lose(...MATCH,{rejoin:60_000,owns});
+  const late = await lose(...MATCH,{rejoin:60_000,feedback});
   assert.match(plain(late),/SEAT IS SAVED/);
   time += 45_000;
   timer.callback();
