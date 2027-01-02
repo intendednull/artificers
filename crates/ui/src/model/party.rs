@@ -84,7 +84,7 @@ pub struct PartyUiState {
     launch: Option<GameLaunch>,
     /// The room we are in, once the party itself has named it as its game. Only then may the
     /// room that follows it be announced: a room entered by an outside code stays private.
-    shared_room: Option<RoomCode>,
+    pub(super) shared_room: Option<RoomCode>,
     /// `New Room` was pressed after a party match, and the new room is not settled yet.
     regroup: bool,
     watch_grace_ms: u32,
