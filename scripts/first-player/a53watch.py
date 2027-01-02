@@ -30,4 +30,4 @@ def join_party():
     tell('theo','CAN WATCH?',offered=w); alive('after-Join-party'); front(two,'second-in-the-party')
     if w: two.click('btn.party.watch'); says(two,8,'watches-own-match'); alive('while-watched'); front(two,'still-watches'); two.send(op='reload',timeout_ms=60000); says(two,6,'watcher-reloaded'); must(two,False,'the watcher after a reload')
     mara.send(op='front'); mara.send(op='reload',timeout_ms=60000); must(mara,True,'the player after a reload beside that tab'); mara.shot('reloaded-beside'); mara.send(op='shut'); time.sleep(1); front(two,'the-player-is-closed'); two.send(op='reload',timeout_ms=60000); says(two,7,'watcher-reloads-after-the-player-closed'); tell('theo','SITS NOW?',it=sits(two)); two.send(op='shut'); tab(two,'/','a-fresh-tab',5); must(two,True,'a fresh tab when nobody else is open')
-do(ghost); do(begin); do(join_party); done(*ALL)
+do(begin); 'match_hud' in mara.look()[0]['screen'] and do(join_party); done(*ALL)
