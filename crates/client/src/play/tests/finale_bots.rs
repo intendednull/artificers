@@ -27,10 +27,21 @@ fn play(
 ) -> Played {
     let tables = real_catalog().tables.clone();
     let books = content::starter::books(&tables).unwrap();
-    let n = if live { 3 } else { 2 };
+    let crowd = seed >= 8_000;
+    let n = if live {
+        3
+    } else if crowd {
+        4
+    } else {
+        2
+    };
     let seats: Vec<_> = (0..n)
         .map(|i| content::LocalSeat {
-            team: sim::TeamId(i as u8),
+            team: sim::TeamId(if crowd && seed % 2 == 1 {
+                i as u8 % 2
+            } else {
+                i as u8
+            }),
             spellbook: books[(i + seed as usize) % books.len()].0.clone(),
             skin: None,
         })
@@ -43,6 +54,13 @@ fn play(
             config.live_rules = sim::LiveRules::Leader;
         }
     } else {
+        if crowd {
+            config.mode = if seed % 2 == 1 {
+                MatchMode::Squad
+            } else {
+                MatchMode::FreeForAll
+            };
+        }
         // Most duels are over before the usual eighth round.
         config.sudden_death.start_round = 2;
         config.hp = if seed.is_multiple_of(2) { 120 } else { 400 };
@@ -325,4 +343,132 @@ fn a_replay_tells_what_the_summary_and_the_cast_log_told() {
         }
     }
     assert!(kos > 0 && finales > 2, "{kos} knockouts, {finales} finales");
+}
+
+/// One line for each knockout in turns: who gets it in the summary and in the log, and what led to it.
+fn why(finale: Option<Calamity>, first: u64, part: u64) {
+    for n in 0..built_in_maps().len() {
+        let seed = first + part * 100 + n as u64;
+        let name = format!("{finale:?} {} {seed}", built_in_maps()[n].0);
+        let seats = if seed >= 8_000 { 4 } else { 2 };
+        let (mut kos, mut log) = (vec![0u32; seats], vec![0u32; seats]);
+        let (mut turn, mut turn_casts) = (0u32, String::new());
+        let mut active = 9;
+        let mut hits: Vec<Vec<(u32, u32, String)>> = vec![Vec::new(); seats];
+        let mut casts: Vec<(u32, u32, bool)> = vec![(0, 0, false); seats];
+        let mut last_by = vec![None; seats];
+        play(n, seed, finale, false, |room, events| {
+            let tick = room.world.tick_count();
+            for e in events {
+                match e {
+                    SimEvent::TurnBegan { seat, .. } => {
+                        turn += 1;
+                        active = seat.0;
+                        turn_casts.clear();
+                    }
+                    SimEvent::Cast { artificer, .. } => {
+                        turn_casts.push('c');
+                        casts[usize::from(artificer.0)] = (turn, tick, false);
+                    }
+                    SimEvent::SwiftCast { artificer, .. } => {
+                        turn_casts.push('s');
+                        casts[usize::from(artificer.0)] = (turn, tick, true);
+                    }
+                    SimEvent::Damage {
+                        artificer,
+                        amount,
+                        cause,
+                        by,
+                        ..
+                    } => hits[usize::from(artificer.0)].push((
+                        turn,
+                        tick,
+                        format!("{amount} {cause:?} {:?}", by.map(|b| b.0)),
+                    )),
+                    _ => {}
+                }
+            }
+            let out =
+                |e: &SimEvent| matches!(e, SimEvent::Knockout { .. } | SimEvent::RingOut { .. });
+            if events.iter().any(out) {
+                let now: Vec<u32> = room.score.stats.iter().map(|s| u32::from(s.kos)).collect();
+                let logs = logged(room);
+                let gain = |a: &[u32], b: &[u32]| -> Vec<usize> {
+                    (0..seats).filter(|&i| b[i] > a[i]).collect()
+                };
+                for e in events.iter().filter(|e| out(e)) {
+                    let (SimEvent::Knockout { artificer, .. }
+                    | SimEvent::RingOut { artificer, .. }) = e
+                    else {
+                        continue;
+                    };
+                    let v = usize::from(artificer.0);
+                    let how = if matches!(e, SimEvent::RingOut { .. }) {
+                        "OUT"
+                    } else {
+                        "KO"
+                    };
+                    let tail: Vec<_> = (hits[v].iter().rev().take(4))
+                        .map(|(t, at, what)| format!("-{}turns -{}t {what}", turn - t, tick - at))
+                        .collect();
+                    let owned: Vec<_> = (hits[v]
+                        .iter()
+                        .rev()
+                        .filter(|h| h.2.contains("Some"))
+                        .take(1))
+                    .map(|(t, at, what)| format!("-{}turns -{}t {what}", turn - t, tick - at))
+                    .collect();
+                    let summary = gain(&kos, &now);
+                    let cast: Vec<_> = (summary.iter())
+                        .map(|&k| {
+                            (
+                                turn - casts[k].0,
+                                tick - casts[k].1,
+                                if casts[k].2 { "swift" } else { "cast" },
+                            )
+                        })
+                        .collect();
+                    println!(
+                        "KO|{name}|{how}|v{v}|active {active}|casts {turn_casts:?}|summary {summary:?}|log {:?}|last_by {:?}|owned {owned:?}|its cast {cast:?}|{tail:?}|finale {}",
+                        gain(&log, &logs),
+                        last_by[v],
+                        room.score.finale
+                    );
+                }
+                (kos, log) = (now, logs);
+            }
+            last_by = room.score.stats.iter().map(|s| s.last_by).collect();
+        });
+    }
+}
+
+macro_rules! whys {
+    ($($name:ident: $finale:expr, $first:expr, $part:expr;)*) => {$(
+        #[test]
+        #[ignore = "prints causes"]
+        fn $name() {
+            why(FINALES[$finale], $first, $part);
+        }
+    )*};
+}
+whys! {
+    why_duel_none_0: 0, 7_000, 0;
+    why_duel_none_1: 0, 7_000, 1;
+    why_duel_none_2: 0, 7_000, 2;
+    why_duel_lava_0: 1, 7_000, 0;
+    why_duel_lava_1: 1, 7_000, 1;
+    why_duel_lava_2: 1, 7_000, 2;
+    why_duel_lava_3: 1, 7_000, 3;
+    why_duel_storm_0: 2, 7_000, 0;
+    why_duel_storm_1: 2, 7_000, 1;
+    why_duel_storm_2: 2, 7_000, 2;
+    why_duel_storm_3: 2, 7_000, 3;
+    why_crowd_none_0: 0, 8_000, 0;
+    why_crowd_none_1: 0, 8_000, 1;
+    why_crowd_none_2: 0, 8_000, 2;
+    why_crowd_none_3: 0, 8_000, 3;
+    why_crowd_lava_0: 1, 8_000, 0;
+    why_crowd_lava_1: 1, 8_000, 1;
+    why_crowd_storm_0: 2, 8_000, 0;
+    why_crowd_storm_1: 2, 8_000, 1;
 }
