@@ -1113,6 +1113,9 @@ pub struct ReplayFacts {
     /// Match-wide indirect damage to others credited through the playback tick.
     #[serde(default)]
     pub indirect_damage: u32,
+    /// A knockout so far was by a Swift spell, which has no line in the log.
+    #[serde(default)]
+    pub knockout_without_line: bool,
     pub cast_log: Vec<CastLogEntry>,
 }
 

@@ -759,6 +759,9 @@ impl RoomSim {
         self.flags = self
             .score
             .record_tick(&self.world, events, &self.owners, active);
+        if !events.is_empty() {
+            (self.casts).knocked_out(&self.score.knockouts, self.world.tick_count());
+        }
     }
 
     /// With the names as they are, for the replay file.
@@ -1100,6 +1103,8 @@ struct Scorecard {
     credit: credit::LiveCredit,
     /// Turns: the seat that a falling piece counts for.
     last_cast: credit::LastCast<usize>,
+    /// Turns: whom this tick knocked out, and whose knockout it is. The cast log goes by it.
+    knockouts: Vec<(ArtificerId, SeatId)>,
 }
 
 impl Scorecard {
@@ -1131,8 +1136,14 @@ impl Scorecard {
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
             last_cast: credit::LastCast::default(),
+            knockouts: Vec::new(),
         };
         (score, owners)
+    }
+
+    fn knocked_out(&mut self, victim: ArtificerId, by: usize) {
+        self.stats[by].kos = self.stats[by].kos.saturating_add(1);
+        self.knockouts.push((victim, SeatId(by as u8))); // ≤ MAX_SEATS
     }
 
     fn record_tick(
@@ -1191,6 +1202,11 @@ impl ReplayScore {
                 self.indirect.push((world.tick_count(), total));
             }
         }
+    }
+
+    /// Of the last tick in which something happened.
+    pub(crate) fn knockouts(&self) -> &[(ArtificerId, SeatId)] {
+        &self.score.knockouts
     }
 
     pub(crate) fn indirect_at(&self, tick: u32) -> u32 {
@@ -1272,6 +1288,7 @@ fn apply_match_events(
     tick: u32,
 ) -> RecordedTickFlags {
     let mut flags = RecordedTickFlags::default();
+    m.knockouts.clear();
     let n_seats = m.stats.len();
     let seat_of = |w: ArtificerId| {
         artificer_seats
@@ -1476,7 +1493,7 @@ fn apply_match_events(
                     if let Some(caster) = crushed {
                         // Dropping it on yourself is nobody's knockout, whoever hit you before.
                         if let Some(c) = caster.filter(|&c| credited_opponent(&m.teams, c, v)) {
-                            m.stats[c].kos = m.stats[c].kos.saturating_add(1);
+                            m.knocked_out(artificer, c);
                         }
                         continue;
                     }
@@ -1495,7 +1512,7 @@ fn apply_match_events(
                         .filter(|&b| b < m.stats.len() && credited_opponent(&m.teams, b, v))
                         .or_else(|| active.filter(|&a| credited_opponent(&m.teams, a, v)));
                     if let Some(by) = killer {
-                        m.stats[by].kos = m.stats[by].kos.saturating_add(1);
+                        m.knocked_out(artificer, by);
                     }
                 }
             }
@@ -1507,7 +1524,7 @@ fn apply_match_events(
                     if let Some(caster) = crushed {
                         // The piece had finished them before they fell out.
                         if let Some(c) = caster.filter(|&c| credited_opponent(&m.teams, c, v)) {
-                            m.stats[c].kos = m.stats[c].kos.saturating_add(1);
+                            m.knocked_out(artificer, c);
                         }
                         continue;
                     }
@@ -1530,7 +1547,7 @@ fn apply_match_events(
                         });
                     if let Some(by) = killer {
                         m.stats[by].env += u32::from(lost);
-                        m.stats[by].kos = m.stats[by].kos.saturating_add(1);
+                        m.knocked_out(artificer, by);
                     } else if lost > 0 {
                         m.stats[v].self_dmg += u32::from(lost);
                     }
@@ -10926,6 +10943,7 @@ pub(crate) mod tests {
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
             last_cast: credit::LastCast::default(),
+            knockouts: Vec::new(),
         }
     }
 
@@ -11366,6 +11384,7 @@ pub(crate) mod tests {
                 let owners = [Some(0), Some(1), Some(2)];
                 apply_match_events(&mut m, ev, &owners, Some(active), i as u32);
                 log.observe(&t, &sim, ev);
+                log.knocked_out(&m.knockouts, sim.tick_count());
             }
             let got = [0, 1, 2].map(|i| (m.stats[i].env, m.stats[i].self_dmg, m.stats[i].kos));
             assert_eq!(got, rows, "summary, {what}");
