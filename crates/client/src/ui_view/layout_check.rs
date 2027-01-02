@@ -7006,3 +7006,373 @@ fn compact_strip_records_shown_at_and_mouse_clicks_add() {
 
     core::with(|c| *c = core::Core::new());
 }
+
+#[test]
+fn desktop_anvil_adjustment_row_never_wraps_for_any_rune_or_choice() {
+    use bevy::text::TextLayoutInfo;
+    use ui::CanvasOp;
+
+    let sizes = [
+        Vec2::new(1280., 720.),
+        Vec2::new(1024., 600.),
+        Vec2::new(1920., 1080.),
+    ];
+    let row_keys = [
+        "btn.craft.tune_down",
+        "btn.craft.tune_up",
+        "select.craft.mat_param",
+        "btn.craft.shape",
+        "btn.craft.clear_spell",
+        "btn.craft.try_swap",
+        "btn.craft.paint_item",
+    ];
+    let picker_id = ids::SELECT_CRAFT_MAT_PARAM.id();
+    let paint_id = ids::BTN_CRAFT_PAINT_ITEM.id();
+    let clear_id = ids::BTN_CRAFT_CLEAR_SPELL.id();
+    let shape_id = ids::BTN_CRAFT_SHAPE.id();
+
+    let mut errors = BTreeSet::new();
+
+    for size in sizes {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::Desktop);
+        c.shell.model.set_layout(LayoutMode::Desktop);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        c.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, SafeAreaInsets::default());
+        for _ in 0..3 {
+            app.update();
+        }
+
+        let clear_rail = |c: &mut core::Core| {
+            let snap = c.shell.snapshot_arc();
+            if let Some(n) = snap.nodes.get(&clear_id)
+                && n.label == "Clear spell"
+                && n.enabled
+            {
+                c.act(UiAction::Click(clear_id.clone()));
+            }
+        };
+        let add = |c: &mut core::Core, name: &str| {
+            c.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap()));
+        };
+
+        let mut check_row = |app: &mut App, case: &str, expect_adjusting: bool| {
+            for _ in 0..3 {
+                app.update();
+            }
+            let what = format!("{size} {case}");
+            let (row_bounds, filter_top, testbox_x, paint_val, paint_tip_has_val) =
+                core::with(|c| {
+                    let snap = c.shell.snapshot_arc();
+                    let mut row_bounds = Vec::new();
+                    for key in row_keys {
+                        let id = QaId::parse(key).unwrap();
+                        if snap.nodes.contains_key(&id) {
+                            if let Some(&r) = c.bounds.get(&id) {
+                                row_bounds.push((key, r));
+                            } else {
+                                errors.insert(format!(
+                                    "{what}: {key} present in snapshot but missing bounds"
+                                ));
+                            }
+                        }
+                    }
+                    let filter_top = c
+                        .bounds
+                        .iter()
+                        .filter(|(id, _)| {
+                            let s = id.as_str();
+                            s.starts_with("filter.craft.category.")
+                                || s == "btn.craft.move_left"
+                                || s == "btn.craft.move_right"
+                        })
+                        .map(|(_, r)| r.y)
+                        .min()
+                        .unwrap_or(size.y as i32);
+                    let testbox_x = c
+                        .bounds
+                        .get(&ids::CANVAS_CRAFT_TESTBOX.id())
+                        .map_or(size.x as i32, |r| r.x);
+                    let paint_node = &snap.nodes[&paint_id];
+                    let paint_val = paint_node.value.clone().unwrap_or_default();
+                    let paint_tip_has_val = paint_node.tooltip.as_ref().is_some_and(|tip| {
+                        tip.title.contains(&paint_val)
+                            || tip.summary.contains(&paint_val)
+                            || tip.chips.iter().any(|ch| ch.contains(&paint_val))
+                    });
+                    (
+                        row_bounds,
+                        filter_top,
+                        testbox_x,
+                        paint_val,
+                        paint_tip_has_val,
+                    )
+                });
+
+            if row_bounds.is_empty() {
+                errors.insert(format!("{what}: empty adjustment row"));
+                return;
+            }
+            let cy0 = row_bounds[0].1.y as f32 + row_bounds[0].1.h as f32 * 0.5;
+            for (key, r) in &row_bounds {
+                let cy = r.y as f32 + r.h as f32 * 0.5;
+                if (cy - cy0).abs() > 3.0 {
+                    errors.insert(format!(
+                        "{what}: {key} wrapped onto another row ({r:?}, row0={:?})",
+                        row_bounds[0].1
+                    ));
+                }
+                if r.y + r.h > filter_top {
+                    errors.insert(format!(
+                        "{what}: {key} {r:?} touches filter tabs (top={filter_top})"
+                    ));
+                }
+                if r.x < 0 || r.x + r.w > testbox_x {
+                    errors.insert(format!(
+                        "{what}: {key} {r:?} crosses testbox (x={testbox_x})"
+                    ));
+                }
+            }
+            let mut sorted = row_bounds.clone();
+            sorted.sort_by_key(|(_, r)| r.x);
+            for pair in sorted.windows(2) {
+                if overlap(pair[0].1, pair[1].1) {
+                    errors.insert(format!(
+                        "{what}: {} {:?} overlaps {} {:?}",
+                        pair[0].0, pair[0].1, pair[1].0, pair[1].1
+                    ));
+                }
+            }
+
+            // Check that no text inside any row control is cut off, and verify Paint Icon's
+            // value visibility toggles cleanly with adjustment controls.
+            let world = app.world_mut();
+            let row_entities: Vec<(String, Entity, Rect)> = {
+                let mut q = world.query::<(Entity, &QaTag, &ComputedNode, &UiGlobalTransform)>();
+                q.iter(world)
+                    .filter(|(_, tag, ..)| row_keys.contains(&tag.0.as_str()))
+                    .map(|(e, tag, cn, xf)| (tag.0.as_str().to_owned(), e, rect_of(cn, xf)))
+                    .collect()
+            };
+            for (key, root, owner_rect) in row_entities {
+                let mut stack = vec![root];
+                let mut texts = Vec::new();
+                while let Some(e) = stack.pop() {
+                    if let (Some(t), Some(cn), Some(xf), Some(info)) = (
+                        world.get::<Text>(e),
+                        world.get::<ComputedNode>(e),
+                        world.get::<UiGlobalTransform>(e),
+                        world.get::<TextLayoutInfo>(e),
+                    ) {
+                        texts.push(t.0.clone());
+                        let tr = rect_of(cn, xf);
+                        if info.size.x > cn.size().x + 8.0 || info.size.y > cn.size().y + 2.0 {
+                            errors.insert(format!(
+                                "{what}: {key} text {:?} cut off: info={:?} node={:?}",
+                                t.0,
+                                info.size,
+                                cn.size()
+                            ));
+                        }
+                        if tr.min.x < owner_rect.min.x - 2.0
+                            || tr.max.x > owner_rect.max.x + 2.0
+                            || tr.min.y < owner_rect.min.y - 2.0
+                            || tr.max.y > owner_rect.max.y + 2.0
+                        {
+                            errors.insert(format!(
+                                "{what}: {key} text {:?} {tr:?} escapes control {owner_rect:?}",
+                                t.0
+                            ));
+                        }
+                    }
+                    if let Some(ch) = world.get::<Children>(e) {
+                        stack.extend(ch.iter());
+                    }
+                }
+                if key == "btn.craft.paint_item" && !paint_val.is_empty() {
+                    let shows_val = texts.iter().any(|t| t == &paint_val);
+                    if expect_adjusting {
+                        if shows_val {
+                            errors.insert(format!(
+                                "{what}: Paint Icon still showed {paint_val:?} while adjusting: {texts:?}"
+                            ));
+                        }
+                        if !paint_tip_has_val {
+                            errors.insert(format!(
+                                "{what}: Paint Icon tooltip missing {paint_val:?}"
+                            ));
+                        }
+                    } else if !shows_val {
+                        errors.insert(format!(
+                            "{what}: Paint Icon should show {paint_val:?} when idle: {texts:?}"
+                        ));
+                    }
+                }
+            }
+        };
+
+        // 0) Baseline with no adjustment controls: Paint Icon shows its value.
+        core::with(|c| {
+            clear_rail(c);
+            add(c, "ball");
+        });
+        check_row(&mut app, "ball (no adjustments)", false);
+
+        // 1) Split cascade (the exact failing case from ui-walk.mjs) — both Fan and Ring,
+        // both default icon and custom painted icon (which adds the 20 px icon preview).
+        for custom_icon in [false, true] {
+            if custom_icon {
+                core::with(|c| {
+                    c.act(UiAction::Click(paint_id.clone()));
+                    c.act(UiAction::Canvas {
+                        id: ids::CANVAS_ANVIL_GRID.id(),
+                        op: CanvasOp::ClickAt { x: 4, y: 4 },
+                    });
+                    c.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+                });
+            }
+            core::with(|c| {
+                clear_rail(c);
+                for r in ["ball", "bounce", "bounce", "on_bounce", "split"] {
+                    add(c, r);
+                }
+            });
+            let options = core::with(|c| c.shell.model.options(&picker_id));
+            assert_eq!(options.len(), 2, "{size}: expected Fan/Ring split choices");
+            for (opt, _) in options {
+                core::with(|c| {
+                    c.act(UiAction::Select {
+                        id: picker_id.clone(),
+                        option: opt.clone(),
+                    });
+                });
+                let tag = if custom_icon {
+                    "custom_icon"
+                } else {
+                    "default_icon"
+                };
+                check_row(&mut app, &format!("split/{opt}/{tag}"), true);
+            }
+        }
+
+        // 2) Every other variant group & every choice: Fuse, Flight, Gravity Well.
+        for (group_name, recipe) in [
+            ("fuse", &["ball", "short_fuse"][..]),
+            ("flight", &["ball", "straight"][..]),
+            ("gravity_well", &["ball", "black_hole"][..]),
+        ] {
+            core::with(|c| {
+                clear_rail(c);
+                for r in recipe {
+                    add(c, r);
+                }
+            });
+            let options = core::with(|c| c.shell.model.options(&picker_id));
+            assert!(options.len() >= 2, "{size} {group_name}: missing options");
+            for (opt, _) in options {
+                core::with(|c| {
+                    c.act(UiAction::Select {
+                        id: picker_id.clone(),
+                        option: opt.clone(),
+                    });
+                });
+                check_row(&mut app, &format!("{group_name}/{opt}"), true);
+            }
+        }
+
+        // 3) Every material/element picker rune & every material choice (including Create Terrain
+        // with every shape preset + custom shape).
+        for (case_name, recipe) in [
+            ("create_terrain", &["ball", "create_terrain"][..]),
+            ("gas_element", &["gas", "element"][..]),
+            ("ball_element", &["ball", "element"][..]),
+            ("brush", &["brush"][..]),
+            ("liquid", &["liquid"][..]),
+            ("transmute", &["ball", "transmute"][..]),
+        ] {
+            core::with(|c| {
+                clear_rail(c);
+                for r in recipe {
+                    add(c, r);
+                }
+            });
+            let options = core::with(|c| c.shell.model.options(&picker_id));
+            assert!(options.len() >= 7, "{size} {case_name}: missing materials");
+            for (opt, _) in &options {
+                core::with(|c| {
+                    c.act(UiAction::Select {
+                        id: picker_id.clone(),
+                        option: opt.clone(),
+                    });
+                });
+                check_row(&mut app, &format!("{case_name}/{opt}"), true);
+            }
+            if case_name == "create_terrain" {
+                // Keep widest material ("BouncyShroom") while cycling every shape preset + Custom.
+                core::with(|c| {
+                    c.act(UiAction::Select {
+                        id: picker_id.clone(),
+                        option: "BouncyShroom".into(),
+                    });
+                });
+                for (preset, (preset_name, _)) in sim::STAMP_PRESETS.into_iter().enumerate() {
+                    core::with(|c| {
+                        c.act(UiAction::Click(shape_id.clone()));
+                        c.act(UiAction::Click(
+                            ids::BTN_STAMP_PRESET.at(preset as u16).unwrap(),
+                        ));
+                        c.act(UiAction::Click(ids::BTN_STAMP_APPLY.id()));
+                    });
+                    check_row(
+                        &mut app,
+                        &format!("create_terrain/BouncyShroom/{preset_name}"),
+                        true,
+                    );
+                }
+            }
+        }
+
+        // 4) Every enhancement rune (`range_up`, `size_up`, `duration_up`, `cooldown_up`,
+        // `force_up`, `power_up`) including the longest stepper value captions.
+        for (case_name, recipe) in [
+            ("range_up_ball", &["ball", "range_up"][..]),
+            ("range_up_near", &["ball", "when_near", "range_up"][..]),
+            ("size_up_brush", &["brush", "size_up"][..]),
+            (
+                "size_up_terrain",
+                &["ball", "create_terrain", "size_up"][..],
+            ),
+            ("duration_up_gas", &["gas", "duration_up"][..]),
+            (
+                "duration_up_fuse",
+                &["ball", "short_fuse", "duration_up"][..],
+            ),
+            ("cooldown_up", &["ball", "explosive", "cooldown_up"][..]),
+            ("force_up", &["ball", "force_up"][..]),
+            ("power_up_direct", &["ball", "power_up"][..]),
+            ("power_up_blast", &["ball", "explosive", "power_up"][..]),
+        ] {
+            core::with(|c| {
+                clear_rail(c);
+                for r in recipe {
+                    add(c, r);
+                }
+            });
+            check_row(&mut app, case_name, true);
+        }
+
+        // 5) Returning to a non-adjusted rune restores Paint Icon's value.
+        core::with(|c| {
+            clear_rail(c);
+            add(c, "ball");
+        });
+        check_row(&mut app, "ball (restored after adjustments)", false);
+    }
+
+    core::with(|c| *c = core::Core::new());
+    assert!(errors.is_empty(), "{errors:#?}");
+}
