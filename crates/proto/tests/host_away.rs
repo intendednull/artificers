@@ -886,6 +886,10 @@ fn a_figure_is_never_lost_between_a_player_and_their_bot() {
     l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
     assert_eq!(l.hosts(), ["Cy"]);
     l.op(2, LobbyOp::AddBot(BotKind::Easy));
+    // Ben's row is the first one from now on.
+    l.back(1);
+    l.wait(4 * SECOND, &[]);
+    l.close(1);
     l.wait(31 * SECOND, &[]);
     assert_eq!(l.names(), ["Cy", "Easy Bot"]);
     l.back(1);
