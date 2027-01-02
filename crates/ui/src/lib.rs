@@ -732,6 +732,8 @@ pub enum UiEffect {
         start: Box<sim::MatchStart>,
         /// The blobs `start` references (level, skins), canonical bytes.
         blobs: Vec<Vec<u8>>,
+        /// What the player is called, which a start does not say.
+        name: String,
     },
     Storage(StorageOp),
     Profile(ProfileOp),

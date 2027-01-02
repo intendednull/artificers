@@ -137,6 +137,27 @@ fn stations(
             }
         }
     }
+    let door = ui::ids::STATION_HUB_PRACTICE.id();
+    if let Some(layer) = live.filter(|_| snap.nodes.contains_key(&door)) {
+        // The picture draws the doorway, so this is only where to press. A cutout may lie over most of it.
+        let [west, east, top, bottom] = hub::sluice::DOORWAY.map(|v| v as f32);
+        let x = |cell: f32| dims.x * 0.5 + (cell - hub::WIDTH * 0.5) * ppc - offset.x;
+        let right = x(east).min(usable.x);
+        let left = x(west).min(right - 56.).max(spans[3].2);
+        stage.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(left),
+                top: Val::Px((foot - (bottom - top) * ppc).max(0.)),
+                width: Val::Px(right - left),
+                height: Val::Px((bottom - top) * ppc),
+                ..default()
+            },
+            QaTag(door.clone()),
+            layer,
+            Hit::Node(door),
+        ));
+    }
     for (i, station) in STATIONS.into_iter().enumerate() {
         let id = station.qa.id();
         if !snap.nodes.contains_key(&id) {
