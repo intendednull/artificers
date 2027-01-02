@@ -1,0 +1,29 @@
+name: Parts of the lobby's rule taken out
+
+on:
+  push:
+    branches: [wip/host-mutants]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - run: |
+          set -o pipefail
+          nix develop .#headless --command python3 scripts/mutants/run.py ${{ matrix.part }} 2 | tee -a "$GITHUB_STEP_SUMMARY"
