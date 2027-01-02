@@ -941,6 +941,84 @@ fn a_figure_is_never_lost_between_a_player_and_their_bot() {
     assert_eq!(worn, [None, Some(BlobHash(5)), None]);
 }
 
+fn book(row: u8) -> LobbyOp {
+    LobbyOp::SetSpellbook {
+        seat: SeatId(row),
+        spellbook: sim::Spellbook {
+            name: "For one of them".into(),
+            spell_names: Default::default(),
+            spells: std::array::from_fn(|_| sim::SpellRef(Vec::new())),
+            ultimates: std::array::from_fn(|_| sim::SpellRef(Vec::new())),
+            swift: sim::UtilityId(0),
+        },
+    }
+}
+
+/// The host's page gives books to the host's bots as well. While rows move, a row can mean the host
+/// or the bot, and then neither gets a book that may be the other one's.
+#[test]
+fn a_bots_book_never_lands_on_the_host_nor_the_hosts_on_a_bot() {
+    let books = |l: &Lobby| -> Vec<(String, bool)> {
+        let seats = l.room.lobby().seats;
+        (seats.into_iter())
+            .map(|s| (s.name, s.spellbook.is_some()))
+            .collect()
+    };
+    for moved in ["in", "out", "kicked"] {
+        // Ben's row is above the host, and the host's above the bot.
+        let mut l = Lobby::with(&["Mara", "Ben", "Cy"]);
+        l.op(1, LobbyOp::SetReady(false));
+        l.close(1);
+        l.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+        l.op(2, LobbyOp::AddBot(BotKind::Easy));
+        l.back(1);
+        l.wait(4 * SECOND, &[]);
+        assert_eq!(l.names(), ["Ben", "Cy", "Easy Bot"]);
+        assert_eq!(l.hosts(), ["Cy"]);
+        // The row that means both, and then the one that only means the bot.
+        let (both, bot) = match moved {
+            "in" => {
+                l.close(1);
+                l.wait(31 * SECOND, &[]);
+                assert_eq!(l.names(), ["Cy", "Easy Bot"]);
+                l.back(1);
+                (1, 2)
+            }
+            "out" => {
+                l.send(1, ClientMsg::LeaveSeat(SeatId(0)));
+                (1, 2)
+            }
+            _ => {
+                l.op(2, LobbyOp::Kick(SeatId(0)));
+                (1, 2)
+            }
+        };
+        l.pages[2].lobbies = 0;
+        l.op(2, book(both));
+        assert!(
+            books(&l).iter().all(|(_, has)| !has),
+            "{moved}: {:?}",
+            books(&l)
+        );
+        assert_eq!(l.pages[2].error, None, "{moved}");
+        assert_eq!(l.pages[2].lobbies, 1, "{moved}: they are told the rows");
+        l.op(2, book(bot));
+        let bots: Vec<_> = books(&l).into_iter().filter(|(_, has)| *has).collect();
+        assert_eq!(bots, [("Easy Bot".to_string(), true)], "{moved}");
+        // A figure is never for a bot.
+        l.op(2, skin(both));
+        let seats = l.room.lobby().seats;
+        let worn: Vec<_> = seats.iter().filter(|s| s.skin.is_some()).collect();
+        assert_eq!(worn.len(), 1);
+        assert_eq!(worn[0].name, "Cy", "{moved}");
+        // Once the rows have settled, a row is a row.
+        l.wait(2 * SECOND, &[]);
+        let row = l.names().iter().position(|n| n == "Cy").unwrap();
+        l.op(2, book(row as u8));
+        assert!(books(&l)[row].1, "{moved}");
+    }
+}
+
 /// A bot can stand above its host, once the host has come back to a lower row.
 #[test]
 fn a_second_player_is_called_after_the_first_and_not_after_a_bot() {
