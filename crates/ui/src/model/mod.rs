@@ -384,32 +384,12 @@ pub struct UiModel {
 /// Milliseconds a button stays dimmed and inert after an external event changes its meaning in place.
 pub const MEANING_CHANGE_PAUSE_MS: u32 = 600;
 
-/// Semantic identity of a control in place: `(action_meaning, target)`.
-///
-/// Counted both for the [`MEANING_CHANGE_PAUSE_MS`] pause after external updates and to cancel
-/// in-flight presses or close open dropdowns whose target changed underneath the player.
-pub fn control_meaning<'a>(id: &QaId, node: &'a UiNode) -> Option<(&'a str, Option<&'a str>)> {
-    match node.role {
-        Role::Button => match id.as_str() {
-            // Live member count ("Party" -> "Party (2)") does not change the button's action.
-            "btn.party.open" => None,
-            // Adding a seat always adds the next cycled seat type.
-            "btn.lobby.add_bot" => None,
-            // "Return to Lab" -> "Back to Lab" is a wording tweak with the exact same action.
-            "btn.post.main_menu" => Some(("lab", node.target.as_deref())),
-            // Per-row team buttons use the seat's name as their label; `target` already
-            // identifies the seat so a player rename does not look like a different person.
-            s if s.starts_with("btn.lobby.team.") && node.target.is_some() => {
-                Some(("team", node.target.as_deref()))
-            }
-            _ => Some((node.label.as_str(), node.target.as_deref())),
-        },
-        Role::Toggle | Role::Select => node
-            .target
-            .as_deref()
-            .map(|t| (node.label.as_str(), Some(t))),
-        _ => None,
-    }
+/// Semantic target/meaning of a control in place, set explicitly via [`UiNode::target`] on
+/// controls whose action or acted-upon person/seat can change from outside.
+pub fn control_meaning(node: &UiNode) -> Option<&str> {
+    matches!(node.role, Role::Button | Role::Toggle | Role::Select)
+        .then(|| node.target.as_deref())
+        .flatten()
 }
 
 /// Whether `action` is an external or asynchronous update that may change a visible button's
@@ -777,16 +757,22 @@ impl UiModel {
         // A no-op Tick (no toasts, pending request, pass confirm or party countdown) leaves the
         // snapshot identical; `tick` bumps only when it changes something.
         let before_ctx = (self.screen, self.modals.last().copied());
+        let unsolicited_open = self.pending.is_none()
+            && may_change_button_meaning(&action)
+            && !matches!(
+                action,
+                UiAction::ReplayExported(_)
+                    | UiAction::ReplayTooLongToShare
+                    | UiAction::Saved { .. }
+                    | UiAction::Loaded { .. }
+            );
         let before_controls = may_change_button_meaning(&action).then(|| {
             let snap = self.view_arc();
             snap.nodes
                 .iter()
                 .filter(|(id, n)| n.enabled || self.meaning_pause.contains_key(*id))
-                .filter_map(|(id, n)| {
-                    control_meaning(id, n)
-                        .map(|(a, t)| (id.clone(), (a.to_owned(), t.map(str::to_owned))))
-                })
-                .collect::<BTreeMap<QaId, (String, Option<String>)>>()
+                .filter_map(|(id, n)| control_meaning(n).map(|m| (id.clone(), m.to_owned())))
+                .collect::<BTreeMap<QaId, String>>()
         });
         let is_tick = matches!(action, UiAction::Tick { .. });
         if !is_tick {
@@ -1078,9 +1064,21 @@ impl UiModel {
             self.holds = 0;
         }
         self.party_track_launch(&out);
-        if (self.screen, self.modals.last().copied()) != before_ctx {
-            if !self.meaning_pause.is_empty() {
-                self.meaning_pause.clear();
+        let after_ctx = (self.screen, self.modals.last().copied());
+        if after_ctx != before_ctx {
+            let mut changed = !self.meaning_pause.is_empty();
+            self.meaning_pause.clear();
+            if unsolicited_open && after_ctx.1.is_some() && after_ctx.1 != before_ctx.1 {
+                let after = self.view_arc();
+                for (id, n) in &after.nodes {
+                    if n.enabled && n.role == Role::Button {
+                        self.meaning_pause
+                            .insert(id.clone(), MEANING_CHANGE_PAUSE_MS);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
                 self.bump_view();
             }
         } else if let Some(before) = before_controls {
@@ -1093,9 +1091,9 @@ impl UiModel {
                 if !(n.enabled || self.meaning_pause.contains_key(id)) {
                     continue;
                 }
-                if let Some((now_act, now_target)) = control_meaning(id, n)
-                    && let Some((was_act, was_target)) = before.get(id)
-                    && (was_act.as_str(), was_target.as_deref()) != (now_act, now_target)
+                if let Some(now) = control_meaning(n)
+                    && let Some(was) = before.get(id)
+                    && was != now
                 {
                     self.meaning_pause
                         .insert(id.clone(), MEANING_CHANGE_PAUSE_MS);

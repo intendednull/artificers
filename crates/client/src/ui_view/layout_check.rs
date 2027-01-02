@@ -7661,6 +7661,7 @@ fn summary_buttons_resist_mid_press_change_pause_and_keep_desktop_footer_still()
             seat: Some(sim::SeatId(0)),
         });
         c.act(UiAction::ContinuingMatch(Box::new(continuing_facts())));
+        c.tick(650);
         core::with(|slot| *slot = c);
 
         let mut app = phone(size, safe);
@@ -8362,6 +8363,586 @@ fn lobby_row_targets_guard_kick_press_and_open_select_on_shift() {
                 core::with(|c| c.open_select.clone()),
                 None,
                 "{tag}: removing an upper row must close the moved row's open list"
+            );
+        }
+    }
+
+    core::with(|c| *c = core::Core::new());
+}
+
+/// `btn.hud.watchers` ("1 watching" -> "2 watching") keeps the same action when another viewer
+/// joins mid-press, so a tap/click started before the count changed must still show the watchers.
+#[test]
+fn watchers_count_change_mid_press_keeps_the_tap_alive() {
+    use super::tooltip::TooltipState;
+    use bevy::input::ButtonState;
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::input::touch::{TouchInput, TouchPhase};
+
+    let watchers_id = ids::BTN_HUD_WATCHERS.id();
+    let notice_id = ids::TOAST_PARTY_NOTICE.id();
+
+    for (size, layout) in [
+        (Vec2::new(800., 360.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = SafeAreaInsets::default();
+        c.act(UiAction::Watchers(vec!["Mara".into()]));
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, SafeAreaInsets::default());
+        app.init_resource::<TooltipState>()
+            .init_resource::<crate::input::InputGate>()
+            .add_systems(
+                PreUpdate,
+                super::input::pointer_and_keys.after(bevy::input::InputSystems),
+            );
+        for _ in 0..4 {
+            app.update();
+        }
+        let win = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let rect = core::with(|c| {
+            let n = &c.shell.snapshot_arc().nodes[&watchers_id];
+            assert_eq!(n.label, "1 watching");
+            assert!(n.enabled);
+            c.bounds[&watchers_id]
+        });
+        let pos = Vec2::new(
+            rect.x as f32 + rect.w as f32 * 0.5,
+            rect.y as f32 + rect.h as f32 * 0.5,
+        );
+
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: pos,
+                window: win,
+                force: None,
+                id: 7,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.update();
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: win,
+            });
+        }
+        app.update();
+
+        // A second viewer joins while the finger/mouse is held down.
+        core::with(|c| c.act(UiAction::Watchers(vec!["Mara".into(), "Theo".into()])));
+        for _ in 0..3 {
+            app.update();
+        }
+        core::with(|c| {
+            let n = &c.shell.snapshot_arc().nodes[&watchers_id];
+            assert_eq!(n.label, "2 watching");
+            assert!(
+                n.enabled,
+                "{size} {layout:?}: watchers count update must not pause btn.hud.watchers"
+            );
+        });
+
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Ended,
+                position: pos,
+                window: win,
+                force: None,
+                id: 7,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Released,
+                window: win,
+            });
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+        let shown = core::with(|c| {
+            c.shell
+                .snapshot_arc()
+                .nodes
+                .get(&notice_id)
+                .map(|n| n.label.clone())
+        });
+        assert!(
+            shown
+                .as_deref()
+                .is_some_and(|s| s.contains("Mara") && s.contains("Theo")),
+            "{size} {layout:?}: releasing watchers press after count change must show watchers, got {shown:?}"
+        );
+    }
+
+    core::with(|c| *c = core::Core::new());
+}
+
+/// On desktop, the post-match summary anchors near the bottom so its footer stays put, so notices
+/// (such as "Replay download requested" or a stack of three) must stay clear of the footer buttons.
+#[test]
+fn desktop_summary_notices_stay_off_the_footer_buttons() {
+    let footer_buttons = [
+        ids::BTN_POST_WATCH_REPLAY,
+        ids::BTN_POST_EXPORT_REPLAY,
+        ids::BTN_POST_REMATCH,
+        ids::BTN_POST_MAIN_MENU,
+    ];
+    let mut errors = BTreeSet::new();
+
+    for size in [
+        Vec2::new(1024., 600.),
+        Vec2::new(1280., 720.),
+        Vec2::new(1920., 1080.),
+    ] {
+        for count in [1usize, 3] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::Desktop);
+            c.safe_area = SafeAreaInsets::default();
+            let rows = (0..4)
+                .map(|i| ui::PostMatchRow {
+                    name: format!("Artificer {}", i + 1),
+                    team: sim::TeamId(i),
+                    survived_ticks: 3600,
+                    damage_dealt: 220,
+                    env_damage: 30,
+                    self_damage: 10,
+                    kos: 2,
+                    stolen: 0,
+                })
+                .collect();
+            c.act(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+                outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
+                rows,
+                highlight: Some("Heaviest Hand: Artificer 1 · 220 damage".into()),
+                why: Some("1:00 · Artificer 1 knocked out Artificer 2 with Thunder Shock".into()),
+                cast_log: vec![long_cast(); 20],
+                has_replay: true,
+                gave_up: false,
+            })));
+            c.tick(650);
+            c.act(UiAction::ReplayDownloadStarted);
+            if count == 3 {
+                c.act(UiAction::Profile(ui::ProfileEvent::Notice(
+                    "Session only · Back up in Settings / Profile".into(),
+                )));
+                c.act(UiAction::LateReturn);
+            }
+            core::with(|slot| *slot = c);
+
+            let mut app = phone(size, SafeAreaInsets::default());
+            for _ in 0..5 {
+                app.update();
+            }
+
+            let tag = format!("{size} notices={count}");
+            core::with(|c| {
+                let toasts: Vec<(QaId, ui::Rect)> = c
+                    .bounds
+                    .iter()
+                    .filter(|(id, _)| id.as_str().starts_with("toast."))
+                    .map(|(id, &r)| (id.clone(), r))
+                    .collect();
+                if toasts.len() != count {
+                    errors.insert(format!(
+                        "{tag}: expected {count} visible notices, got {}",
+                        toasts.len()
+                    ));
+                }
+                for (tid, tr) in &toasts {
+                    if tr.x < 0
+                        || tr.y < 0
+                        || tr.x + tr.w > size.x as i32
+                        || tr.y + tr.h > size.y as i32
+                        || tr.h < 10
+                    {
+                        errors.insert(format!("{tag}: {tid} clipped or outside screen: {tr:?}"));
+                    }
+                    for btn in footer_buttons {
+                        let br = c.bounds[&btn.id()];
+                        if overlap(*tr, br) {
+                            errors.insert(format!(
+                                "{tag}: {tid} {tr:?} overlaps footer button {btn:?} {br:?}"
+                            ));
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    core::with(|c| *c = core::Core::new());
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+/// Pressing "Keep watching" closes the summary; when the match then ends and re-opens the summary
+/// by itself with "New Room" in the same place, its buttons start with a 600 ms pause (mouse,
+/// touch, and keyboard) while player-opened windows (such as Pause) still answer immediately.
+#[test]
+fn unsolicited_summary_open_after_keep_watching_pauses_buttons_for_600ms() {
+    use super::tooltip::TooltipState;
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::input::touch::{TouchInput, TouchPhase};
+
+    let rematch_id = ids::BTN_POST_REMATCH.id();
+    let pause_btn_id = ids::BTN_HUD_PAUSE.id();
+    let pause_resume_id = ids::BTN_PAUSE_RESUME.id();
+    let post_modal = ids::MODAL_POST_MATCH.id();
+    let pause_modal = ids::MODAL_PAUSE.id();
+
+    let relay_lobby = || proto::LobbyState {
+        room: proto::RoomCode("ABC234".into()),
+        admin: sim::SeatId(0),
+        config: sim::MatchConfig::duel(),
+        level: None,
+        llm_think_s: 120,
+        seats: vec![
+            proto::LobbySeat {
+                name: "Morgana".into(),
+                kind: proto::SeatKind::Human,
+                team: sim::TeamId(0),
+                ready: true,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(proto::ConnId(1)),
+                level_ack: proto::LevelAck::Ok,
+            },
+            proto::LobbySeat {
+                name: "Hecate".into(),
+                kind: proto::SeatKind::Human,
+                team: sim::TeamId(1),
+                ready: true,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(proto::ConnId(2)),
+                level_ack: proto::LevelAck::Ok,
+            },
+        ],
+        started: true,
+    };
+
+    let finished_facts = || ui::PostMatchFacts {
+        outcome: Some(sim::Outcome::Win(sim::TeamId(1))),
+        rows: vec![ui::PostMatchRow {
+            name: "Morgana".into(),
+            team: sim::TeamId(0),
+            survived_ticks: 1800,
+            damage_dealt: 65,
+            env_damage: 10,
+            self_damage: 0,
+            kos: 0,
+            stolen: 0,
+        }],
+        highlight: Some("Heaviest Hand: Hecate · 120 damage".into()),
+        why: Some("0:40 · Hecate won".into()),
+        cast_log: vec![long_cast(); 4],
+        has_replay: true,
+        gave_up: false,
+    };
+
+    let rect_center =
+        |r: ui::Rect| Vec2::new(r.x as f32 + r.w as f32 * 0.5, r.y as f32 + r.h as f32 * 0.5);
+    let primary_win = |app: &mut App| -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap()
+    };
+    let tap_or_click = |app: &mut App, layout: LayoutMode, pos: Vec2, touch_id: u64| {
+        let win = primary_win(app);
+        if layout == LayoutMode::CompactTouch {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: pos,
+                window: win,
+                force: None,
+                id: touch_id,
+            });
+            app.update();
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Ended,
+                position: pos,
+                window: win,
+                force: None,
+                id: touch_id,
+            });
+        } else {
+            let mut w = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap();
+            w.set_cursor_position(Some(pos));
+            app.update();
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: win,
+            });
+            app.update();
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Released,
+                window: win,
+            });
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+    };
+    let on_summary = || core::with(|c| c.shell.snapshot_arc().open_modals.contains(&post_modal));
+
+    let setup_reopened_summary = |size: Vec2, safe: SafeAreaInsets, layout: LayoutMode| -> App {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = safe;
+        c.act(UiAction::RoomJoined {
+            lobby: Box::new(relay_lobby()),
+            seat: Some(sim::SeatId(0)),
+        });
+        c.act(UiAction::ContinuingMatch(Box::new(ui::PostMatchFacts {
+            outcome: None,
+            rows: vec![],
+            highlight: None,
+            why: None,
+            cast_log: vec![],
+            has_replay: false,
+            gave_up: true,
+        })));
+        c.tick(650);
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .init_resource::<crate::input::InputGate>()
+            .add_systems(
+                PreUpdate,
+                super::input::pointer_and_keys.after(bevy::input::InputSystems),
+            );
+        for _ in 0..4 {
+            app.update();
+        }
+
+        // First press: player taps/clicks "Keep watching", closing the summary.
+        let keep_pos = rect_center(core::with(|c| {
+            let n = &c.shell.snapshot_arc().nodes[&rematch_id];
+            assert_eq!(n.label, "Keep watching");
+            assert!(n.enabled);
+            c.bounds[&rematch_id]
+        }));
+        tap_or_click(&mut app, layout, keep_pos, 1);
+        assert!(
+            !on_summary(),
+            "{size} {layout:?}: Keep watching must close the summary"
+        );
+
+        // Match ends right after: summary re-opens BY ITSELF with "New Room".
+        core::with(|c| c.act(UiAction::MatchOver(Box::new(finished_facts()))));
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(on_summary());
+        app
+    };
+
+    for (size, safe, layout) in [
+        (
+            Vec2::new(800., 360.),
+            SafeAreaInsets {
+                left: 59.,
+                right: 59.,
+                bottom: 16.,
+                top: 0.,
+            },
+            LayoutMode::CompactTouch,
+        ),
+        (
+            Vec2::new(1280., 720.),
+            SafeAreaInsets::default(),
+            LayoutMode::Desktop,
+        ),
+    ] {
+        let tag = format!("{size} {layout:?}");
+
+        // 1) Pointer + keyboard at 0 ms and 300 ms do nothing; at 650 ms pointer works.
+        {
+            let mut app = setup_reopened_summary(size, safe, layout);
+            let pos = rect_center(core::with(|c| {
+                let n = &c.shell.snapshot_arc().nodes[&rematch_id];
+                assert_eq!(n.label, "New Room");
+                assert!(
+                    !n.enabled,
+                    "{tag}: externally opened summary must pause New Room at 0 ms"
+                );
+                c.bounds[&rematch_id]
+            }));
+
+            // 0 ms: second tap/click and keyboard Enter/Space/Escape do nothing.
+            tap_or_click(&mut app, layout, pos, 2);
+            assert!(on_summary(), "{tag}: pointer press at 0 ms must do nothing");
+            let win = primary_win(&mut app);
+            for (key_code, logical_key) in [
+                (KeyCode::Enter, Key::Enter),
+                (KeyCode::Space, Key::Space),
+                (KeyCode::Escape, Key::Escape),
+            ] {
+                core::with(|c| c.move_focus(Some(rematch_id.clone())));
+                app.world_mut().write_message(KeyboardInput {
+                    key_code,
+                    logical_key,
+                    state: ButtonState::Pressed,
+                    text: None,
+                    repeat: false,
+                    window: win,
+                });
+                for _ in 0..3 {
+                    app.update();
+                }
+                assert!(
+                    on_summary(),
+                    "{tag}: keyboard {key_code:?} at 0 ms must do nothing"
+                );
+            }
+
+            // 300 ms: still paused for pointer and keyboard.
+            core::with(|c| c.tick(300));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(
+                !core::with(|c| c.shell.snapshot_arc().nodes[&rematch_id].enabled),
+                "{tag}: still paused at 300 ms"
+            );
+            tap_or_click(&mut app, layout, pos, 3);
+            assert!(
+                on_summary(),
+                "{tag}: pointer press at 300 ms must do nothing"
+            );
+            core::with(|c| c.move_focus(Some(rematch_id.clone())));
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Enter,
+                logical_key: Key::Enter,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: win,
+            });
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(
+                on_summary(),
+                "{tag}: keyboard Enter at 300 ms must do nothing"
+            );
+
+            // 650 ms total: re-enabled, pointer press leaves the summary.
+            core::with(|c| c.tick(350));
+            for _ in 0..4 {
+                app.update();
+            }
+            assert!(
+                core::with(|c| c.shell.snapshot_arc().nodes[&rematch_id].enabled),
+                "{tag}: re-enabled at 650 ms"
+            );
+            let pos = rect_center(core::with(|c| c.bounds[&rematch_id]));
+            tap_or_click(&mut app, layout, pos, 4);
+            assert!(
+                !on_summary(),
+                "{tag}: pointer press at 650 ms must leave the summary"
+            );
+        }
+
+        // 2) Keyboard Enter at 650 ms leaves the summary.
+        {
+            let mut app = setup_reopened_summary(size, safe, layout);
+            core::with(|c| c.tick(650));
+            for _ in 0..4 {
+                app.update();
+            }
+            core::with(|c| c.move_focus(Some(rematch_id.clone())));
+            let win = primary_win(&mut app);
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Enter,
+                logical_key: Key::Enter,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: win,
+            });
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(
+                !on_summary(),
+                "{tag}: keyboard Enter at 650 ms must leave the summary"
+            );
+        }
+
+        // 3) A window the player opened themselves (Pause) answers at 0 ms with no pause.
+        {
+            let mut c = core::Core::with_mode(Mode::Stub);
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            c.safe_area = safe;
+            c.act(UiAction::RoomJoined {
+                lobby: Box::new(relay_lobby()),
+                seat: Some(sim::SeatId(0)),
+            });
+            core::with(|slot| *slot = c);
+
+            let mut app = phone(size, safe);
+            app.init_resource::<TooltipState>()
+                .init_resource::<crate::input::InputGate>()
+                .add_systems(
+                    PreUpdate,
+                    super::input::pointer_and_keys.after(bevy::input::InputSystems),
+                );
+            for _ in 0..4 {
+                app.update();
+            }
+            let pause_pos = rect_center(core::with(|c| c.bounds[&pause_btn_id]));
+            tap_or_click(&mut app, layout, pause_pos, 10);
+            assert!(
+                core::with(|c| {
+                    let s = c.shell.snapshot_arc();
+                    s.open_modals.contains(&pause_modal) && s.nodes[&pause_resume_id].enabled
+                }),
+                "{tag}: player-opened Pause modal must enable Resume immediately at 0 ms"
+            );
+            let resume_pos = rect_center(core::with(|c| c.bounds[&pause_resume_id]));
+            tap_or_click(&mut app, layout, resume_pos, 11);
+            assert!(
+                core::with(|c| !c.shell.snapshot_arc().open_modals.contains(&pause_modal)),
+                "{tag}: player-opened Pause modal must answer immediately at 0 ms"
             );
         }
     }

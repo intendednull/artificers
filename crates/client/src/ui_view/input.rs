@@ -157,10 +157,9 @@ fn apply_scroll_delta(
 pub struct Press {
     hit: Option<Hit>,
     watch_room: Option<proto::RoomCode>,
-    /// Semantic identity `(action_meaning, target)` of the pressed control when the press
-    /// started; if it changes before release, the press is cancelled instead of invoking the new
-    /// action or acting on a different row's player.
-    control_meaning: Option<(String, Option<String>)>,
+    /// Semantic target/meaning of the pressed control when the press started; if it changes
+    /// before release, the press is cancelled instead of acting on a different target or action.
+    control_meaning: Option<String>,
     rect: Rect,
     start: Vec2,
     /// Canvas stroke so far, in canvas pixels.
@@ -2256,18 +2255,15 @@ fn watch_press(c: &mut core::Core, hit: Option<&Hit>) -> Option<proto::RoomCode>
     }
 }
 
-/// Bind a control (or dropdown option) press to the meaning and target it had on press-down.
-fn pressed_control_meaning(
-    snap: &ui::UiSnapshot,
-    hit: Option<&Hit>,
-) -> Option<(String, Option<String>)> {
+/// Bind a control (or dropdown option) press to the explicit target/meaning it had on press-down.
+fn pressed_control_meaning(snap: &ui::UiSnapshot, hit: Option<&Hit>) -> Option<String> {
     let id = match hit? {
         Hit::Node(id) => id,
         Hit::Option { select, .. } => select,
         _ => return None,
     };
     let node = snap.nodes.get(id)?;
-    ui::model::control_meaning(id, node).map(|(a, t)| (a.to_owned(), t.map(str::to_owned)))
+    ui::model::control_meaning(node).map(str::to_owned)
 }
 
 /// The action a completed press means.
@@ -2302,11 +2298,11 @@ fn release_action(
         Hit::Option { select, option } => {
             c.close_dropdown();
             c.synced = false;
-            if let Some((was_act, was_target)) = &press.control_meaning
-                && snap.nodes.get(&select).is_none_or(|n| {
-                    ui::model::control_meaning(&select, n)
-                        != Some((was_act.as_str(), was_target.as_deref()))
-                })
+            if let Some(was) = &press.control_meaning
+                && snap
+                    .nodes
+                    .get(&select)
+                    .is_none_or(|n| ui::model::control_meaning(n) != Some(was.as_str()))
             {
                 return None;
             }
@@ -2344,11 +2340,11 @@ fn release_action(
                 return None;
             }
             if matches!(role, Role::Button | Role::Toggle | Role::Select)
-                && let Some((was_act, was_target)) = &press.control_meaning
-                && snap.nodes.get(&id).is_none_or(|n| {
-                    ui::model::control_meaning(&id, n)
-                        != Some((was_act.as_str(), was_target.as_deref()))
-                })
+                && let Some(was) = &press.control_meaning
+                && snap
+                    .nodes
+                    .get(&id)
+                    .is_none_or(|n| ui::model::control_meaning(n) != Some(was.as_str()))
             {
                 return None;
             }

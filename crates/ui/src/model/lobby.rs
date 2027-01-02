@@ -2918,6 +2918,7 @@ mod tests {
             gave_up: false,
             why: None,
         })));
+        m.update(UiAction::Tick { dt_ms: 600 });
         let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
         (m, out)
     }
@@ -3492,6 +3493,7 @@ mod tests {
                 gave_up: false,
                 why: None,
             })));
+            let _ = m.update(UiAction::Tick { dt_ms: 600 });
             let _ = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
             let asked = opened(&mut m).map(|c| (c.hp, c.sudden_death.calamity));
             assert_eq!(asked, Some((77, Some(finale))), "{offered}");

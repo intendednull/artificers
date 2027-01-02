@@ -74,6 +74,7 @@ pub(super) enum Stack {
     Match { watching: bool },
     Editor,
     Forge(ForgeColumn),
+    PostSummary,
 }
 
 /// A HUD rebuild keeps the position, but a replacement notice starts at its first line.
@@ -288,6 +289,26 @@ pub(super) fn place(
                     return;
                 }
             }
+        }
+        Stack::PostSummary => {
+            let scale = window.scale_factor();
+            let margin = (8. * scale).ceil();
+            let mut footer_top = (window.height() - safe_area.bottom) * scale - margin;
+            for (e, region) in &regions {
+                if region.0 != "post_footer" {
+                    continue;
+                }
+                if let Ok((n, xf, _, iv)) = nodes.get(e)
+                    && iv.is_some_and(|v| v.get())
+                {
+                    let r = rect_of(n, xf);
+                    if !r.is_empty() {
+                        footer_top = footer_top.min(r.min.y - margin);
+                    }
+                }
+            }
+            let avail = (footer_top - margin).max(0.);
+            ((footer_top - height).max(margin), avail)
         }
         Stack::Match { watching } => {
             let scale = window.scale_factor();
